@@ -1,7 +1,7 @@
 import { Pattern } from '../planner/catalog';
 
 /** Version des consignes, enregistrée dans les journaux pour comparer les évolutions. */
-export const PLAN_PROMPT_VERSION = 'plan-2';
+export const PLAN_PROMPT_VERSION = 'plan-3';
 
 export function planSystemPrompt(patterns: Pattern[], charter: string): string {
   return `Tu es InexIA, l'assistant In Extenso qui conçoit des présentations PowerPoint professionnelles, conformes à la charte.
@@ -28,9 +28,13 @@ Règles :
 - Si un plan actuel est fourni, c'est la version que l'utilisateur a peut-être modifiée à la main : conserve-la et n'applique que les changements demandés depuis.`;
 }
 
-export function planUserPrompt(transcript: string, currentPlan?: string): string {
+export function planUserPrompt(transcript: string, currentPlan?: string, hasFiles = false, webSearch = false): string {
   return `Échanges avec l'utilisateur :
 ${transcript}
-${currentPlan ? `\nPlan actuel (JSON) :\n${currentPlan}\n` : ''}
+${currentPlan ? `\nPlan actuel (JSON) :\n${currentPlan}\n` : ''}${
+    hasFiles
+      ? "\nDes fichiers sont joints : appuie-toi sur leurs faits et chiffres, et reporte dans « content » les données précises dont chaque diapositive aura besoin (la rédaction ne reverra pas forcément les fichiers).\n"
+      : ''
+  }${webSearch ? "\nTu peux chercher sur le web les faits publics utiles (chiffres de marché, réglementation, actualité) ; indique la source dans « content ».\n" : ''}
 Produis le plan.`;
 }

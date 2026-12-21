@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { AlertCircle, Check, Copy, RotateCcw } from 'lucide-react';
+import { AlertCircle, Check, Copy, Globe, RotateCcw } from 'lucide-react';
+import AttachmentChip from './AttachmentChip';
+import Sources from './Sources';
 import { Message } from '../state/conversation';
 import { useStore } from '../state/store';
 import PlanCard from './PlanCard';
@@ -28,7 +30,14 @@ export default function MessageItem({ message, isLast }: { message: Message; isL
 
   if (message.role === 'user') {
     return (
-      <div className="flex justify-end animate-fadein">
+      <div className="flex flex-col items-end gap-1 animate-fadein">
+        {message.attachments?.length ? (
+          <div className="flex max-w-[88%] flex-wrap justify-end gap-1">
+            {message.attachments.map((a) => (
+              <AttachmentChip key={a.id} name={a.name} attachment={a} />
+            ))}
+          </div>
+        ) : null}
         <div className="max-w-[88%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-ink-100 px-3.5 py-2 text-sm leading-relaxed text-ink-900 dark:bg-ink-800 dark:text-ink-100">
           {message.content}
         </div>
@@ -49,6 +58,11 @@ export default function MessageItem({ message, isLast }: { message: Message; isL
 
   return (
     <div className="group animate-fadein">
+      {message.searching && (
+        <p className="mb-1 inline-flex items-center gap-1.5 text-[11px] text-sky-700 dark:text-sky-300">
+          <Globe className="h-3 w-3 animate-pulse" /> Recherche sur le web…
+        </p>
+      )}
       {streaming && empty ? (
         <div className="flex items-center gap-1 py-2" aria-label="Réponse en cours">
           {[0, 150, 300].map((d) => (
@@ -76,6 +90,7 @@ export default function MessageItem({ message, isLast }: { message: Message; isL
           <span className="flex-1">{message.error ?? 'Erreur inconnue'}</span>
         </div>
       )}
+      {!streaming && <Sources sources={message.sources} />}
       {message.status === 'stopped' && <p className="mt-1 text-[11px] italic text-ink-400">Réponse interrompue.</p>}
 
       {!streaming && (

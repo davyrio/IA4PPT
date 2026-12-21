@@ -1,11 +1,26 @@
-import { KeyboardEvent, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Square } from 'lucide-react';
+import { ClipboardEvent, DragEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { ArrowUp, Check, ChevronRight, Globe, Paperclip, Plug, Plus, Square, Zap } from 'lucide-react';
 import { useStore } from '../state/store';
+import { ACCEPT, Attachment, MAX_TOTAL_BYTES, readAttachment } from '../llm/attachments';
+import { connectorSummaries } from '../connectors/registry';
+import AttachmentChip from './AttachmentChip';
+
+interface Pending {
+  key: string;
+  name: string;
+  attachment?: Attachment;
+  error?: string;
+}
 
 export default function Composer({ draft, onDraftConsumed }: { draft?: string; onDraftConsumed?: () => void }) {
-  const { send, stop, busy, settings, configured, setView } = useStore();
+  const { send, stop, busy, settings, configured, setView, updateSettings } = useStore();
   const [text, setText] = useState('');
+  const [files, setFiles] = useState<Pending[]>([]);
+  const [menu, setMenu] = useState<null | 'main' | 'connectors'>(null);
+  const [dragging, setDragging] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   // Suggestion choisie dans l'écran d'accueil
   useEffect(() => {
@@ -27,11 +42,45 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [text]);
 
+  // Fermeture du menu au clic à l'extérieur
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(null);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [menu]);
+
+  const addFiles = (list: FileList | File[]) => {
+    const arr = Array.from(list);
+    if (!arr.length) return;
+    const items = arr.map((f) => ({ key: `${f.name}-${f.size}-${Math.random()}`, name: f.name }));
+    setFiles((cur) => [...cur, ...items]);
+    arr.forEach(async (f, i) => {
+      const key = items[i].key;
+      try {
+        const attachment = await readAttachment(f);
+        setFiles((cur) => {
+          const total = cur.reduce((n, p) => n + (p.attachment?.size ?? 0), 0) + attachment.size;
+          return cur.map((p) => (p.key === key ? (total > MAX_TOTAL_BYTES ? { ...p, error: `Trop de fichiers : ${MAX_TOTAL_BYTES / 1024 / 1024} Mo au plus par message` } : { ...p, attachment }) : p));
+        });
+      } catch (e) {
+        setFiles((cur) => cur.map((p) => (p.key === key ? { ...p, error: e instanceof Error ? e.message : String(e) } : p)));
+      }
+    });
+  };
+
+  const reading = files.some((f) => !f.attachment && !f.error);
+  const ready = files.filter((f) => f.attachment).map((f) => f.attachment!);
+  const canSend = !busy && !reading && (text.trim() || ready.length > 0);
+
   const submit = () => {
-    if (!text.trim() || busy) return;
+    if (!canSend) return;
     const t = text;
     setText('');
-    send(t);
+    setFiles([]);
+    send(t, ready);
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -41,36 +90,131 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
     }
   };
 
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files);
+  };
+  const onPaste = (e: ClipboardEvent) => {
+    if (e.clipboardData.files?.length) {
+      e.preventDefault();
+      addFiles(e.clipboardData.files);
+    }
+  };
+
+  const toggle = (key: 'webSearch' | 'directBuild') => updateSettings({ ...settings, [key]: !settings[key] });
+  const connectors = connectorSummaries(settings);
+
   return (
     <div className="shrink-0 px-3 pb-3 pt-1">
-      <div className="rounded-2xl border border-ink-200 bg-white shadow-sm transition-shadow focus-within:border-ink-300 focus-within:shadow-md dark:border-ink-700 dark:bg-ink-900">
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={onDrop}
+        className={`relative rounded-2xl border bg-white shadow-sm transition-shadow focus-within:shadow-md dark:bg-ink-900 ${
+          dragging ? 'border-brand-500 ring-2 ring-brand-500/20' : 'border-ink-200 focus-within:border-ink-300 dark:border-ink-700'
+        }`}
+      >
+        {files.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 px-2.5 pt-2.5">
+            {files.map((f) => (
+              <AttachmentChip key={f.key} name={f.name} attachment={f.attachment} loading={!f.attachment && !f.error} error={f.error} onRemove={() => setFiles((cur) => cur.filter((x) => x.key !== f.key))} />
+            ))}
+          </div>
+        )}
         <textarea
           ref={ref}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKey}
+          onPaste={onPaste}
           rows={1}
-          placeholder="Décrivez la présentation à créer…"
+          placeholder={dragging ? 'Déposez vos fichiers ici' : 'Décrivez la présentation à créer…'}
           className="block w-full resize-none bg-transparent px-3.5 pt-3 text-sm leading-relaxed text-ink-900 placeholder:text-ink-400 focus:outline-none dark:text-ink-100"
         />
-        <div className="flex items-center justify-between px-2 pb-2 pt-1">
+        <div className="flex items-center gap-1 px-2 pb-2 pt-1">
+          <div className="relative" ref={menuRef}>
+            <button className="icon-btn h-8 w-8" title="Fichiers, recherche web, options" onClick={() => setMenu(menu ? null : 'main')} aria-expanded={!!menu}>
+              <Plus className="h-4 w-4" />
+            </button>
+            {menu && (
+              <div className="absolute bottom-10 left-0 z-20 w-60 rounded-xl border border-ink-200 bg-white p-1 text-[13px] shadow-lg dark:border-ink-700 dark:bg-ink-900">
+                {menu === 'main' ? (
+                  <>
+                    <MenuItem
+                      icon={Paperclip}
+                      label="Ajouter des fichiers ou photos"
+                      onClick={() => {
+                        setMenu(null);
+                        fileInput.current?.click();
+                      }}
+                    />
+                    <MenuItem icon={Globe} label="Recherche web" checked={settings.webSearch} onClick={() => toggle('webSearch')} />
+                    <MenuItem icon={Zap} label="Créer directement" hint="Diapositives créées sans attendre la validation du plan" checked={settings.directBuild} onClick={() => toggle('directBuild')} />
+                    <MenuItem icon={Plug} label="Connecteurs" chevron onClick={() => setMenu('connectors')} />
+                  </>
+                ) : (
+                  <>
+                    <button className="mb-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800" onClick={() => setMenu('main')}>
+                      ‹ Retour
+                    </button>
+                    {connectors.length ? (
+                      connectors.map((c) => <MenuItem key={c.id} icon={Plug} label={c.name} hint={c.status} />)
+                    ) : (
+                      <p className="px-2 py-1.5 text-[11px] text-ink-500">
+                        Aucun connecteur configuré. Les connecteurs (API, MCP) donneront accès à vos outils internes ; ils se règlent dans les{' '}
+                        <button className="underline" onClick={() => setView('settings')}>
+                          Réglages
+                        </button>
+                        .
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            accept={ACCEPT}
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files) addFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          {settings.webSearch && (
+            <button className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700 hover:bg-sky-100 dark:bg-sky-500/10 dark:text-sky-300" onClick={() => toggle('webSearch')} title="Recherche web activée (cliquer pour désactiver)">
+              <Globe className="h-3 w-3" /> Web
+            </button>
+          )}
+          {settings.directBuild && (
+            <button className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-300" onClick={() => toggle('directBuild')} title="Création directe activée (cliquer pour désactiver)">
+              <Zap className="h-3 w-3" /> Direct
+            </button>
+          )}
           <button
             onClick={() => setView('settings')}
-            className="max-w-[70%] truncate rounded-md px-1.5 py-1 text-[11px] text-ink-500 hover:bg-ink-100 dark:text-ink-400 dark:hover:bg-ink-800"
+            className="ml-auto max-w-[45%] truncate rounded-md px-1.5 py-1 text-[11px] text-ink-500 hover:bg-ink-100 dark:text-ink-400 dark:hover:bg-ink-800"
             title="Changer de modèle"
           >
             {configured ? settings.model : 'Configurer le modèle'}
           </button>
           {busy ? (
-            <button onClick={stop} className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-ink-900 text-white dark:bg-ink-100 dark:text-ink-900" title="Arrêter">
+            <button onClick={stop} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-900 text-white dark:bg-ink-100 dark:text-ink-900" title="Arrêter">
               <Square className="h-3 w-3 fill-current" />
             </button>
           ) : (
             <button
               onClick={submit}
-              disabled={!text.trim()}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-brand-500 text-white transition-colors hover:bg-brand-600 disabled:bg-ink-200 disabled:text-ink-400 dark:disabled:bg-ink-800 dark:disabled:text-ink-600"
-              title="Envoyer (Entrée)"
+              disabled={!canSend}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-500 text-white transition-colors hover:bg-brand-600 disabled:bg-ink-200 disabled:text-ink-400 dark:disabled:bg-ink-800 dark:disabled:text-ink-600"
+              title={reading ? 'Lecture des fichiers en cours' : 'Envoyer (Entrée)'}
             >
               <ArrowUp className="h-4 w-4" />
             </button>
@@ -79,5 +223,33 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
       </div>
       <p className="mt-1.5 text-center text-[10px] text-ink-400">InexIA peut se tromper. Relisez les contenus avant diffusion.</p>
     </div>
+  );
+}
+
+function MenuItem({
+  icon: Icon,
+  label,
+  hint,
+  checked,
+  chevron,
+  onClick,
+}: {
+  icon: typeof Plus;
+  label: string;
+  hint?: string;
+  checked?: boolean;
+  chevron?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <button className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-ink-800 hover:bg-ink-100 disabled:opacity-60 dark:text-ink-100 dark:hover:bg-ink-800" onClick={onClick} disabled={!onClick}>
+      <Icon className="h-4 w-4 shrink-0 text-ink-500" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{label}</span>
+        {hint && <span className="block truncate text-[10.5px] text-ink-400">{hint}</span>}
+      </span>
+      {checked && <Check className="h-4 w-4 shrink-0 text-sky-600" />}
+      {chevron && <ChevronRight className="h-4 w-4 shrink-0 text-ink-400" />}
+    </button>
   );
 }

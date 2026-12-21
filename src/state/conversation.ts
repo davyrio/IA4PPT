@@ -1,6 +1,8 @@
 import { getDocSetting, setDocSetting } from '../office/documentSettings';
 import type { PlacedPhoto } from '../images/insert';
 import type { PlanDoc } from '../planner/plan';
+import { Attachment, attachmentStub } from '../llm/attachments';
+import type { WebSource } from '../llm/client';
 
 export type MessageStatus = 'done' | 'streaming' | 'error' | 'stopped';
 
@@ -18,6 +20,12 @@ export interface Message {
   plan?: PlanDoc;
   /** Dernière création des diapositives à partir de ce plan */
   built?: BuildSummary;
+  /** Fichiers joints (message utilisateur) ; le document n'en garde que le nom */
+  attachments?: Attachment[];
+  /** Sources web consultées pour cette réponse */
+  sources?: WebSource[];
+  /** Recherche web en cours */
+  searching?: boolean;
 }
 
 export interface SlideRef {
@@ -38,6 +46,8 @@ export interface BuildSummary {
   interrupted?: boolean;
   /** Diapositives de la série, dans l'ordre (pour la remplacer ou la supprimer) */
   slideIds?: string[];
+  /** Sources web consultées pendant la rédaction */
+  sources?: WebSource[];
   /** Zones d'image des diapositives créées (photo posée, à changer depuis le volet) */
   images?: (PlacedPhoto & { slideTitle: string })[];
 }
@@ -71,6 +81,9 @@ export function loadConversation(): Conversation {
 }
 
 export function saveConversation(c: Conversation): void {
-  const messages = c.messages.filter((m) => m.status !== 'streaming').slice(-MAX_MESSAGES);
+  const messages = c.messages
+    .filter((m) => m.status !== 'streaming')
+    .slice(-MAX_MESSAGES)
+    .map((m) => (m.attachments?.length ? { ...m, attachments: m.attachments.map(attachmentStub) } : m));
   setDocSetting(KEY, { ...c, messages });
 }

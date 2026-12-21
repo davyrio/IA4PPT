@@ -20,6 +20,7 @@ import {
 import { BuildSummary, Message } from '../state/conversation';
 import { BuildProgress } from '../render/build';
 import PhotoPicker from './PhotoPicker';
+import Sources from './Sources';
 import { hasImageKeys } from '../state/settings';
 import { latestPlanId, useStore } from '../state/store';
 import { availablePatterns, patternLabel, PATTERNS, PatternId } from '../planner/catalog';
@@ -173,6 +174,7 @@ function BuildSummaryView({ messageId, summary: b, current }: { messageId: strin
           {f.slideId ? <SlideLink title={f.title} onClick={() => go(f.slideId)} gone={missing === f.slideId} /> : f.title} : {f.error}
         </p>
       ))}
+      <Sources sources={b.sources} label="Sources de la rédaction" />
       {images.length > 0 && (
         <div className="pt-1">
           <p className="mb-1 flex items-center gap-1.5 font-medium text-ink-600 dark:text-ink-300">
@@ -512,6 +514,11 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
           </div>
         </div>
       )}
+      {message.sources?.length ? (
+        <div className="border-t border-ink-100 px-3 pb-1.5 dark:border-ink-800">
+          <Sources sources={message.sources} label="Sources du plan" />
+        </div>
+      ) : null}
       {building?.messageId === message.id && <BuildProgressView progress={building.progress} onStop={stop} />}
       {!building && message.built && <BuildSummaryView messageId={message.id} summary={message.built} current={plan.revision} />}
     </div>

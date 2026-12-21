@@ -1,4 +1,6 @@
 import { LLMSettings } from '../state/settings';
+import type { Attachment } from '../llm/attachments';
+import type { WebSource } from '../llm/client';
 import { PlanDoc } from '../planner/plan';
 import { TemplateProfile } from '../template/profile';
 import { buildDeck, Deck, DeckItem } from './deck';
@@ -27,6 +29,8 @@ export interface BuildProgress {
 export interface BuildResult {
   /** Diapositives créées, dans l'ordre */
   slideIds: string[];
+  /** Sources web consultées pendant la rédaction */
+  sources: WebSource[];
   /** Création interrompue : arrêt demandé ou erreur (message) */
   interrupted?: { stopped: boolean; error?: string };
   created: number;
@@ -189,6 +193,8 @@ export async function buildPresentation(opts: {
   brief: string;
   signal?: AbortSignal;
   onProgress?: (p: BuildProgress) => void;
+  /** Fichiers joints dans la conversation */
+  attachments?: Attachment[];
   /** Série précédente à remplacer : supprimée seulement si la nouvelle va au bout */
   replace?: string[];
 }): Promise<BuildResult> {
@@ -201,6 +207,8 @@ export async function buildPresentation(opts: {
   const emit = (patch: Partial<BuildProgress>) => opts.onProgress?.({ ...Object.assign(progress, patch) });
   emit({});
 
+  const result: BuildResult = { slideIds: [], created: 0, todo: [], failed: [], images: [], sources: [], ms: 0 };
+
   // Rédaction en parallèle (au plus CONCURRENCY appels à la fois), dans l'ordre du déroulé
   const specs = new Map<string, Promise<AnySpec>>();
   let next = 0;
@@ -212,7 +220,15 @@ export async function buildPresentation(opts: {
       await slot();
       running++;
       try {
-        return await writeSlideContent({ settings: opts.settings, plan, slide: c.slide, brief: opts.brief, signal: opts.signal });
+        return await writeSlideContent({
+          settings: opts.settings,
+          plan,
+          slide: c.slide,
+          brief: opts.brief,
+          attachments: opts.attachments,
+          signal: opts.signal,
+          onSources: (s) => result.sources.push(...s),
+        });
       } finally {
         running--;
         waiters.shift()?.();
@@ -225,7 +241,6 @@ export async function buildPresentation(opts: {
 
   const starter = await emptyStarter();
   const todoTitles = new Set<string>();
-  const result: BuildResult = { slideIds: [], created: 0, todo: [], failed: [], images: [], ms: 0 };
   try {
   for (const item of deck.items) {
     if (opts.signal?.aborted) throw new DOMException('Arrêté', 'AbortError');
@@ -306,6 +321,7 @@ export async function buildPresentation(opts: {
     await ctx.sync();
   }).catch(() => undefined);
 
+  result.sources = [...new Map(result.sources.map((x) => [x.url, x])).values()];
   result.ms = Math.round(performance.now() - t0);
   emit({ phase: 'done' });
   return result;

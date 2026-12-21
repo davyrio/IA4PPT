@@ -1,4 +1,5 @@
-import { LLMClient } from '../llm/client';
+import { LLMClient, WebSource } from '../llm/client';
+import { Attachment } from '../llm/attachments';
 import { LLMSettings } from '../state/settings';
 import { Message } from '../state/conversation';
 import { TemplateProfile } from '../template/profile';
@@ -23,7 +24,10 @@ export async function generatePlan(opts: {
   profile?: TemplateProfile;
   messages: Message[];
   current?: PlanDoc;
+  /** Fichiers joints dans la conversation : transmis au modèle */
+  attachments?: Attachment[];
   signal?: AbortSignal;
+  onSources?: (s: WebSource[]) => void;
 }): Promise<PlanDoc> {
   const patterns = availablePatterns(opts.profile);
   const charter = opts.profile ? describeCharter(opts.profile) : 'Masque du document inconnu : modèles composés uniquement.';
@@ -31,11 +35,15 @@ export async function generatePlan(opts: {
   const draft = await client.structured(
     [
       { role: 'system', content: planSystemPrompt(patterns, charter) },
-      { role: 'user', content: planUserPrompt(transcriptOf(opts.messages), opts.current ? JSON.stringify(toDraft(opts.current)) : undefined) },
+      {
+        role: 'user',
+        content: planUserPrompt(transcriptOf(opts.messages), opts.current ? JSON.stringify(toDraft(opts.current)) : undefined, !!opts.attachments?.length, opts.settings.webSearch),
+        attachments: opts.attachments,
+      },
     ],
     planSchema(patterns),
     'plan_presentation',
-    { signal: opts.signal }
+    { signal: opts.signal, webSearch: opts.settings.webSearch, onSources: opts.onSources }
   );
   if (!draft.sections.some((s) => s.slides.length)) throw new Error('Le plan proposé ne contient aucune diapositive');
   return fromDraft(draft, (opts.current?.revision ?? 0) + 1, opts.settings.model);

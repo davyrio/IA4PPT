@@ -1,5 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LLMClient, ChatMessage } from '../llm/client';
+import { Attachment, recallAttachment, rememberAttachment } from '../llm/attachments';
 import { LLMSettings, loadSettings, saveSettings, isConfigured } from './settings';
 import { Conversation, Message, emptyConversation, loadConversation, newId, saveConversation } from './conversation';
 import { loadTemplate, TemplateState } from '../office/templateLoader';
@@ -22,6 +23,22 @@ export function latestPlanId(messages: Message[]): string | undefined {
   return undefined;
 }
 
+/**
+ * Fichiers joints d'un message, complets s'ils sont encore en mémoire ; sinon une mention
+ * (le document n'en garde que le nom).
+ */
+export function fullAttachments(m: Message): Attachment[] | undefined {
+  if (!m.attachments?.length) return undefined;
+  return m.attachments.map(
+    (a) => recallAttachment(a.id) ?? { ...a, kind: 'text', text: '(Contenu non disponible : le volet a été rechargé. Demandez à l\'utilisateur de joindre à nouveau ce fichier si besoin.)' }
+  );
+}
+
+/** Tous les fichiers joints de la conversation (pour le plan et la rédaction). */
+export function conversationAttachments(messages: Message[]): Attachment[] {
+  return messages.flatMap((m) => fullAttachments(m) ?? []);
+}
+
 /** Messages envoyés au modèle de conversation : les cartes de plan sont converties en texte. */
 function toChatMessages(history: Message[]): ChatMessage[] {
   const latest = latestPlanId(history);
@@ -35,6 +52,7 @@ function toChatMessages(history: Message[]): ChatMessage[] {
           ? 'Plan proposé, affiché à l\'utilisateur dans une carte modifiable (version actuelle, modifications manuelles comprises) :\n\n' + planToText(m.plan)
           : '(Ancienne version du plan, remplacée depuis.)'
         : m.content,
+      attachments: m.role === 'user' ? fullAttachments(m) : undefined,
     }));
 }
 
@@ -48,7 +66,7 @@ interface Store {
   updateSettings: (s: LLMSettings) => void;
   conversation: Conversation;
   busy: boolean;
-  send: (text: string) => Promise<void>;
+  send: (text: string, attachments?: Attachment[]) => Promise<void>;
   stop: () => void;
   retry: () => Promise<void>;
   newConversation: () => void;
@@ -91,6 +109,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [template, setTemplate] = useState<TemplateState>({ status: 'loading' });
   const [reviewing, setReviewing] = useState(false);
   const [building, setBuilding] = useState<Store['building']>(null);
+  /** Création directe : plan à créer dès qu'il est prêt */
+  const [pendingBuild, setPendingBuild] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const refreshTemplate = useCallback((reanalyse = false) => {
@@ -172,9 +192,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           profile,
           messages: history,
           current: history.find((m) => m.id === currentId)?.plan,
+          attachments: conversationAttachments(history),
           signal: controller.signal,
+          onSources: (sources) => patchMessage(card.id, { sources }),
         });
         patchMessage(card.id, { plan, content: plan.notes, status: 'done' });
+        if (settings.directBuild) setPendingBuild(card.id);
       } catch (e) {
         patchMessage(card.id, controller.signal.aborted ? { status: 'stopped' } : { status: 'error', error: e instanceof Error ? e.message : String(e) });
       } finally {
@@ -192,6 +215,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const answer: Message = { id: newId(), role: 'assistant', content: '', createdAt: new Date().toISOString(), status: 'streaming', model: settings.model };
       setConversation((c) => ({ ...c, updatedAt: answer.createdAt, messages: [...history, answer] }));
       setBusy(true);
+      let searching = false;
       const controller = new AbortController();
       abortRef.current = controller;
 
@@ -207,12 +231,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             // Le marqueur n'est jamais affiché, même pendant la diffusion
             patchMessage(answer.id, { content: full.replace(PLAN_MARKER, '').replace(/\[\[?P?L?A?N?\]?$/, '') });
           },
-          { signal: controller.signal }
+          {
+            signal: controller.signal,
+            webSearch: settings.webSearch,
+            onStatus: (st) => {
+              if ((st === 'searching') !== searching) {
+                searching = st === 'searching';
+                patchMessage(answer.id, { searching });
+              }
+            },
+            onSources: (sources) => patchMessage(answer.id, { sources }),
+          }
         );
         wantsPlan = !controller.signal.aborted && full.includes(PLAN_MARKER);
-        patchMessage(answer.id, { content: full.replace(PLAN_MARKER, '').trim(), status: controller.signal.aborted ? 'stopped' : 'done' });
+        patchMessage(answer.id, { content: full.replace(PLAN_MARKER, '').trim(), status: controller.signal.aborted ? 'stopped' : 'done', searching: false });
       } catch (e) {
-        patchMessage(answer.id, { status: 'error', error: e instanceof Error ? e.message : String(e) });
+        patchMessage(answer.id, { status: 'error', searching: false, error: e instanceof Error ? e.message : String(e) });
       } finally {
         abortRef.current = null;
         setBusy(false);
@@ -292,6 +326,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           profile: template.profile,
           settings,
           brief: transcriptOf(conversation.messages).slice(-6000),
+          attachments: conversationAttachments(conversation.messages),
           signal: controller.signal,
           replace,
           onProgress: (progress) => setBuilding({ messageId, progress }),
@@ -306,6 +341,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             todo: r.todo,
             failed: it?.error ? [{ title: 'Création interrompue', error: it.error }, ...r.failed] : r.failed,
             images: r.images,
+            sources: r.sources,
             slideIds: r.slideIds,
             interrupted: !!it,
             stopped: it?.stopped,
@@ -325,15 +361,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [conversation.messages, busy, buildBlocker, template, settings]
   );
 
+  useEffect(() => {
+    if (!pendingBuild || busy) return;
+    setPendingBuild(null);
+    if (!buildBlocker) createSlides(pendingBuild, 'append');
+  }, [pendingBuild, busy, buildBlocker, createSlides]);
+
   const send = useCallback(
-    async (text: string) => {
-      const content = text.trim();
+    async (text: string, attachments?: Attachment[]) => {
+      const files = attachments?.length ? attachments : undefined;
+      const content = text.trim() || (files ? 'Voici les fichiers joints.' : '');
       if (!content || busy) return;
+      files?.forEach(rememberAttachment);
       if (!configured) {
         setView('settings');
         return;
       }
-      const userMsg: Message = { id: newId(), role: 'user', content, createdAt: new Date().toISOString(), status: 'done' };
+      const userMsg: Message = { id: newId(), role: 'user', content, createdAt: new Date().toISOString(), status: 'done', attachments: files };
       await respond([...conversation.messages, userMsg]);
     },
     [busy, configured, conversation.messages, respond]

@@ -1,10 +1,14 @@
-import { LLMClient } from '../llm/client';
+import { LLMClient, WebSource } from '../llm/client';
+import { Attachment } from '../llm/attachments';
 import { LLMSettings } from '../state/settings';
 import { patternLabel, PATTERNS } from '../planner/catalog';
 import { PlanDoc, PlanSlide, sectionNumbers } from '../planner/plan';
 import { AnySpec, normalise, SPEC_GUIDES, SPEC_SCHEMAS } from './specs';
 
-export const CONTENT_PROMPT_VERSION = 'content-1';
+export const CONTENT_PROMPT_VERSION = 'content-2';
+
+/** Au-delà, les fichiers ne sont pas renvoyés à chaque diapositive (le plan en a repris l'essentiel). */
+const FILES_PER_SLIDE_MAX = 4 * 1024 * 1024;
 
 const SYSTEM = `Tu rédiges le contenu d'UNE diapositive d'une présentation professionnelle d'In Extenso (expertise comptable et conseil), en français.
 
@@ -13,7 +17,8 @@ Règles :
 - Style de consultant : phrases courtes et factuelles, verbes d'action, pas de jargon creux, pas de point d'exclamation, pas d'emoji.
 - Respecte strictement le nombre d'éléments et les budgets de mots du modèle : le texte doit tenir dans la place prévue.
 - N'invente jamais de chiffre, de date, de nom ni de source. Si une donnée manque, écris « [à compléter : ce qu'il faut] » ; pour un chiffre clé inconnu, mets « XX » dans la valeur et précise dans le libellé.
-- Reprends fidèlement les informations données par l'utilisateur.
+- Reprends fidèlement les informations données par l'utilisateur et celles des fichiers joints.
+- Si la recherche web est disponible, utilise-la seulement pour un fait public précis (chiffre de marché, réglementation) et cite la source en fin de texte entre parenthèses (« source : … »).
 - Pas de puce, de numéro ni de tiret en début de texte : la mise en forme est faite par l'application.
 - Majuscule seulement en début de phrase et aux noms propres.`;
 
@@ -29,7 +34,16 @@ function outline(plan: PlanDoc, current: PlanSlide): string {
 }
 
 /** Rédige le contenu détaillé d'une diapositive de contenu selon son modèle. */
-export async function writeSlideContent(opts: { settings: LLMSettings; plan: PlanDoc; slide: PlanSlide; brief: string; signal?: AbortSignal }): Promise<AnySpec> {
+export async function writeSlideContent(opts: {
+  settings: LLMSettings;
+  plan: PlanDoc;
+  slide: PlanSlide;
+  brief: string;
+  attachments?: Attachment[];
+  signal?: AbortSignal;
+  onSources?: (s: WebSource[]) => void;
+}): Promise<AnySpec> {
+  const files = opts.attachments?.length && opts.attachments.reduce((n, a) => n + (a.dataUrl?.length ?? a.text?.length ?? 0), 0) <= FILES_PER_SLIDE_MAX ? opts.attachments : undefined;
   const { plan, slide } = opts;
   const pattern = slide.pattern;
   const def = PATTERNS.find((p) => p.id === pattern);
@@ -46,11 +60,11 @@ export async function writeSlideContent(opts: { settings: LLMSettings; plan: Pla
   const spec = await client.structured(
     [
       { role: 'system', content: SYSTEM },
-      { role: 'user', content: user },
+      { role: 'user', content: user, attachments: files },
     ],
     SPEC_SCHEMAS[pattern],
     `diapositive_${pattern}`,
-    { signal: opts.signal }
+    { signal: opts.signal, webSearch: opts.settings.webSearch, onSources: opts.onSources }
   );
   return normalise({ pattern, spec } as AnySpec);
 }

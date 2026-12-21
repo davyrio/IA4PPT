@@ -160,6 +160,51 @@ export default function SettingsView() {
 
       </section>
 
+      <section className="mt-6 space-y-3">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-500">Comportement</h2>
+        <Toggle
+          label="Recherche web"
+          hint="Le modèle peut chercher des faits publics (chiffres, réglementation) ; les sources sont affichées."
+          checked={draft.webSearch}
+          onChange={(v) => setDraft({ ...draft, webSearch: v })}
+        />
+        <Toggle
+          label="Créer les diapositives directement"
+          hint="La création démarre dès que le plan est rédigé ; le plan reste modifiable pour recréer."
+          checked={draft.directBuild}
+          onChange={(v) => setDraft({ ...draft, directBuild: v })}
+        />
+        <div>
+          <label className="label">API du proxy</label>
+          <select className="field" value={draft.api} onChange={(e) => setDraft({ ...draft, api: e.target.value as typeof draft.api })}>
+            <option value="auto">Automatique (Responses, repli sur Chat Completions)</option>
+            <option value="responses">Responses</option>
+            <option value="chat">Chat Completions</option>
+          </select>
+          <p className="mt-1 text-[11px] text-ink-400">Responses permet la recherche web avec tous les modèles (GPT compris).</p>
+        </div>
+      </section>
+
+      <section className="mt-6 space-y-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-500">Connecteurs</h2>
+        {draft.connectors.length ? (
+          <ul className="space-y-1 text-xs">
+            {draft.connectors.map((c) => (
+              <li key={c.id} className="flex items-center gap-2">
+                <input type="checkbox" checked={c.enabled} onChange={(e) => setDraft({ ...draft, connectors: draft.connectors.map((x) => (x.id === c.id ? { ...x, enabled: e.target.checked } : x)) })} />
+                <span className="font-medium">{c.name}</span>
+                <span className="truncate text-ink-400">{c.kind.toUpperCase()} · {c.url}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[11px] text-ink-500 dark:text-ink-400">
+            Bientôt : connecteurs API ou MCP vers vos outils (CRM, comptabilité, documentation), appelés par le modèle pendant la conversation et la
+            rédaction.
+          </p>
+        )}
+      </section>
+
       <section className="mt-6 space-y-4">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-500">Images libres de droits</h2>
         <p className="text-[11px] text-ink-500 dark:text-ink-400">
@@ -193,5 +238,25 @@ export default function SettingsView() {
         </div>
       </section>
     </div>
+  );
+}
+
+function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3">
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm text-ink-800 dark:text-ink-100">{label}</span>
+        {hint && <span className="block text-[11px] text-ink-400">{hint}</span>}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${checked ? 'bg-brand-500' : 'bg-ink-200 dark:bg-ink-700'}`}
+      >
+        <span className={`h-4 w-4 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
+      </button>
+    </label>
   );
 }

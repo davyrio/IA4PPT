@@ -1,3 +1,5 @@
+import type { ConnectorConfig } from '../connectors/registry';
+
 export interface LLMSettings {
   endpoint: string;
   apiKey: string;
@@ -5,6 +7,14 @@ export interface LLMSettings {
   /** Images libres de droits : clés Unsplash et Pexels (facultatives) */
   unsplashKey: string;
   pexelsKey: string;
+  /** API du proxy : auto (Responses, repli sur Chat Completions), ou forcée */
+  api: 'auto' | 'responses' | 'chat';
+  /** Recherche web autorisée dans la conversation et la rédaction */
+  webSearch: boolean;
+  /** Créer les diapositives dès que le plan est rédigé, sans attendre la validation */
+  directBuild: boolean;
+  /** Connecteurs API ou MCP (préparation, voir connectors/registry) */
+  connectors: ConnectorConfig[];
 }
 
 const STORAGE_KEY = 'llm_settings';
@@ -15,6 +25,10 @@ export const DEFAULT_SETTINGS: LLMSettings = {
   model: '',
   unsplashKey: '',
   pexelsKey: '',
+  api: 'auto',
+  webSearch: false,
+  directBuild: false,
+  connectors: [],
 };
 
 export function loadSettings(): LLMSettings {

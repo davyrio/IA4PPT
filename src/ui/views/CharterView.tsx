@@ -3,6 +3,7 @@ import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Load
 import { useStore } from '../../state/store';
 import { groupByRole, LayoutInfo, ROLES, roleLabel, RoleId, TemplateProfile, Warning, zoneLabel } from '../../template/profile';
 import LayoutThumb from '../LayoutThumb';
+import { charterHealth } from '../../template/health';
 
 const fmt = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
 
@@ -21,7 +22,23 @@ function Section({ title, children, aside }: { title: string; children: React.Re
 function Summary({ profile, fromCache, readMs, inDocument }: { profile: TemplateProfile; fromCache: boolean; readMs: number; inDocument: boolean }) {
   const { refreshTemplate } = useStore();
   const linked = profile.layouts.filter((l) => l.layoutId).length;
+  const health = charterHealth(profile, inDocument);
+  const tone = {
+    ok: 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-900/10 dark:text-emerald-200',
+    partial: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/50 dark:bg-amber-900/10 dark:text-amber-200',
+    blocking: 'border-red-200 bg-red-50 text-red-800 dark:border-red-900/50 dark:bg-red-900/10 dark:text-red-200',
+  }[health.level];
+  const headline = { ok: 'Charte prête', partial: 'Charte partiellement couverte', blocking: 'Charte inutilisable' }[health.level];
   return (
+    <div className="space-y-2">
+    <div className={`rounded-xl border px-3 py-2 text-xs ${tone}`}>
+      <p className="font-semibold">{headline}</p>
+      <ul className="mt-0.5 space-y-0.5">
+        {health.details.map((d, i) => (
+          <li key={i}>{d}</li>
+        ))}
+      </ul>
+    </div>
     <div className="rounded-xl border border-ink-100 p-3 dark:border-ink-800">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -50,6 +67,7 @@ function Summary({ profile, fromCache, readMs, inDocument }: { profile: Template
       <p className={`mt-0.5 text-[10px] ${inDocument && linked < profile.layouts.length ? 'text-amber-600' : 'text-ink-400'}`}>
         {inDocument ? `Dispositions retrouvées dans PowerPoint : ${linked} / ${profile.layouts.length}` : "Fichier d'exemple : pas de rattachement à PowerPoint"}
       </p>
+    </div>
     </div>
   );
 }
@@ -128,9 +146,9 @@ function Attention({ profile }: { profile: TemplateProfile }) {
         </button>
       }
     >
-      <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-2.5 dark:border-amber-900/50 dark:bg-amber-900/10">
+      <div className="rounded-lg border border-ink-100 p-2.5 dark:border-ink-800">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-semibold">À signaler au responsable du masque ({report.length})</p>
+          <p className="text-xs font-semibold">À transmettre au responsable du masque ({report.length})</p>
           {report.length > 0 && (
             <button className="btn-secondary shrink-0 px-2 py-0.5 text-[11px]" onClick={copy} title="Copier la liste pour l'envoyer">
               {copied ? <CheckCircle2 className="h-3 w-3" /> : <Copy className="h-3 w-3" />} {copied ? 'Copié' : 'Copier'}
@@ -142,7 +160,7 @@ function Attention({ profile }: { profile: TemplateProfile }) {
         ) : (
           <p className="mt-1 text-xs text-ink-500">Aucun défaut repéré.</p>
         )}
-        <p className="mt-1.5 text-[11px] text-ink-500 dark:text-ink-400">Défauts du masque lui-même. En attendant, l'application respecte le masque tel qu'il est.</p>
+        <p className="mt-1.5 text-[11px] text-ink-500 dark:text-ink-400">Défauts du masque lui-même, sans effet sur l'utilisation : à transmettre si vous le souhaitez.</p>
       </div>
 
       <div className="rounded-lg border border-ink-100 p-2.5 dark:border-ink-800">

@@ -1,28 +1,24 @@
 import { useStore } from '../state/store';
-import { groupByRole } from '../template/profile';
+import { charterHealth } from '../template/health';
 
-/** Pastille d'état du masque du document : ouvre l'écran « Charte ». */
+const DOT = { ok: 'bg-emerald-500', partial: 'bg-amber-500', blocking: 'bg-red-600' };
+
+/** Pastille d'état de la charte : vert, orange ou rouge. Ouvre l'écran « Charte ». */
 export default function TemplateChip() {
   const { template, setView } = useStore();
 
   const [dot, label, title] = (() => {
     switch (template.status) {
       case 'loading':
-        return ['bg-ink-300 animate-pulse', 'Lecture du masque…', 'Analyse du masque du document'];
+        return ['bg-ink-300 animate-pulse', 'Charte…', 'Lecture du masque du document'];
       case 'ready': {
-        const p = template.profile;
-        const types = groupByRole(p).filter((g) => !['other', 'blank'].includes(g.role)).length;
-        const warn = [...p.warnings, ...p.review.remarks].some((w) => w.action === 'report');
-        return [
-          warn ? 'bg-amber-500' : 'bg-emerald-500',
-          `Charte · ${types} types`,
-          `${p.layouts.length} dispositions, ${types} types de diapositives, polices ${p.fonts.heading} / ${p.fonts.body}. Cliquer pour voir le détail.`,
-        ];
+        const h = charterHealth(template.profile, template.source === 'document');
+        return [DOT[h.level], h.level === 'blocking' ? `Charte · ${h.short}` : 'Charte', `${h.details.join('\n')}\nCliquer pour le détail.`];
       }
       case 'unavailable':
         return ['bg-ink-300', 'Hors PowerPoint', template.reason];
       case 'error':
-        return ['bg-brand-500', 'Masque illisible', `${template.error}. Cliquer pour le détail.`];
+        return [DOT.blocking, 'Charte · masque illisible', `${template.error}\nCliquer pour le détail.`];
     }
   })();
 
@@ -32,7 +28,7 @@ export default function TemplateChip() {
       title={title}
       className="ml-1 inline-flex min-w-0 items-center gap-1.5 truncate rounded-full border border-ink-200 px-2 py-0.5 text-[11px] text-ink-600 hover:bg-ink-50 dark:border-ink-700 dark:text-ink-300 dark:hover:bg-ink-800"
     >
-      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+      <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
       <span className="truncate">{label}</span>
     </button>
   );

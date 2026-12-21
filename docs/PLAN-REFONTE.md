@@ -389,6 +389,32 @@ orchestration), bouton et suivi dans la carte de plan.
 - **Reste à faire** : images (étape 5) ; « Recréer » ajoute une nouvelle série à la fin (pas de
   remplacement) ; sur d'autres masques, contrôler la place de la ligne message.
 
+### Résultats de l'étape 5 (21/12/2026, vérifié dans PowerPoint Windows)
+
+Code : `src/images/` (`search.ts` recherche et recadrage, `insert.ts` pose dans la zone),
+`src/ui/PhotoPicker.tsx`.
+
+- **Clés** Unsplash et Pexels dans les Réglages (facultatives : sans clé, zones laissées vides et
+  signalées). Les anciens services, avec leurs clés en clair, sont supprimés du code, ainsi
+  qu'axios. Les clés restent dans l'historique Git et sur GitHub : **à renouveler** chez Unsplash
+  et Pexels.
+- **Choix automatique** à la création : requête en anglais rédigée par l'IA avec le contenu,
+  recherche dans les deux sources (résultats entrelacés, orientation de la zone), une photo
+  différente par zone. 4 images en 4 à 5 s en plus.
+- **Recadrage** dans le volet aux proportions exactes de la zone (centré, JPEG ≈ 500 Ko), donc
+  aucune déformation ni recadrage PowerPoint à reprendre.
+- **Pose** : zone vide sélectionnée puis insertion, l'image remplace la zone et reste liée à la
+  disposition. Remplacement : supprimer l'image supprime aussi la zone dans PowerPoint ; la
+  nouvelle image est posée au même emplacement et aux mêmes dimensions.
+- **Crédits** : texte de remplacement (« Photo : auteur sur Unsplash (lien) ») et tag
+  `INEXIA_PHOTO` ; signalement d'utilisation à Unsplash (règle de son API).
+- **Volet** : vignettes des images dans le récapitulatif ; un clic ouvre la recherche (mots-clés
+  modifiables, « Autres photos ») et remplace l'image.
+- **Robustesse** : une diapositive refusée par PowerPoint est supprimée puis refaite en texte simple,
+  et signalée, au lieu d'arrêter la création (cas vu une fois, non reproduit).
+- **Pas encore fait** : couverture illustrée (l'image des couvertures est décorative dans ce
+  masque) ; pictos de la charte.
+
 Le **lot 2** (modifier et contrôler les diapositives) s'appuiera sur les tags et les
 spécifications enregistrées : régénérer une diapositive, changer de modèle, raccourcir un texte,
 vérifier la conformité d'une présentation existante.

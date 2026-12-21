@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Image as ImageIcon,
   Info,
   ListTree,
   Loader2,
@@ -18,6 +19,8 @@ import {
 } from 'lucide-react';
 import { BuildSummary, Message } from '../state/conversation';
 import { BuildProgress } from '../render/build';
+import PhotoPicker from './PhotoPicker';
+import { hasImageKeys } from '../state/settings';
 import { latestPlanId, useStore } from '../state/store';
 import { availablePatterns, patternLabel, PATTERNS, PatternId } from '../planner/catalog';
 import { countSlides, emptySection, emptySlide, PlanDoc, planToText, sectionNumbers } from '../planner/plan';
@@ -70,12 +73,13 @@ function MiniButton({ title, onClick, children, disabled }: { title: string; onC
 
 /** Avancement de la création : rédaction en parallèle, puis création dans l'ordre. */
 function BuildProgressView({ progress: p, onStop }: { progress: BuildProgress; onStop: () => void }) {
-  const ratio = p.total ? (p.written / Math.max(1, p.toWrite)) * 0.5 + (p.built / p.total) * 0.5 : 0;
+  const img = p.toPlace ? (p.images ?? 0) / p.toPlace : 0;
+  const ratio = p.total ? (p.written / Math.max(1, p.toWrite)) * 0.4 + (p.built / p.total) * 0.4 + img * 0.2 : 0;
   return (
     <div className="border-t border-ink-100 px-3 py-2.5 dark:border-ink-800">
       <div className="flex items-center gap-2 text-xs">
         <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-500" />
-        <span className="font-medium">{p.built ? 'Création des diapositives' : 'Rédaction du contenu'}</span>
+        <span className="font-medium">{p.phase === 'images' ? 'Choix des images' : p.built ? 'Création des diapositives' : 'Rédaction du contenu'}</span>
         <button className="ml-auto text-[11px] text-ink-500 hover:underline" onClick={onStop}>
           Arrêter
         </button>
@@ -85,14 +89,18 @@ function BuildProgressView({ progress: p, onStop }: { progress: BuildProgress; o
       </div>
       <p className="mt-1.5 truncate text-[11px] text-ink-500">
         Contenus rédigés {p.written}/{p.toWrite} · diapositives créées {p.built}/{p.total}
+        {p.toPlace ? ` · images ${p.images ?? 0}/${p.toPlace}` : ''}
         {p.current ? ` · ${p.current}` : ''}
       </p>
     </div>
   );
 }
 
-function BuildSummaryView({ summary: b, current }: { summary: BuildSummary; current: number }) {
+function BuildSummaryView({ messageId, summary: b, current }: { messageId: string; summary: BuildSummary; current: number }) {
+  const { replacePhoto, settings, setView } = useStore();
+  const [open, setOpen] = useState<number | null>(null);
   const ok = b.created > 0;
+  const images = b.images ?? [];
   return (
     <div className="space-y-1 border-t border-ink-100 px-3 py-2.5 text-[11px] dark:border-ink-800">
       {ok ? (
@@ -115,6 +123,50 @@ function BuildSummaryView({ summary: b, current }: { summary: BuildSummary; curr
           {f.title} : {f.error}
         </p>
       ))}
+      {images.length > 0 && (
+        <div className="pt-1">
+          <p className="mb-1 flex items-center gap-1.5 font-medium text-ink-600 dark:text-ink-300">
+            <ImageIcon className="h-3.5 w-3.5" /> Images ({images.length})
+            <span className="font-normal text-ink-400">· cliquez pour en changer</span>
+          </p>
+          {!hasImageKeys(settings) && (
+            <p className="mb-1 text-ink-500">
+              Zones laissées vides : ajoutez une clé Unsplash ou Pexels dans les{' '}
+              <button className="underline" onClick={() => setView('settings')}>
+                Réglages
+              </button>
+              .
+            </p>
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            {images.map((im, i) => (
+              <button
+                key={im.slideId + im.zone}
+                onClick={() => setOpen(open === i ? null : i)}
+                title={`${im.slideTitle}${im.photo ? `\nPhoto : ${im.photo.author} sur ${im.photo.source === 'unsplash' ? 'Unsplash' : 'Pexels'}` : '\nZone vide'}`}
+                className={`h-11 w-14 overflow-hidden rounded-md bg-ink-100 ring-offset-1 hover:ring-2 hover:ring-brand-500 dark:bg-ink-800 ${open === i ? 'ring-2 ring-brand-500' : ''}`}
+              >
+                {im.photo ? <img src={im.photo.thumb} alt="" className="h-full w-full object-cover" /> : <ImageIcon className="mx-auto h-4 w-4 text-ink-300" />}
+              </button>
+            ))}
+          </div>
+          {open !== null && images[open] && hasImageKeys(settings) && (
+            <>
+              <p className="mt-1.5 truncate text-ink-500">{images[open].slideTitle}</p>
+              <PhotoPicker target={images[open]} onPick={(p) => replacePhoto(messageId, open, p)} />
+              {images[open].photo && (
+                <p className="mt-1 text-[10.5px] text-ink-400">
+                  Photo actuelle :{' '}
+                  <a href={images[open].photo!.authorUrl} target="_blank" rel="noreferrer" className="underline">
+                    {images[open].photo!.author}
+                  </a>{' '}
+                  sur {images[open].photo!.source === 'unsplash' ? 'Unsplash' : 'Pexels'}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -383,7 +435,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
         </div>
       )}
       {building?.messageId === message.id && <BuildProgressView progress={building.progress} onStop={stop} />}
-      {!building && message.built && <BuildSummaryView summary={message.built} current={plan.revision} />}
+      {!building && message.built && <BuildSummaryView messageId={message.id} summary={message.built} current={plan.revision} />}
     </div>
   );
 }

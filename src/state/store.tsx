@@ -11,7 +11,9 @@ import { PLAN_MARKER, systemPrompt } from '../prompts/system';
 import { generatePlan } from '../planner/generate';
 import { PlanDoc, planToText } from '../planner/plan';
 import { transcriptOf } from '../planner/generate';
-import { buildPresentation, BuildProgress } from '../render/build';
+import { buildPresentation, BuildProgress, slim } from '../render/build';
+import { croppedBase64, Photo, trackUse } from '../images/search';
+import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
 
 /** Dernier plan de la conversation (celui qui est modifiable). */
@@ -66,6 +68,8 @@ interface Store {
   /** Pourquoi la création est impossible (sinon `null`) */
   buildBlocker: string | null;
   createSlides: (messageId: string) => Promise<void>;
+  /** Remplace la photo d'une zone d'image créée */
+  replacePhoto: (messageId: string, index: number, photo: Photo) => Promise<void>;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -230,6 +234,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ? 'Charte inutilisable : voir l\'écran Charte'
           : null;
 
+  const replacePhoto = useCallback(
+    async (messageId: string, index: number, photo: Photo) => {
+      const target = conversation.messages.find((m) => m.id === messageId)?.built?.images?.[index];
+      if (!target) return;
+      let shapeId: string;
+      try {
+        shapeId = await placePhoto(target, await croppedBase64(photo, target.ratio), photo);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        throw new Error(/ItemNotFound|introuvable/i.test(msg) ? 'Diapositive introuvable : a-t-elle été supprimée ?' : msg);
+      }
+      trackUse(photo, settings);
+      patchMessage(messageId, (m) => ({
+        built: m.built && { ...m.built, images: m.built.images?.map((x, i) => (i === index ? { ...x, shapeId, photo: slim(photo) } : x)) },
+      }));
+    },
+    [conversation.messages, settings]
+  );
+
   const createSlides = useCallback(
     async (messageId: string) => {
       const msg = conversation.messages.find((m) => m.id === messageId);
@@ -253,7 +276,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             setBuilding({ messageId, progress });
           },
         });
-        patchMessage(messageId, { built: { at, revision: plan.revision, created: r.created, ms: r.ms, todo: r.todo, failed: r.failed } });
+        patchMessage(messageId, { built: { at, revision: plan.revision, created: r.created, ms: r.ms, todo: r.todo, failed: r.failed, images: r.images } });
       } catch (e) {
         const stopped = controller.signal.aborted;
         patchMessage(messageId, {
@@ -300,8 +323,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, replacePhoto }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, replacePhoto]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

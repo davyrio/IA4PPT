@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@types/office-js": "^1.0.618",
-    "axios": "^1.6.7",
     "jszip": "^3.10.2",
     "lucide-react": "^0.344.0",
     "react": "^18.2.0",

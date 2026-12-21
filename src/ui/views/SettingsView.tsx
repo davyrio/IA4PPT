@@ -76,7 +76,7 @@ export default function SettingsView() {
   };
 
   const save = () => {
-    updateSettings({ endpoint: draft.endpoint.trim(), apiKey: draft.apiKey.trim(), model: draft.model });
+    updateSettings({ ...draft, endpoint: draft.endpoint.trim(), apiKey: draft.apiKey.trim(), unsplashKey: draft.unsplashKey.trim(), pexelsKey: draft.pexelsKey.trim() });
     setSaved(true);
     setTimeout(() => setView('chat'), 400);
   };
@@ -158,6 +158,29 @@ export default function SettingsView() {
           </ul>
         )}
 
+      </section>
+
+      <section className="mt-6 space-y-4">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-500">Images libres de droits</h2>
+        <p className="text-[11px] text-ink-500 dark:text-ink-400">
+          Facultatif : sans clé, les zones d'image restent vides. Clés gratuites sur unsplash.com/developers et pexels.com/api.
+        </p>
+        {(['unsplashKey', 'pexelsKey'] as const).map((k) => (
+          <div key={k}>
+            <label className="label">{k === 'unsplashKey' ? 'Clé Unsplash (Access Key)' : 'Clé Pexels'}</label>
+            <input
+              type={showKey ? 'text' : 'password'}
+              className="field"
+              value={draft[k]}
+              onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
+              autoComplete="off"
+              placeholder="Non renseignée"
+            />
+          </div>
+        ))}
+      </section>
+
+      <section className="mt-4">
         <div className="flex gap-2 pt-1">
           <button className="btn-secondary flex-1" onClick={runTests} disabled={!complete || testing}>
             {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}

@@ -6,9 +6,15 @@ import { writeSlideContent } from './content';
 import { AnySpec } from './specs';
 import { compose, hasTodo, labelledParas, mix, Style } from './compose';
 import { addBox, addSlide, fitSize, KEEP_ZONES, mapZones, para, Para, setZone } from './office';
+import { croppedBase64, orientationOf, Photo, searchPhotos, trackUse } from '../images/search';
+import { placePhoto, PlacedPhoto } from '../images/insert';
+import { hasImageKeys } from '../state/settings';
 
 export interface BuildProgress {
-  phase: 'writing' | 'building' | 'done';
+  phase: 'writing' | 'building' | 'images' | 'done';
+  /** Images posées / à poser */
+  images?: number;
+  toPlace?: number;
   /** Diapositives créées / à créer */
   built: number;
   total: number;
@@ -21,6 +27,8 @@ export interface BuildProgress {
 export interface BuildResult {
   created: number;
   firstSlideId?: string;
+  /** Zones d'image des diapositives créées, avec la photo posée */
+  images: (PlacedPhoto & { slideTitle: string })[];
   /** Diapositives qui contiennent des éléments « [à compléter] » */
   todo: string[];
   /** Diapositives créées sans contenu détaillé (échec de la rédaction) */
@@ -92,11 +100,18 @@ function fillZones(item: DeckItem, zones: Map<string, PowerPoint.Shape>, spec: A
   return filled;
 }
 
-export async function renderItem(item: DeckItem, deck: Deck, profile: TemplateProfile, spec: AnySpec | undefined, fallbackText?: string): Promise<string> {
+export interface RenderedSlide {
+  slideId: string;
+  /** Zones d'image laissées vides, à remplir */
+  images: { zone: string; shapeId: string; ratio: number }[];
+}
+
+export async function renderItem(item: DeckItem, deck: Deck, profile: TemplateProfile, spec: AnySpec | undefined, fallbackText?: string): Promise<RenderedSlide> {
   return PowerPoint.run(async (ctx) => {
     const layout = item.layout ?? deck.frame;
     if (!layout?.layoutId) throw new Error('Aucune disposition utilisable dans le masque');
     const slide = await addSlide(ctx, profile.master.id, layout);
+    try {
     const zones = await mapZones(ctx, slide, layout);
     const composed = item.kind === 'content' && (item.composed || layout === deck.frame);
     const filled = fillZones(item, zones, composed ? undefined : spec, deck);
@@ -120,7 +135,22 @@ export async function renderItem(item: DeckItem, deck: Deck, profile: TemplatePr
       if (spec) slide.tags.add('INEXIA_SPEC', JSON.stringify(spec.spec).slice(0, 30000));
     }
     await ctx.sync();
-    return slide.id;
+    const images = [...zones]
+      .filter(([key]) => /^image\d*$/.test(key))
+      .map(([key, shape]) => {
+        const box = layout.zones.find((z) => z.key === key)!.box;
+        return { zone: key, shapeId: shape.id, ratio: box.w / box.h };
+      })
+      .sort((a, b) => a.zone.localeCompare(b.zone));
+    return { slideId: slide.id, images };
+    } catch (e) {
+      // Diapositive à moitié construite : supprimée
+      await PowerPoint.run(async (c) => {
+        c.presentation.slides.getItem(slide.id).delete();
+        await c.sync();
+      }).catch(() => undefined);
+      throw e;
+    }
   });
 }
 
@@ -186,7 +216,7 @@ export async function buildPresentation(opts: {
   }
 
   const starter = await emptyStarter();
-  const result: BuildResult = { created: 0, todo: [], failed: [], ms: 0 };
+  const result: BuildResult = { created: 0, todo: [], failed: [], images: [], ms: 0 };
   for (const item of deck.items) {
     if (opts.signal?.aborted) throw new DOMException('Arrêté', 'AbortError');
     let spec: AnySpec | undefined;
@@ -203,10 +233,45 @@ export async function buildPresentation(opts: {
       }
     }
     emit({ phase: 'building', current: item.kind === 'content' ? item.slide.title : undefined });
-    const id = await renderItem(item, deck, profile, spec, fallback);
-    result.firstSlideId ??= id;
+    let r: RenderedSlide;
+    try {
+      r = await renderItem(item, deck, profile, spec, fallback);
+    } catch (e) {
+      // Contenu refusé par PowerPoint : diapositive refaite en texte simple, signalée
+      if (item.kind !== 'content' || !spec) throw e;
+      result.failed.push({ title: item.title, error: `mise en forme impossible (${e instanceof Error ? e.message : String(e)}), contenu en texte simple` });
+      r = await renderItem(item, deck, profile, undefined, specText(spec) || item.slide.content);
+    }
+    result.firstSlideId ??= r.slideId;
+    if (item.kind === 'content' && spec) {
+      const queries = spec.pattern === 'gallery' ? spec.spec.items.map((x) => x.imageQuery) : spec.pattern === 'imageText' ? [spec.spec.imageQuery] : [];
+      r.images.forEach((z, i) => result.images.push({ ...z, slideId: r.slideId, query: (queries[i] ?? queries[0] ?? item.slide.title).trim(), slideTitle: item.title }));
+    }
     result.created++;
     emit({ built: result.created });
+  }
+
+  // Images : une photo différente par zone (première trouvée non déjà utilisée)
+  if (result.images.length && hasImageKeys(opts.settings)) {
+    emit({ phase: 'images', images: 0, toPlace: result.images.length, current: undefined });
+    const used = new Set<string>();
+    for (const [i, target] of result.images.entries()) {
+      if (opts.signal?.aborted) throw new DOMException('Arrêté', 'AbortError');
+      emit({ current: target.slideTitle });
+      try {
+        const found = await searchPhotos(target.query, opts.settings, { perPage: 6, orientation: orientationOf(target.ratio, 1) });
+        const photo = found.find((p) => !used.has(p.source + p.id)) ?? found[0];
+        if (photo) {
+          used.add(photo.source + photo.id);
+          target.shapeId = await placePhoto(target, await croppedBase64(photo, target.ratio), photo);
+          target.photo = slim(photo);
+          trackUse(photo, opts.settings);
+        }
+      } catch (e) {
+        result.failed.push({ title: `Image · ${target.slideTitle}`, error: e instanceof Error ? e.message : String(e) });
+      }
+      emit({ images: i + 1 });
+    }
   }
 
   await PowerPoint.run(async (ctx) => {
@@ -218,4 +283,18 @@ export async function buildPresentation(opts: {
   result.ms = Math.round(performance.now() - t0);
   emit({ phase: 'done' });
   return result;
+}
+
+export const slim = (p: Photo): NonNullable<PlacedPhoto['photo']> => ({ id: p.id, source: p.source, thumb: p.thumb, author: p.author, authorUrl: p.authorUrl, pageUrl: p.pageUrl });
+
+/** Contenu d'un modèle mis à plat (repli en texte simple). */
+function specText(spec: AnySpec): string {
+  const out: string[] = [];
+  const walk = (v: unknown) => {
+    if (typeof v === 'string') { if (v.trim() && !/^[a-z ,-]+$/.test(v)) out.push(v.trim()); }
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') Object.entries(v).forEach(([k, x]) => k !== 'imageQuery' && walk(x));
+  };
+  walk(spec.spec);
+  return out.join('\n');
 }

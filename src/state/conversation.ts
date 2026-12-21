@@ -1,4 +1,5 @@
 import { getDocSetting, setDocSetting } from '../office/documentSettings';
+import type { PlacedPhoto } from '../images/insert';
 import type { PlanDoc } from '../planner/plan';
 
 export type MessageStatus = 'done' | 'streaming' | 'error' | 'stopped';
@@ -27,6 +28,8 @@ export interface BuildSummary {
   todo: string[];
   failed: { title: string; error: string }[];
   stopped?: boolean;
+  /** Zones d'image des diapositives créées (photo posée, à changer depuis le volet) */
+  images?: (PlacedPhoto & { slideTitle: string })[];
 }
 
 export interface Conversation {

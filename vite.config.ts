@@ -147,9 +147,6 @@ export default defineConfig({
       key: fs.readFileSync('.cert/key.pem'),
       cert: fs.readFileSync('.cert/cert.pem'),
     },
-    headers: {
-      'Access-Control-Allow-Origin': 'https://api.unsplash.com'
-    }
   },
   build: {
     outDir: 'dist',

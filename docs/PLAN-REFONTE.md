@@ -415,6 +415,29 @@ Code : `src/images/` (`search.ts` recherche et recadrage, `insert.ts` pose dans 
 - **Pas encore fait** : couverture illustrée (l'image des couvertures est décorative dans ce
   masque) ; pictos de la charte.
 
+### Résultats de l'étape 6 (21/12/2026, vérifié dans PowerPoint Windows avec claude-sonnet-5-5)
+
+- **Test de bout en bout sans intervention** : brief d'une proposition de modernisation de la
+  fonction finance (client BTP fictif), plan rédigé en 32 s, puis 26 diapositives (19 de contenu,
+  4 parties, 5 photos) créées en 18,7 s, sans échec. Aucun débordement, couleurs des parties
+  respectées, 14 diapositives signalées « à compléter » (budget détaillé, noms, dates absents du
+  brief).
+- **Série de diapositives** : chaque création est tagguée (`INEXIA_BUILD`) et ses diapositives
+  sont mémorisées avec le plan. « Recréer » propose de **remplacer** la série précédente (la
+  nouvelle prend sa place, ce qui suit reste après) ou d'**ajouter à la suite**. L'ancienne série
+  n'est supprimée que si la nouvelle va au bout.
+- **Interruption** (arrêt ou erreur) : les diapositives déjà créées sont gardées et signalées ;
+  « Recréer » les remplace, ou un lien les supprime.
+- **Récapitulatif** : diapositives à compléter (couverture comprise) et échecs cliquables pour
+  afficher la diapositive dans PowerPoint ; zone d'image sans photo signalée ; un clic sur une
+  vignette d'image affiche aussi sa diapositive.
+- **Nettoyage** : dossier `.bolt` et dernières mentions de Mistral supprimés (nom du paquet,
+  fournisseur dans le manifeste) ; lint réparé (ESLint 9, `npm run lint`) et
+  `npm run typecheck` ajouté.
+- **Pistes d'amélioration vues au test** : sur les modèles composés peu remplis (cartes, chiffres
+  clés), le bas de la zone reste vide ; centrer verticalement ou agrandir les blocs. Sous-titre de
+  couverture parfois « [à compléter : date] » au lieu du mois en cours.
+
 Le **lot 2** (modifier et contrôler les diapositives) s'appuiera sur les tags et les
 spécifications enregistrées : régénérer une diapositive, changer de modèle, raccourcir un texte,
 vérifier la conformité d'une présentation existante.

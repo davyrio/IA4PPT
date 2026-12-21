@@ -96,14 +96,55 @@ function BuildProgressView({ progress: p, onStop }: { progress: BuildProgress; o
   );
 }
 
+function SlideLink({ title, onClick, gone }: { title: string; onClick?: () => void; gone?: boolean }) {
+  if (!onClick) return <span>{title}</span>;
+  return (
+    <>
+      <button className="text-left text-ink-700 underline decoration-ink-300 underline-offset-2 hover:decoration-ink-700 dark:text-ink-200" onClick={onClick} title="Afficher la diapositive">
+        {title}
+      </button>
+      {gone && <span className="text-ink-400"> (supprimée)</span>}
+    </>
+  );
+}
+
 function BuildSummaryView({ messageId, summary: b, current }: { messageId: string; summary: BuildSummary; current: number }) {
-  const { replacePhoto, settings, setView } = useStore();
+  const { replacePhoto, settings, setView, goToSlide, deleteBuilt, busy } = useStore();
+  const [missing, setMissing] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const go = async (id?: string) => {
+    if (!id) return;
+    setMissing((await goToSlide(id)) ? null : id);
+  };
+  const todo = b.todo.map((t) => (typeof t === 'string' ? { title: t, slideId: '' } : t));
   const [open, setOpen] = useState<number | null>(null);
   const ok = b.created > 0;
   const images = b.images ?? [];
   return (
     <div className="space-y-1 border-t border-ink-100 px-3 py-2.5 text-[11px] dark:border-ink-800">
-      {ok ? (
+      {b.interrupted ? (
+        <div className="space-y-1.5">
+          <p className="flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-400">
+            <AlertCircle className="h-3.5 w-3.5" /> {b.stopped ? 'Création arrêtée' : 'Création interrompue'} après {b.created} diapositive{b.created > 1 ? 's' : ''}
+          </p>
+          {b.created > 0 && (
+            <p className="text-ink-500">
+              Elles sont gardées à la fin de la présentation. « Recréer » les remplacera, ou{' '}
+              <button
+                className="underline disabled:opacity-50"
+                disabled={busy || deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  await deleteBuilt(messageId).finally(() => setDeleting(false));
+                }}
+              >
+                {deleting ? 'suppression…' : 'supprimez-les'}
+              </button>
+              .
+            </p>
+          )}
+        </div>
+      ) : ok ? (
         <p className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
           <CheckCircle2 className="h-3.5 w-3.5" /> {b.created} diapositives créées en {Math.round(b.ms / 1000)} s
           {b.revision !== current && <span className="font-normal text-ink-400">(plan v{b.revision})</span>}
@@ -113,14 +154,23 @@ function BuildSummaryView({ messageId, summary: b, current }: { messageId: strin
           <AlertCircle className="h-3.5 w-3.5" /> {b.stopped ? 'Création arrêtée.' : 'Création impossible.'}
         </p>
       )}
-      {b.todo.length > 0 && (
-        <p className="text-amber-700 dark:text-amber-400">
-          À compléter ({b.todo.length}) : {b.todo.join(' · ')}
-        </p>
+      {todo.length > 0 && (
+        <div>
+          <p className="text-amber-700 dark:text-amber-400">
+            À compléter ({todo.length}) <span className="text-ink-400">· données absentes du brief, marquées « [à compléter] »</span>
+          </p>
+          <ul className="mt-0.5 space-y-0.5">
+            {todo.map((t, i) => (
+              <li key={i}>
+                <SlideLink title={t.title} onClick={t.slideId ? () => go(t.slideId) : undefined} gone={missing === t.slideId} />
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {b.failed.map((f, i) => (
         <p key={i} className="text-brand-700 dark:text-brand-100">
-          {f.title} : {f.error}
+          {f.slideId ? <SlideLink title={f.title} onClick={() => go(f.slideId)} gone={missing === f.slideId} /> : f.title} : {f.error}
         </p>
       ))}
       {images.length > 0 && (
@@ -142,7 +192,10 @@ function BuildSummaryView({ messageId, summary: b, current }: { messageId: strin
             {images.map((im, i) => (
               <button
                 key={im.slideId + im.zone}
-                onClick={() => setOpen(open === i ? null : i)}
+                onClick={() => {
+                  setOpen(open === i ? null : i);
+                  if (open !== i) go(im.slideId);
+                }}
                 title={`${im.slideTitle}${im.photo ? `\nPhoto : ${im.photo.author} sur ${im.photo.source === 'unsplash' ? 'Unsplash' : 'Pexels'}` : '\nZone vide'}`}
                 className={`h-11 w-14 overflow-hidden rounded-md bg-ink-100 ring-offset-1 hover:ring-2 hover:ring-brand-500 dark:bg-ink-800 ${open === i ? 'ring-2 ring-brand-500' : ''}`}
               >
@@ -196,7 +249,8 @@ function PendingPlan() {
 }
 
 export default function PlanCard({ message, isLast }: { message: Message; isLast: boolean }) {
-  const { updatePlan, retry, busy, conversation, template, building, buildBlocker, createSlides, stop } = useStore();
+  const { updatePlan, retry, busy, conversation, template, building, buildBlocker, createSlides, builtSlides, stop } = useStore();
+  const [confirm, setConfirm] = useState<number | null>(null);
   const [undo, setUndo] = useState<{ plan: PlanDoc; label: string } | null>(null);
   const [details, setDetails] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState(false);
@@ -427,9 +481,33 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
               className="btn-primary px-2.5 py-1 text-xs"
               disabled={busy || !!buildBlocker}
               title={buildBlocker ?? `Rédige le contenu de chaque diapositive puis crée les ${total} diapositives à la fin de la présentation`}
-              onClick={() => createSlides(message.id)}
+              onClick={async () => {
+                // Série précédente encore là : demander s'il faut la remplacer
+                const prev = await builtSlides(message.id);
+                if (prev.length) setConfirm(prev.length);
+                else createSlides(message.id, 'append');
+              }}
             >
               <Play className="h-3 w-3" /> {message.built?.created ? 'Recréer les diapositives' : 'Créer les diapositives'}
+            </button>
+          </div>
+        </div>
+      )}
+      {confirm !== null && !building && (
+        <div className="space-y-2 border-t border-ink-100 bg-ink-50 px-3 py-2.5 text-[11px] dark:border-ink-800 dark:bg-ink-900">
+          <p className="text-ink-700 dark:text-ink-200">
+            <span className="font-medium">Remplacer les {confirm} diapositives créées précédemment ?</span> Les modifications faites à la main sur
+            ces diapositives seront perdues. L'ancienne série n'est supprimée que si la nouvelle va au bout.
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            <button className="btn-primary px-2.5 py-1 text-xs" onClick={() => { setConfirm(null); createSlides(message.id, 'replace'); }}>
+              Remplacer
+            </button>
+            <button className="btn-secondary px-2.5 py-1 text-xs" onClick={() => { setConfirm(null); createSlides(message.id, 'append'); }}>
+              Ajouter à la suite
+            </button>
+            <button className="px-2 py-1 text-xs text-ink-500 hover:underline" onClick={() => setConfirm(null)}>
+              Annuler
             </button>
           </div>
         </div>

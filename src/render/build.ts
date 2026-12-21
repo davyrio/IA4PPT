@@ -25,14 +25,18 @@ export interface BuildProgress {
 }
 
 export interface BuildResult {
+  /** Diapositives créées, dans l'ordre */
+  slideIds: string[];
+  /** Création interrompue : arrêt demandé ou erreur (message) */
+  interrupted?: { stopped: boolean; error?: string };
   created: number;
   firstSlideId?: string;
   /** Zones d'image des diapositives créées, avec la photo posée */
   images: (PlacedPhoto & { slideTitle: string })[];
   /** Diapositives qui contiennent des éléments « [à compléter] » */
-  todo: string[];
-  /** Diapositives créées sans contenu détaillé (échec de la rédaction) */
-  failed: { title: string; error: string }[];
+  todo: { title: string; slideId: string }[];
+  /** Échecs (rédaction, mise en forme, image), rattachés à leur diapositive quand elle existe */
+  failed: { title: string; error: string; slideId?: string }[];
   ms: number;
 }
 
@@ -106,7 +110,7 @@ export interface RenderedSlide {
   images: { zone: string; shapeId: string; ratio: number }[];
 }
 
-export async function renderItem(item: DeckItem, deck: Deck, profile: TemplateProfile, spec: AnySpec | undefined, fallbackText?: string): Promise<RenderedSlide> {
+export async function renderItem(item: DeckItem, deck: Deck, profile: TemplateProfile, spec: AnySpec | undefined, fallbackText?: string, buildId?: string): Promise<RenderedSlide> {
   return PowerPoint.run(async (ctx) => {
     const layout = item.layout ?? deck.frame;
     if (!layout?.layoutId) throw new Error('Aucune disposition utilisable dans le masque');
@@ -129,6 +133,7 @@ export async function renderItem(item: DeckItem, deck: Deck, profile: TemplatePr
     }
 
     slide.tags.add('INEXIA_KIND', item.kind);
+    if (buildId) slide.tags.add('INEXIA_BUILD', buildId);
     if (item.kind === 'content') {
       slide.tags.add('INEXIA_PLAN_SLIDE', item.slide.id);
       slide.tags.add('INEXIA_PATTERN', item.slide.pattern);
@@ -184,7 +189,10 @@ export async function buildPresentation(opts: {
   brief: string;
   signal?: AbortSignal;
   onProgress?: (p: BuildProgress) => void;
+  /** Série précédente à remplacer : supprimée seulement si la nouvelle va au bout */
+  replace?: string[];
 }): Promise<BuildResult> {
+  const buildId = `b${Date.now().toString(36)}`;
   const t0 = performance.now();
   const { plan, profile } = opts;
   const deck = buildDeck(plan, profile);
@@ -216,7 +224,9 @@ export async function buildPresentation(opts: {
   }
 
   const starter = await emptyStarter();
-  const result: BuildResult = { created: 0, todo: [], failed: [], images: [], ms: 0 };
+  const todoTitles = new Set<string>();
+  const result: BuildResult = { slideIds: [], created: 0, todo: [], failed: [], images: [], ms: 0 };
+  try {
   for (const item of deck.items) {
     if (opts.signal?.aborted) throw new DOMException('Arrêté', 'AbortError');
     let spec: AnySpec | undefined;
@@ -225,7 +235,7 @@ export async function buildPresentation(opts: {
       emit({ phase: progress.written < progress.toWrite ? 'writing' : 'building', current: item.slide.title });
       try {
         spec = await specs.get(item.slide.id)!;
-        if (hasTodo(spec)) result.todo.push(item.title);
+        if (hasTodo(spec)) todoTitles.add(item.title);
       } catch (e) {
         if (opts.signal?.aborted) throw e;
         fallback = item.slide.content;
@@ -235,14 +245,20 @@ export async function buildPresentation(opts: {
     emit({ phase: 'building', current: item.kind === 'content' ? item.slide.title : undefined });
     let r: RenderedSlide;
     try {
-      r = await renderItem(item, deck, profile, spec, fallback);
+      r = await renderItem(item, deck, profile, spec, fallback, buildId);
     } catch (e) {
       // Contenu refusé par PowerPoint : diapositive refaite en texte simple, signalée
       if (item.kind !== 'content' || !spec) throw e;
       result.failed.push({ title: item.title, error: `mise en forme impossible (${e instanceof Error ? e.message : String(e)}), contenu en texte simple` });
-      r = await renderItem(item, deck, profile, undefined, specText(spec) || item.slide.content);
+      r = await renderItem(item, deck, profile, undefined, specText(spec) || item.slide.content, buildId);
     }
     result.firstSlideId ??= r.slideId;
+    result.slideIds.push(r.slideId);
+    if (item.kind === 'cover' && /\[à compléter/i.test(`${item.title} ${item.subtitle ?? ''}`)) result.todo.push({ title: 'Couverture', slideId: r.slideId });
+    if (item.kind === 'content') {
+      if (todoTitles.has(item.title)) result.todo.push({ title: item.title, slideId: r.slideId });
+      for (const f of result.failed) if (f.title === item.title) f.slideId ??= r.slideId;
+    }
     if (item.kind === 'content' && spec) {
       const queries = spec.pattern === 'gallery' ? spec.spec.items.map((x) => x.imageQuery) : spec.pattern === 'imageText' ? [spec.spec.imageQuery] : [];
       r.images.forEach((z, i) => result.images.push({ ...z, slideId: r.slideId, query: (queries[i] ?? queries[0] ?? item.slide.title).trim(), slideTitle: item.title }));
@@ -252,7 +268,7 @@ export async function buildPresentation(opts: {
   }
 
   // Images : une photo différente par zone (première trouvée non déjà utilisée)
-  if (result.images.length && hasImageKeys(opts.settings)) {
+  if (result.images.length && hasImageKeys(opts.settings) && !opts.signal?.aborted) {
     emit({ phase: 'images', images: 0, toPlace: result.images.length, current: undefined });
     const used = new Set<string>();
     for (const [i, target] of result.images.entries()) {
@@ -266,16 +282,26 @@ export async function buildPresentation(opts: {
           target.shapeId = await placePhoto(target, await croppedBase64(photo, target.ratio), photo);
           target.photo = slim(photo);
           trackUse(photo, opts.settings);
-        }
+        } else result.failed.push({ title: `Image · ${target.slideTitle}`, slideId: target.slideId, error: `aucune photo pour « ${target.query} », zone laissée vide` });
       } catch (e) {
-        result.failed.push({ title: `Image · ${target.slideTitle}`, error: e instanceof Error ? e.message : String(e) });
+        result.failed.push({ title: `Image · ${target.slideTitle}`, slideId: target.slideId, error: e instanceof Error ? e.message : String(e) });
       }
       emit({ images: i + 1 });
     }
   }
 
+  } catch (e) {
+    // Arrêt ou erreur : on garde ce qui est créé, l'utilisateur choisit (recommencer, supprimer)
+    result.interrupted = { stopped: !!opts.signal?.aborted, error: opts.signal?.aborted ? undefined : e instanceof Error ? e.message : String(e) };
+  }
+
+  // Série complète : elle prend la place de la précédente
+  if (!result.interrupted && opts.replace?.length) await replaceSeries(opts.replace, result.slideIds).catch((e) => {
+    result.failed.push({ title: 'Ancienne série', error: `non supprimée (${e instanceof Error ? e.message : String(e)})` });
+  });
+
   await PowerPoint.run(async (ctx) => {
-    if (starter) ctx.presentation.slides.getItem(starter).delete();
+    if (starter && !result.interrupted) ctx.presentation.slides.getItem(starter).delete();
     if (result.firstSlideId) ctx.presentation.setSelectedSlides([result.firstSlideId]);
     await ctx.sync();
   }).catch(() => undefined);
@@ -297,4 +323,61 @@ function specText(spec: AnySpec): string {
   };
   walk(spec.spec);
   return out.join('\n');
+}
+
+/**
+ * Remplace une série par une autre : la nouvelle (créée à la fin) est déplacée à l'emplacement de
+ * l'ancienne, puis l'ancienne est supprimée. Les diapositives déjà supprimées à la main sont ignorées.
+ */
+async function replaceSeries(oldIds: string[], newIds: string[]) {
+  await PowerPoint.run(async (ctx) => {
+    const slides = ctx.presentation.slides.load('items/id');
+    await ctx.sync();
+    const ids = slides.items.map((x) => x.id);
+    const old = new Set(oldIds.filter((id) => ids.includes(id)));
+    if (!old.size) return;
+    const at = ids.findIndex((id) => old.has(id));
+    newIds.forEach((id, i) => ctx.presentation.slides.getItem(id).moveTo(at + i));
+    await ctx.sync();
+    for (const id of old) ctx.presentation.slides.getItem(id).delete();
+    await ctx.sync();
+  });
+}
+
+/** Diapositives encore présentes parmi celles données. */
+export async function existingSlides(ids: string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  return PowerPoint.run(async (ctx) => {
+    const slides = ctx.presentation.slides.load('items/id');
+    await ctx.sync();
+    const present = new Set(slides.items.map((x) => x.id));
+    return ids.filter((id) => present.has(id));
+  });
+}
+
+/** Supprime les diapositives données (celles qui existent encore). */
+export async function deleteSlides(ids: string[]): Promise<number> {
+  const keep = await existingSlides(ids);
+  if (!keep.length) return 0;
+  await PowerPoint.run(async (ctx) => {
+    for (const id of keep) ctx.presentation.slides.getItem(id).delete();
+    await ctx.sync();
+  });
+  return keep.length;
+}
+
+/** Affiche une diapositive dans PowerPoint ; faux si elle n'existe plus. */
+export async function goToSlide(id: string): Promise<boolean> {
+  try {
+    return await PowerPoint.run(async (ctx) => {
+      const s = ctx.presentation.slides.getItemOrNullObject(id);
+      await ctx.sync();
+      if (s.isNullObject) return false;
+      ctx.presentation.setSelectedSlides([id]);
+      await ctx.sync();
+      return true;
+    });
+  } catch {
+    return false;
+  }
 }

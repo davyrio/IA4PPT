@@ -11,7 +11,7 @@ import { PLAN_MARKER, systemPrompt } from '../prompts/system';
 import { generatePlan } from '../planner/generate';
 import { PlanDoc, planToText } from '../planner/plan';
 import { transcriptOf } from '../planner/generate';
-import { buildPresentation, BuildProgress, slim } from '../render/build';
+import { buildPresentation, BuildProgress, deleteSlides, existingSlides, goToSlide, slim } from '../render/build';
 import { croppedBase64, Photo, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
@@ -67,7 +67,12 @@ interface Store {
   building: { messageId: string; progress: BuildProgress } | null;
   /** Pourquoi la création est impossible (sinon `null`) */
   buildBlocker: string | null;
-  createSlides: (messageId: string) => Promise<void>;
+  /** replace : la nouvelle série prend la place de la précédente (si elle existe encore) */
+  createSlides: (messageId: string, mode?: 'replace' | 'append') => Promise<void>;
+  /** Diapositives encore présentes de la dernière série créée pour ce plan */
+  builtSlides: (messageId: string) => Promise<string[]>;
+  deleteBuilt: (messageId: string) => Promise<void>;
+  goToSlide: (slideId: string) => Promise<boolean>;
   /** Remplace la photo d'une zone d'image créée */
   replacePhoto: (messageId: string, index: number, photo: Photo) => Promise<void>;
 }
@@ -253,16 +258,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [conversation.messages, settings]
   );
 
-  const createSlides = useCallback(
+  const builtSlides = useCallback(
     async (messageId: string) => {
+      const ids = conversation.messages.find((m) => m.id === messageId)?.built?.slideIds ?? [];
+      return template.status === 'ready' && template.source === 'document' ? existingSlides(ids).catch(() => []) : [];
+    },
+    [conversation.messages, template]
+  );
+
+  const deleteBuilt = useCallback(
+    async (messageId: string) => {
+      const ids = conversation.messages.find((m) => m.id === messageId)?.built?.slideIds ?? [];
+      await deleteSlides(ids);
+      patchMessage(messageId, { built: undefined });
+    },
+    [conversation.messages]
+  );
+
+  const createSlides = useCallback(
+    async (messageId: string, mode: 'replace' | 'append' = 'replace') => {
       const msg = conversation.messages.find((m) => m.id === messageId);
       if (!msg?.plan || busy || buildBlocker || template.status !== 'ready') return;
+      const replace = mode === 'replace' ? msg.built?.slideIds ?? [] : [];
       const controller = new AbortController();
       abortRef.current = controller;
       setBusy(true);
       const plan = msg.plan;
       const at = new Date().toISOString();
-      let soFar = 0;
       setBuilding({ messageId, progress: { phase: 'writing', built: 0, total: 0, written: 0, toWrite: 0 } });
       try {
         const r = await buildPresentation({
@@ -271,16 +293,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           settings,
           brief: transcriptOf(conversation.messages).slice(-6000),
           signal: controller.signal,
-          onProgress: (progress) => {
-            soFar = progress.built;
-            setBuilding({ messageId, progress });
+          replace,
+          onProgress: (progress) => setBuilding({ messageId, progress }),
+        });
+        const it = r.interrupted;
+        patchMessage(messageId, {
+          built: {
+            at,
+            revision: plan.revision,
+            created: r.created,
+            ms: r.ms,
+            todo: r.todo,
+            failed: it?.error ? [{ title: 'Création interrompue', error: it.error }, ...r.failed] : r.failed,
+            images: r.images,
+            slideIds: r.slideIds,
+            interrupted: !!it,
+            stopped: it?.stopped,
           },
         });
-        patchMessage(messageId, { built: { at, revision: plan.revision, created: r.created, ms: r.ms, todo: r.todo, failed: r.failed, images: r.images } });
       } catch (e) {
-        const stopped = controller.signal.aborted;
+        // Erreur avant la première diapositive (masque, réglages…)
         patchMessage(messageId, {
-          built: { at, revision: plan.revision, created: soFar, ms: 0, todo: [], failed: stopped ? [] : [{ title: 'Création interrompue', error: e instanceof Error ? e.message : String(e) }], stopped },
+          built: { at, revision: plan.revision, created: 0, ms: 0, todo: [], failed: [{ title: 'Création impossible', error: e instanceof Error ? e.message : String(e) }], stopped: controller.signal.aborted },
         });
       } finally {
         abortRef.current = null;
@@ -323,8 +357,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, replacePhoto }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, replacePhoto]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

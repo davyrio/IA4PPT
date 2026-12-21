@@ -5,7 +5,7 @@
   xsi:type="TaskPaneApp">
   <Id>05c2e1c9-3e1d-406e-9a91-e9ac64854143</Id>
   <Version>1.0.0.0</Version>
-  <ProviderName>InexIA - Mistral AI Assistant</ProviderName>
+  <ProviderName>In Extenso</ProviderName>
   <DefaultLocale>fr-FR</DefaultLocale>
   <DisplayName DefaultValue="InexIA for Powerpoint"/>
   <Description DefaultValue="Générez des présentations PowerPoint avec InexIA"/>

@@ -20,14 +20,24 @@ export interface Message {
   built?: BuildSummary;
 }
 
+export interface SlideRef {
+  title: string;
+  slideId: string;
+}
+
 export interface BuildSummary {
   at: string;
   revision: number;
   created: number;
   ms: number;
-  todo: string[];
-  failed: { title: string; error: string }[];
+  /** Diapositives contenant « [à compléter] » (anciennes versions : titres seuls) */
+  todo: (SlideRef | string)[];
+  failed: (Partial<SlideRef> & { title: string; error: string })[];
   stopped?: boolean;
+  /** Création interrompue (arrêt ou erreur) : diapositives créées jusque-là */
+  interrupted?: boolean;
+  /** Diapositives de la série, dans l'ordre (pour la remplacer ou la supprimer) */
+  slideIds?: string[];
   /** Zones d'image des diapositives créées (photo posée, à changer depuis le volet) */
   images?: (PlacedPhoto & { slideTitle: string })[];
 }

@@ -28,6 +28,28 @@ export function orientationOf(w: number, h: number): Orientation {
 
 const UTM = 'utm_source=inexia&utm_medium=referral';
 
+/** Champs utilisés des réponses Unsplash et Pexels */
+interface UnsplashRaw {
+  id: string;
+  width: number;
+  height: number;
+  urls: { raw: string; small: string };
+  links?: { html?: string; download_location?: string };
+  user?: { name?: string; links?: { html?: string } };
+  alt_description?: string | null;
+  description?: string | null;
+}
+interface PexelsRaw {
+  id: number;
+  width: number;
+  height: number;
+  url?: string;
+  photographer?: string;
+  photographer_url?: string;
+  alt?: string;
+  src: { original: string; medium: string };
+}
+
 async function unsplash(query: string, key: string, perPage: number, orientation?: Orientation, page = 1): Promise<Photo[]> {
   const u = new URL('https://api.unsplash.com/search/photos');
   u.searchParams.set('query', query);
@@ -39,7 +61,7 @@ async function unsplash(query: string, key: string, perPage: number, orientation
   if (!res.ok) throw new Error(`Unsplash : ${res.status === 401 ? 'clé refusée' : `erreur ${res.status}`}`);
   const data = await res.json();
   return (data.results ?? []).map(
-    (p: any): Photo => ({
+    (p: UnsplashRaw): Photo => ({
       id: p.id,
       source: 'unsplash',
       thumb: p.urls.small,
@@ -65,7 +87,7 @@ async function pexels(query: string, key: string, perPage: number, orientation?:
   if (!res.ok) throw new Error(`Pexels : ${res.status === 401 ? 'clé refusée' : `erreur ${res.status}`}`);
   const data = await res.json();
   return (data.photos ?? []).map(
-    (p: any): Photo => ({
+    (p: PexelsRaw): Photo => ({
       id: String(p.id),
       source: 'pexels',
       thumb: p.src.medium,

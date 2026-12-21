@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './index.css';
+import { startDevBridge } from './dev/bridge';
 
 /** Mode sombre : suit le thème d'Office dans PowerPoint, sinon celui du système. */
 function applyColorScheme() {
@@ -17,6 +18,7 @@ function applyColorScheme() {
 
 Office.onReady(() => {
   applyColorScheme();
+  if (import.meta.env.DEV) startDevBridge();
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <App />

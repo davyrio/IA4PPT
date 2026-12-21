@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Bookmark,
   Check,
+  CheckCircle2,
   Copy,
   Info,
   ListTree,
@@ -15,7 +16,8 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
-import { Message } from '../state/conversation';
+import { BuildSummary, Message } from '../state/conversation';
+import { BuildProgress } from '../render/build';
 import { latestPlanId, useStore } from '../state/store';
 import { availablePatterns, patternLabel, PATTERNS, PatternId } from '../planner/catalog';
 import { countSlides, emptySection, emptySlide, PlanDoc, planToText, sectionNumbers } from '../planner/plan';
@@ -26,8 +28,21 @@ function AutoText({ value, onChange, className = '', placeholder, readOnly, labe
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = '0px';
-    el.style.height = `${el.scrollHeight}px`;
+    const fit = () => {
+      el.style.height = '0px';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    // La largeur du volet change : la hauteur nécessaire aussi
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth !== width) {
+        width = el.clientWidth;
+        fit();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [value]);
   return (
     <textarea
@@ -50,6 +65,57 @@ function MiniButton({ title, onClick, children, disabled }: { title: string; onC
     <button type="button" title={title} aria-label={title} onClick={onClick} disabled={disabled} className="rounded p-0.5 text-ink-400 hover:bg-ink-100 hover:text-ink-700 disabled:opacity-30 dark:hover:bg-ink-800 dark:hover:text-ink-200">
       {children}
     </button>
+  );
+}
+
+/** Avancement de la création : rédaction en parallèle, puis création dans l'ordre. */
+function BuildProgressView({ progress: p, onStop }: { progress: BuildProgress; onStop: () => void }) {
+  const ratio = p.total ? (p.written / Math.max(1, p.toWrite)) * 0.5 + (p.built / p.total) * 0.5 : 0;
+  return (
+    <div className="border-t border-ink-100 px-3 py-2.5 dark:border-ink-800">
+      <div className="flex items-center gap-2 text-xs">
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-500" />
+        <span className="font-medium">{p.built ? 'Création des diapositives' : 'Rédaction du contenu'}</span>
+        <button className="ml-auto text-[11px] text-ink-500 hover:underline" onClick={onStop}>
+          Arrêter
+        </button>
+      </div>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
+        <div className="h-full rounded-full bg-brand-500 transition-all" style={{ width: `${Math.round(ratio * 100)}%` }} />
+      </div>
+      <p className="mt-1.5 truncate text-[11px] text-ink-500">
+        Contenus rédigés {p.written}/{p.toWrite} · diapositives créées {p.built}/{p.total}
+        {p.current ? ` · ${p.current}` : ''}
+      </p>
+    </div>
+  );
+}
+
+function BuildSummaryView({ summary: b, current }: { summary: BuildSummary; current: number }) {
+  const ok = b.created > 0;
+  return (
+    <div className="space-y-1 border-t border-ink-100 px-3 py-2.5 text-[11px] dark:border-ink-800">
+      {ok ? (
+        <p className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
+          <CheckCircle2 className="h-3.5 w-3.5" /> {b.created} diapositives créées en {Math.round(b.ms / 1000)} s
+          {b.revision !== current && <span className="font-normal text-ink-400">(plan v{b.revision})</span>}
+        </p>
+      ) : (
+        <p className="flex items-center gap-1.5 text-ink-500">
+          <AlertCircle className="h-3.5 w-3.5" /> {b.stopped ? 'Création arrêtée.' : 'Création impossible.'}
+        </p>
+      )}
+      {b.todo.length > 0 && (
+        <p className="text-amber-700 dark:text-amber-400">
+          À compléter ({b.todo.length}) : {b.todo.join(' · ')}
+        </p>
+      )}
+      {b.failed.map((f, i) => (
+        <p key={i} className="text-brand-700 dark:text-brand-100">
+          {f.title} : {f.error}
+        </p>
+      ))}
+    </div>
   );
 }
 
@@ -78,7 +144,7 @@ function PendingPlan() {
 }
 
 export default function PlanCard({ message, isLast }: { message: Message; isLast: boolean }) {
-  const { updatePlan, retry, busy, conversation, template } = useStore();
+  const { updatePlan, retry, busy, conversation, template, building, buildBlocker, createSlides, stop } = useStore();
   const [undo, setUndo] = useState<{ plan: PlanDoc; label: string } | null>(null);
   const [details, setDetails] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState(false);
@@ -305,12 +371,19 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
             )}
-            <button className="btn-primary px-2.5 py-1 text-xs" disabled title="La création des diapositives arrive à l'étape suivante">
-              <Play className="h-3 w-3" /> Créer les diapositives
+            <button
+              className="btn-primary px-2.5 py-1 text-xs"
+              disabled={busy || !!buildBlocker}
+              title={buildBlocker ?? `Rédige le contenu de chaque diapositive puis crée les ${total} diapositives à la fin de la présentation`}
+              onClick={() => createSlides(message.id)}
+            >
+              <Play className="h-3 w-3" /> {message.built?.created ? 'Recréer les diapositives' : 'Créer les diapositives'}
             </button>
           </div>
         </div>
       )}
+      {building?.messageId === message.id && <BuildProgressView progress={building.progress} onStop={stop} />}
+      {!building && message.built && <BuildSummaryView summary={message.built} current={plan.revision} />}
     </div>
   );
 }

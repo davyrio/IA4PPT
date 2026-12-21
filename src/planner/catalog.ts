@@ -12,7 +12,8 @@ export type PatternId =
   | 'process'
   | 'timeline'
   | 'comparison'
-  | 'table';
+  | 'table'
+  | 'rows';
 
 export interface Pattern {
   id: PatternId;
@@ -30,7 +31,8 @@ export const PATTERNS: Pattern[] = [
   { id: 'timeline', label: 'Frise', when: 'calendrier, jalons, feuille de route par années ou trimestres' },
   { id: 'comparison', label: 'Comparaison', when: 'avant / après, options, forces / faiblesses, en 2 ou 3 colonnes' },
   { id: 'table', label: 'Tableau', when: 'données détaillées : budget, répartition, matrice de critères' },
-  { id: 'columns', label: 'Colonnes', when: '2 ou 3 thèmes parallèles, chacun titré avec 2 à 4 points', needs: ['columns'] },
+  { id: 'rows', label: 'Lignes', when: 'synthèse ou constats en 3 à 5 lignes « libellé | explication » ; idéal pour la synthèse d\'ouverture' },
+  { id: 'columns', label: 'Colonnes', when: '2 ou 3 thèmes parallèles, chacun titré avec 2 à 4 points' },
   { id: 'imageText', label: 'Texte et image', when: 'idée portée par une illustration : contexte, vision, terrain, humain', needs: ['imageLeft', 'imageRight'] },
   { id: 'gallery', label: 'Images légendées', when: '3 exemples, sites ou cas illustrés chacun par une image', needs: ['gallery'] },
   { id: 'quote', label: 'Verbatim', when: 'citation marquante ou témoignage, avec un chiffre fort', needs: ['quote'] },

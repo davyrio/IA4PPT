@@ -357,6 +357,38 @@ carte `src/ui/PlanCard.tsx`.
 - **Limite** : la synthèse d'ouverture sort souvent en « liste à puces » ou « chiffres clés » ;
   la Roadmap utilise un format « libellé | texte » sur 4 lignes, à ajouter comme modèle à l'étape 4.
 
+### Résultats de l'étape 4 (21/12/2026, vérifié dans PowerPoint Windows avec claude-sonnet-5-5)
+
+Code : `src/render/` (`deck.ts` déroulé et choix des dispositions, `content.ts` et `specs.ts`
+rédaction par modèle, `office.ts` primitives Office, `compose.ts` compositions, `build.ts`
+orchestration), bouton et suivi dans la carte de plan.
+
+- **Déroulé** ajouté par le code : couverture (titre, sous-titre ou mois en cours), sommaire,
+  intercalaires numérotés dont la couleur tourne (orange, rouge, violet… ; la couleur de la
+  couverture passe en dernier, comme dans la Roadmap), fin « MERCI ». Pied de page = titre de la
+  présentation. La première diapositive vide d'une présentation neuve est supprimée.
+- **Contenu** : un appel IA par diapositive, quatre en parallèle, avec un schéma propre au modèle et
+  des budgets de mots ; les données manquantes restent « [à compléter : …] » et sont listées dans
+  le récapitulatif. 17 diapositives (11 rédigées) créées en 10 à 15 s.
+- **Modèles à zones** (dispositions du masque) : liste à puces, texte et image (alternance gauche /
+  droite, image laissée vide pour l'étape 5), images légendées, verbatim.
+- **Modèles composés** sur le cadre « Contenu 3 colonnes » (titre « 01 — … », ligne message en
+  zone de texte, corps dans la zone de contenu) : lignes (synthèse, nouveau modèle), cartes
+  numérotées, chiffres clés, étapes en chevrons, frise, comparaison, tableau natif, colonnes ;
+  bandeau de conclusion facultatif, placé sous le contenu. Taille des textes ajustée à la place.
+- **Tags** sur chaque diapositive (`INEXIA_KIND`, `INEXIA_PATTERN`, `INEXIA_PLAN_SLIDE`,
+  `INEXIA_SPEC`) pour le lot 2.
+- **Écueils Office.js rencontrés** : une bordure de tableau d'épaisseur 0 et de transparence totale
+  est refusée (InvalidArgument) ; les lignes sont dessinées en rectangles fins.
+- **Voyant de charte** : vert (prête, défauts du masque sans effet), orange (charte partiellement
+  couverte : type de diapositive manquant, dispositions introuvables), rouge (bloquant, avec un
+  court message). Les défauts du masque sont « à transmettre », sans alerte.
+- **Outil de développement** : canal de test (`/__dev/bridge`, serveur de dev uniquement) qui fait
+  exécuter un script par le volet ouvert dans PowerPoint, et plan d'essai couvrant tous les modèles
+  (`src/dev/fixtures.ts`). Voir `docs/DEV.md`.
+- **Reste à faire** : images (étape 5) ; « Recréer » ajoute une nouvelle série à la fin (pas de
+  remplacement) ; sur d'autres masques, contrôler la place de la ligne message.
+
 Le **lot 2** (modifier et contrôler les diapositives) s'appuiera sur les tags et les
 spécifications enregistrées : régénérer une diapositive, changer de modèle, raccourcir un texte,
 vérifier la conformité d'une présentation existante.

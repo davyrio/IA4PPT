@@ -10,6 +10,9 @@ import { RoleId, TemplateProfile } from '../template/profile';
 import { PLAN_MARKER, systemPrompt } from '../prompts/system';
 import { generatePlan } from '../planner/generate';
 import { PlanDoc, planToText } from '../planner/plan';
+import { transcriptOf } from '../planner/generate';
+import { buildPresentation, BuildProgress } from '../render/build';
+import { charterHealth } from '../template/health';
 
 /** Dernier plan de la conversation (celui qui est modifiable). */
 export function latestPlanId(messages: Message[]): string | undefined {
@@ -58,6 +61,11 @@ interface Store {
   regeneratePlan: () => Promise<void>;
   /** Enregistre les modifications manuelles d'une carte de plan */
   updatePlan: (messageId: string, plan: PlanDoc) => void;
+  /** Création des diapositives en cours (carte concernée et avancement) */
+  building: { messageId: string; progress: BuildProgress } | null;
+  /** Pourquoi la création est impossible (sinon `null`) */
+  buildBlocker: string | null;
+  createSlides: (messageId: string) => Promise<void>;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -73,6 +81,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [template, setTemplate] = useState<TemplateState>({ status: 'loading' });
   const [reviewing, setReviewing] = useState(false);
+  const [building, setBuilding] = useState<Store['building']>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const refreshTemplate = useCallback((reanalyse = false) => {
@@ -211,6 +220,54 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const updatePlan = useCallback((messageId: string, plan: PlanDoc) => patchMessage(messageId, { plan }), []);
 
+  const buildBlocker = !configured
+    ? 'Configurez le modèle dans les Réglages'
+    : template.status === 'loading'
+      ? 'Lecture du masque en cours'
+      : template.status !== 'ready' || template.source !== 'document'
+        ? 'Disponible dans PowerPoint uniquement'
+        : charterHealth(template.profile, true).level === 'blocking'
+          ? 'Charte inutilisable : voir l\'écran Charte'
+          : null;
+
+  const createSlides = useCallback(
+    async (messageId: string) => {
+      const msg = conversation.messages.find((m) => m.id === messageId);
+      if (!msg?.plan || busy || buildBlocker || template.status !== 'ready') return;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setBusy(true);
+      const plan = msg.plan;
+      const at = new Date().toISOString();
+      let soFar = 0;
+      setBuilding({ messageId, progress: { phase: 'writing', built: 0, total: 0, written: 0, toWrite: 0 } });
+      try {
+        const r = await buildPresentation({
+          plan,
+          profile: template.profile,
+          settings,
+          brief: transcriptOf(conversation.messages).slice(-6000),
+          signal: controller.signal,
+          onProgress: (progress) => {
+            soFar = progress.built;
+            setBuilding({ messageId, progress });
+          },
+        });
+        patchMessage(messageId, { built: { at, revision: plan.revision, created: r.created, ms: r.ms, todo: r.todo, failed: r.failed } });
+      } catch (e) {
+        const stopped = controller.signal.aborted;
+        patchMessage(messageId, {
+          built: { at, revision: plan.revision, created: soFar, ms: 0, todo: [], failed: stopped ? [] : [{ title: 'Création interrompue', error: e instanceof Error ? e.message : String(e) }], stopped },
+        });
+      } finally {
+        abortRef.current = null;
+        setBuilding(null);
+        setBusy(false);
+      }
+    },
+    [conversation.messages, busy, buildBlocker, template, settings]
+  );
+
   const send = useCallback(
     async (text: string) => {
       const content = text.trim();
@@ -243,8 +300,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

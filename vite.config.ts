@@ -46,9 +46,100 @@ function devDiagnostics(): Plugin {
   };
 }
 
+
+/**
+ * Canal de test vers le volet ouvert dans PowerPoint (serveur de dev uniquement) :
+ * - POST /__dev/bridge/run  (corps = script JS) : exécute le script dans le volet, renvoie le résultat
+ * - GET  /__dev/bridge/poll : le volet attend un script (attente longue)
+ * - POST /__dev/bridge/result : le volet renvoie le résultat
+ */
+function devBridge(): Plugin {
+  type Cmd = { id: string; code: string };
+  const queue: Cmd[] = [];
+  const pollers: ((c: Cmd) => void)[] = [];
+  const waiting = new Map<string, (r: string) => void>();
+  let seq = 0;
+  let lastPoll = 0;
+  const readBody = (req: import('http').IncomingMessage) =>
+    new Promise<string>((ok) => {
+      let b = '';
+      req.on('data', (c) => (b += c));
+      req.on('end', () => ok(b));
+    });
+  return {
+    name: 'inexia-dev-bridge',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/__dev/bridge/status', (_req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ connected: Date.now() - lastPoll < 30000 || pollers.length > 0, lastPoll: lastPoll ? new Date(lastPoll).toISOString() : null, queued: queue.length }));
+      });
+      server.middlewares.use('/__dev/bridge/poll', (req, res) => {
+        lastPoll = Date.now();
+        const send = (c: Cmd) => {
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify(c));
+        };
+        const next = queue.shift();
+        if (next) return send(next);
+        const timer = setTimeout(() => {
+          const i = pollers.indexOf(deliver);
+          if (i >= 0) pollers.splice(i, 1);
+          res.statusCode = 204;
+          res.end();
+        }, 25000);
+        const deliver = (c: Cmd) => {
+          clearTimeout(timer);
+          send(c);
+        };
+        pollers.push(deliver);
+        req.on('close', () => {
+          const i = pollers.indexOf(deliver);
+          if (i >= 0) {
+            pollers.splice(i, 1);
+            clearTimeout(timer);
+          }
+        });
+      });
+      server.middlewares.use('/__dev/bridge/result', async (req, res) => {
+        const body = await readBody(req);
+        try {
+          const r = JSON.parse(body);
+          waiting.get(r.id)?.(body);
+          waiting.delete(r.id);
+        } catch {
+          /* ignoré */
+        }
+        res.statusCode = 204;
+        res.end();
+      });
+      server.middlewares.use('/__dev/bridge/run', async (req, res) => {
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          return res.end();
+        }
+        const cmd = { id: String(++seq), code: await readBody(req) };
+        const timeout = setTimeout(() => {
+          waiting.delete(cmd.id);
+          res.statusCode = 504;
+          res.end(JSON.stringify({ ok: false, error: 'Pas de réponse du volet PowerPoint (ouvert ?)' }));
+        }, 600000);
+        waiting.set(cmd.id, (r) => {
+          clearTimeout(timeout);
+          res.setHeader('Content-Type', 'application/json');
+          res.end(r);
+        });
+        const poller = pollers.shift();
+        if (poller) poller(cmd);
+        else queue.push(cmd);
+      });
+    },
+  };
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), devDiagnostics()],
+  plugins: [react(), devDiagnostics(), devBridge()],
   server: {
     port: 3000,
     strictPort: true,

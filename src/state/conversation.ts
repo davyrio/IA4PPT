@@ -15,6 +15,18 @@ export interface Message {
   /** Carte de plan : `plan` est rempli une fois le plan prêt (le texte reprend ses notes) */
   kind?: 'plan';
   plan?: PlanDoc;
+  /** Dernière création des diapositives à partir de ce plan */
+  built?: BuildSummary;
+}
+
+export interface BuildSummary {
+  at: string;
+  revision: number;
+  created: number;
+  ms: number;
+  todo: string[];
+  failed: { title: string; error: string }[];
+  stopped?: boolean;
 }
 
 export interface Conversation {

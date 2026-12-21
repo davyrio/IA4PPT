@@ -127,6 +127,8 @@ export interface Warning {
 
 export interface TemplateReview {
   status: 'pending' | 'done' | 'error' | 'skipped';
+  /** Version des consignes de relecture : une relecture plus ancienne est refaite */
+  version?: number;
   model?: string;
   at?: string;
   remarks: string[];

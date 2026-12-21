@@ -2,6 +2,7 @@ import { readOpenDocument } from './file';
 import { readPackage } from '../template/ooxml';
 import { buildProfile, finalize } from '../template/classify';
 import { getCachedProfile, saveProfile } from '../template/cache';
+import { REVIEW_VERSION } from '../template/review';
 import { TemplateProfile } from '../template/profile';
 
 export type TemplateState =
@@ -57,6 +58,12 @@ async function attachLayoutIds(profile: TemplateProfile): Promise<TemplateProfil
   });
 }
 
+/** Une relecture IA faite avec d'anciennes consignes est oubliée : elle sera refaite. */
+function withCurrentReview(p: TemplateProfile): TemplateProfile {
+  if (p.review.status === 'pending' || p.review.version === REVIEW_VERSION) return p;
+  return { ...p, review: { status: 'pending', remarks: [], corrections: [] } };
+}
+
 /**
  * Lit le masque du document ouvert et en tire le profil de charte (depuis le cache si le
  * masque n'a pas changé). `reanalyse` recalcule tout, en conservant les corrections manuelles.
@@ -69,7 +76,7 @@ export async function loadTemplate({ reanalyse = false } = {}): Promise<Template
     const pkg = await readPackage(read.bytes);
     const cached = getCachedProfile(pkg.fingerprint);
     // Profil en cache : on recalcule quand même zones, cadre et alertes (règles à jour, coût nul)
-    let profile = cached && !reanalyse ? finalize(cached) : buildProfile(pkg, { overrides: cached?.overrides });
+    let profile = cached && !reanalyse ? finalize(withCurrentReview(cached)) : buildProfile(pkg, { overrides: cached?.overrides });
     if (!cached || reanalyse) saveProfile(profile);
     if (read.source === 'document') profile = await attachLayoutIds(profile);
     return { status: 'ready', profile, source: read.source, fromCache: !!cached && !reanalyse, readMs: Math.round(performance.now() - t) };

@@ -18,8 +18,9 @@ function Section({ title, children, aside }: { title: string; children: React.Re
   );
 }
 
-function Summary({ profile, fromCache, readMs }: { profile: TemplateProfile; fromCache: boolean; readMs: number }) {
+function Summary({ profile, fromCache, readMs, inDocument }: { profile: TemplateProfile; fromCache: boolean; readMs: number; inDocument: boolean }) {
   const { refreshTemplate } = useStore();
+  const linked = profile.layouts.filter((l) => l.layoutId).length;
   return (
     <div className="rounded-xl border border-ink-100 p-3 dark:border-ink-800">
       <div className="flex items-start justify-between gap-2">
@@ -45,6 +46,9 @@ function Summary({ profile, fromCache, readMs }: { profile: TemplateProfile; fro
       </div>
       <p className="mt-2 text-[10px] text-ink-400">
         {fromCache ? 'Analyse reprise du cache' : `Analysé en ${profile.ms} ms`} · lecture {readMs} ms · empreinte {profile.fingerprint.slice(0, 8)}
+      </p>
+      <p className={`mt-0.5 text-[10px] ${inDocument && linked < profile.layouts.length ? 'text-amber-600' : 'text-ink-400'}`}>
+        {inDocument ? `Dispositions retrouvées dans PowerPoint : ${linked} / ${profile.layouts.length}` : "Fichier d'exemple : pas de rattachement à PowerPoint"}
       </p>
     </div>
   );
@@ -282,7 +286,7 @@ export default function CharterView() {
   const groups = groupByRole(profile);
   return (
     <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
-      <Summary profile={profile} fromCache={template.fromCache} readMs={template.readMs} />
+      <Summary profile={profile} fromCache={template.fromCache} readMs={template.readMs} inDocument={template.source === 'document'} />
       <Attention profile={profile} />
       <Palette profile={profile} />
       <Section title="Types de diapositives">

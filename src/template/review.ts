@@ -3,6 +3,9 @@ import { LLMClient } from '../llm/client';
 import { LLMSettings } from '../state/settings';
 import { ROLES, RoleId, TemplateProfile, TemplateReview } from './profile';
 
+/** À incrémenter à chaque changement des consignes : les relectures en cache sont refaites. */
+export const REVIEW_VERSION = 2;
+
 const ROLE_IDS = ROLES.map((r) => r.id) as [RoleId, ...RoleId[]];
 
 const ReviewSchema = z.object({
@@ -57,6 +60,7 @@ export async function reviewProfile(profile: TemplateProfile, settings: LLMSetti
     const known = new Set(profile.layouts.map((l) => l.index));
     return {
       status: 'done',
+      version: REVIEW_VERSION,
       model: settings.model,
       at: new Date().toISOString(),
       remarks: res.remarks.slice(0, 5),

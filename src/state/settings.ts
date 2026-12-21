@@ -13,6 +13,8 @@ export interface LLMSettings {
   webSearch: boolean;
   /** Créer les diapositives dès que le plan est rédigé, sans attendre la validation */
   directBuild: boolean;
+  /** Visuels de la trame graphique (frises, pyramide, SWOT…) à la place des mises en page composées */
+  visuals: boolean;
   /** Connecteurs API ou MCP (préparation, voir connectors/registry) */
   connectors: ConnectorConfig[];
 }
@@ -28,6 +30,7 @@ export const DEFAULT_SETTINGS: LLMSettings = {
   api: 'auto',
   webSearch: false,
   directBuild: false,
+  visuals: true,
   connectors: [],
 };
 

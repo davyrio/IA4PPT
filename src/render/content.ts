@@ -5,7 +5,7 @@ import { patternLabel, PATTERNS } from '../planner/catalog';
 import { PlanDoc, PlanSlide, sectionNumbers } from '../planner/plan';
 import { AnySpec, normalise, SPEC_GUIDES, SPEC_SCHEMAS } from './specs';
 
-export const CONTENT_PROMPT_VERSION = 'content-2';
+export const CONTENT_PROMPT_VERSION = 'content-3';
 
 /** Au-delà, les fichiers ne sont pas renvoyés à chaque diapositive (le plan en a repris l'essentiel). */
 const FILES_PER_SLIDE_MAX = 4 * 1024 * 1024;

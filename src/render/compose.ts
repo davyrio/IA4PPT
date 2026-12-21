@@ -47,12 +47,12 @@ const caps = (s: string) => s.toLocaleUpperCase('fr-FR');
 const TODO = /\[à compléter[^\]]*\]/i;
 
 /** Place réservée au bandeau de conclusion : renvoie la zone restante au-dessus. */
-function reserve(area: Rect, text: string): Rect {
+export function reserve(area: Rect, text: string): Rect {
   return text.trim() ? { ...area, h: area.h - TAKEAWAY_H - GAP } : area;
 }
 
 /** Bandeau de conclusion, juste sous le contenu (sans dépasser le bas de la zone). */
-function takeaway(shapes: PowerPoint.ShapeCollection, area: Rect, contentBottom: number, text: string, st: Style) {
+export function takeaway(shapes: PowerPoint.ShapeCollection, area: Rect, contentBottom: number, text: string, st: Style) {
   const y = Math.min(area.y + area.h - TAKEAWAY_H, contentBottom + 0.9);
   const r = { x: area.x, y, w: area.w, h: TAKEAWAY_H };
   const size = fitSize([text], r.w - 1, r.h - 0.3, 12, 9.5);
@@ -296,6 +296,11 @@ export function compose(shapes: PowerPoint.ShapeCollection, area: Rect, s: AnySp
         return [columns(shapes, area, s.spec, st), s.spec.takeaway];
       case 'bullets':
         return [bullets(shapes, area, s.spec, st), ''];
+      // Modèles de la trame graphique, quand le visuel n'est pas disponible : cartes
+      case 'swot':
+      case 'pyramid':
+      case 'funnel':
+        return [cards(shapes, area, { cards: s.spec.items, takeaway: '' }, st), s.spec.takeaway];
       // Modèles à images sans disposition dédiée : texte seul en attendant l'étape des visuels
       case 'imageText':
         return [bullets(shapes, area, { points: s.spec.points }, st), ''];

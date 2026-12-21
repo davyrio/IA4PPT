@@ -1,7 +1,7 @@
 import { Pattern } from '../planner/catalog';
 
 /** Version des consignes, enregistrée dans les journaux pour comparer les évolutions. */
-export const PLAN_PROMPT_VERSION = 'plan-3';
+export const PLAN_PROMPT_VERSION = 'plan-4';
 
 export function planSystemPrompt(patterns: Pattern[], charter: string): string {
   return `Tu es InexIA, l'assistant In Extenso qui conçoit des présentations PowerPoint professionnelles, conformes à la charte.

@@ -174,6 +174,12 @@ export default function SettingsView() {
           checked={draft.directBuild}
           onChange={(v) => setDraft({ ...draft, directBuild: v })}
         />
+        <Toggle
+          label="Visuels de la trame graphique"
+          hint="Frises, pyramide, SWOT, cartes à pictogrammes… quand le nombre d'éléments s'y prête ; sinon, mise en page composée."
+          checked={draft.visuals}
+          onChange={(v) => setDraft({ ...draft, visuals: v })}
+        />
         <div>
           <label className="label">API du proxy</label>
           <select className="field" value={draft.api} onChange={(e) => setDraft({ ...draft, api: e.target.value as typeof draft.api })}>

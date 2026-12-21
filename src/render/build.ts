@@ -6,7 +6,8 @@ import { TemplateProfile } from '../template/profile';
 import { buildDeck, Deck, DeckItem } from './deck';
 import { writeSlideContent } from './content';
 import { AnySpec } from './specs';
-import { compose, hasTodo, labelledParas, mix, Style } from './compose';
+import { compose, hasTodo, labelledParas, mix, reserve, Style, takeaway } from './compose';
+import { fillVisual, loadVisuals, pickVisual, placeVisual, takeawayOf, Visual, visualItems } from './visuals';
 import { addBox, addSlide, fitSize, KEEP_ZONES, mapZones, para, Para, setZone } from './office';
 import { croppedBase64, orientationOf, Photo, searchPhotos, trackUse } from '../images/search';
 import { placePhoto, PlacedPhoto } from '../images/insert';
@@ -114,8 +115,17 @@ export interface RenderedSlide {
   images: { zone: string; shapeId: string; ratio: number }[];
 }
 
-export async function renderItem(item: DeckItem, deck: Deck, profile: TemplateProfile, spec: AnySpec | undefined, fallbackText?: string, buildId?: string): Promise<RenderedSlide> {
-  return PowerPoint.run(async (ctx) => {
+export async function renderItem(
+  item: DeckItem,
+  deck: Deck,
+  profile: TemplateProfile,
+  spec: AnySpec | undefined,
+  fallbackText?: string,
+  buildId?: string,
+  visual?: Visual
+): Promise<RenderedSlide> {
+  let pending: { xml: string } | undefined;
+  const rendered = await PowerPoint.run(async (ctx) => {
     const layout = item.layout ?? deck.frame;
     if (!layout?.layoutId) throw new Error('Aucune disposition utilisable dans le masque');
     const slide = await addSlide(ctx, profile.master.id, layout);
@@ -132,7 +142,16 @@ export async function renderItem(item: DeckItem, deck: Deck, profile: TemplatePr
       const m = profile.messageArea;
       if (item.slide.message)
         addBox(slide.shapes, m, [para(item.slide.message)], { font: st.body, size: fitSize([item.slide.message], m.w, m.h - 0.2, 15, 11), bold: true, color: st.text, name: 'inexia-message' });
-      if (spec) compose(slide.shapes, profile.contentArea, spec, st);
+      const items = spec && visual ? visualItems(spec) : undefined;
+      if (spec && visual && items) {
+        // Visuel de la trame : posé après coup (export, ajout du groupe, réinsertion)
+        const note = takeawayOf(spec);
+        const area = reserve(profile.contentArea, note);
+        const v = fillVisual(visual, items, area);
+        pending = { xml: v.xml };
+        if (note) takeaway(slide.shapes, profile.contentArea, v.box.y + v.box.h, note, st);
+        slide.tags.add('INEXIA_VISUAL', visual.id);
+      } else if (spec) compose(slide.shapes, profile.contentArea, spec, st);
       else if (fallbackText) addBox(slide.shapes, profile.contentArea, [para(fallbackText)], { font: st.body, size: 14, color: st.muted, name: 'inexia-fallback' });
     }
 
@@ -161,6 +180,27 @@ export async function renderItem(item: DeckItem, deck: Deck, profile: TemplatePr
       throw e;
     }
   });
+  if (!pending) return rendered;
+  try {
+    const slideId = await placeVisual(rendered.slideId, pending.xml);
+    return { ...rendered, slideId };
+  } catch (e) {
+    // Visuel refusé : la diapositive reste, composée comme d'habitude
+    await PowerPoint.run(async (ctx) => {
+      const slide = ctx.presentation.slides.getItem(rendered.slideId);
+      slide.tags.delete('INEXIA_VISUAL');
+      if (item.kind === 'content' && spec) {
+        const accent = item.accent;
+        const notes = slide.shapes.load('items/name');
+        await ctx.sync();
+        notes.items.filter((s) => s.name === 'inexia-takeaway').forEach((s) => s.delete());
+        compose(slide.shapes, profile.contentArea, spec, styleFor(profile, accent, deck));
+      }
+      await ctx.sync();
+    });
+    console.warn('Visuel non posé', visual?.id, e);
+    return rendered;
+  }
 }
 
 /** Première diapositive vide d'une présentation neuve : supprimée à la fin. */
@@ -239,6 +279,10 @@ export async function buildPresentation(opts: {
     specs.set(c.slide.id, p);
   }
 
+  // Visuels de la trame : bibliothèque chargée une fois ; les visuels possibles tournent par modèle
+  const library = opts.settings.visuals !== false ? await loadVisuals().catch(() => undefined) : undefined;
+  const turns = new Map<string, number>();
+
   const starter = await emptyStarter();
   const todoTitles = new Set<string>();
   try {
@@ -260,7 +304,13 @@ export async function buildPresentation(opts: {
     emit({ phase: 'building', current: item.kind === 'content' ? item.slide.title : undefined });
     let r: RenderedSlide;
     try {
-      r = await renderItem(item, deck, profile, spec, fallback, buildId);
+      let visual: Visual | undefined;
+      if (library && spec && item.kind === 'content') {
+        const turn = turns.get(spec.pattern) ?? 0;
+        visual = pickVisual(library, spec, reserve(profile.contentArea, takeawayOf(spec)), turn);
+        if (visual) turns.set(spec.pattern, turn + 1);
+      }
+      r = await renderItem(item, deck, profile, spec, fallback, buildId, visual);
     } catch (e) {
       // Contenu refusé par PowerPoint : diapositive refaite en texte simple, signalée
       if (item.kind !== 'content' || !spec) throw e;

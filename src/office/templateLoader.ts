@@ -1,0 +1,79 @@
+import { readOpenDocument } from './file';
+import { readPackage } from '../template/ooxml';
+import { buildProfile, finalize } from '../template/classify';
+import { getCachedProfile, saveProfile } from '../template/cache';
+import { TemplateProfile } from '../template/profile';
+
+export type TemplateState =
+  | { status: 'loading' }
+  | { status: 'unavailable'; reason: string }
+  | { status: 'error'; error: string }
+  | { status: 'ready'; profile: TemplateProfile; source: 'document' | 'sample'; fromCache: boolean; readMs: number };
+
+const inPowerPoint = () => typeof Office !== 'undefined' && Office.context?.host === Office.HostType.PowerPoint;
+
+/** En développement, hors de PowerPoint : « ?sample=template.potx » charge un fichier d'exemple. */
+function devSample(): string | null {
+  if (!import.meta.env.DEV) return null;
+  return new URLSearchParams(location.search).get('sample');
+}
+
+async function readBytes(): Promise<{ bytes: Uint8Array | ArrayBuffer; source: 'document' | 'sample' } | { reason: string }> {
+  if (inPowerPoint()) return { bytes: (await readOpenDocument()).bytes, source: 'document' };
+  const sample = devSample();
+  if (sample) {
+    const res = await fetch(`/__diag/sample?file=${encodeURIComponent(sample)}`);
+    if (!res.ok) throw new Error(`Échantillon « ${sample} » introuvable`);
+    return { bytes: await res.arrayBuffer(), source: 'sample' };
+  }
+  return { reason: 'Hors de PowerPoint' };
+}
+
+/**
+ * Rattache chaque disposition à son identifiant PowerPoint : même masque, même position,
+ * et on vérifie que le nom concorde (sinon on cherche par nom).
+ */
+async function attachLayoutIds(profile: TemplateProfile): Promise<TemplateProfile> {
+  return PowerPoint.run(async (ctx) => {
+    const masters = ctx.presentation.slideMasters;
+    masters.load('items/id,items/name');
+    await ctx.sync();
+    const master = masters.items[profile.master.index] ?? masters.items[0];
+    if (!master) return profile;
+    master.layouts.load('items/id,items/name');
+    await ctx.sync();
+    const api = master.layouts.items;
+    let mismatches = 0;
+    const layouts = profile.layouts.map((l) => {
+      const byIndex = api[l.index];
+      const match = byIndex?.name === l.name ? byIndex : api.find((a) => a.name === l.name);
+      if (!match) mismatches++;
+      return { ...l, layoutId: match?.id };
+    });
+    const warnings = mismatches
+      ? [...profile.warnings, { level: 'warn' as const, text: `${mismatches} dispositions n'ont pas été retrouvées dans PowerPoint : elles ne seront pas utilisées.` }]
+      : profile.warnings;
+    return { ...profile, master: { ...profile.master, id: master.id }, layouts, warnings };
+  });
+}
+
+/**
+ * Lit le masque du document ouvert et en tire le profil de charte (depuis le cache si le
+ * masque n'a pas changé). `reanalyse` recalcule tout, en conservant les corrections manuelles.
+ */
+export async function loadTemplate({ reanalyse = false } = {}): Promise<TemplateState> {
+  const t = performance.now();
+  try {
+    const read = await readBytes();
+    if ('reason' in read) return { status: 'unavailable', reason: read.reason };
+    const pkg = await readPackage(read.bytes);
+    const cached = getCachedProfile(pkg.fingerprint);
+    // Profil en cache : on recalcule quand même zones, cadre et alertes (règles à jour, coût nul)
+    let profile = cached && !reanalyse ? finalize(cached) : buildProfile(pkg, { overrides: cached?.overrides });
+    if (!cached || reanalyse) saveProfile(profile);
+    if (read.source === 'document') profile = await attachLayoutIds(profile);
+    return { status: 'ready', profile, source: read.source, fromCache: !!cached && !reanalyse, readMs: Math.round(performance.now() - t) };
+  } catch (e) {
+    return { status: 'error', error: e instanceof Error ? e.message : String(e) };
+  }
+}

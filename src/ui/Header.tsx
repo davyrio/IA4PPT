@@ -14,7 +14,7 @@ export function Logo({ size = 22 }: { size?: number }) {
   );
 }
 
-const TITLES = { settings: 'Réglages', diagnostics: 'Diagnostic' } as const;
+const TITLES = { settings: 'Réglages', diagnostics: 'Diagnostic', charter: 'Charte du document' } as const;
 
 export default function Header() {
   const { view, setView, newConversation, conversation, busy } = useStore();

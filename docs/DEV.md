@@ -45,3 +45,10 @@ Puis, dans PowerPoint : Accueil → Compléments → compléments de développem
 L'icône stéthoscope du volet lance les vérifications techniques (versions d'API, lecture du masque,
 zones, images, formes, tableaux, tags). Avec `npm run dev`, le rapport est enregistré dans
 `diag/last-report.json` (dossier ignoré par git).
+
+## Tester la lecture du masque hors de PowerPoint
+
+Le serveur de développement sert les fichiers du dossier désigné par la variable
+`INEXIA_SAMPLES` (configurée dans `.claude/launch.json`, non versionné). Ouvrir
+`https://localhost:3000/?sample=<fichier.pptx|.potx>` charge ce fichier à la place du document
+ouvert : la pastille « Charte » et l'écran du même nom fonctionnent alors dans un navigateur.

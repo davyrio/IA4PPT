@@ -2,10 +2,14 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 import { LLMClient, ChatMessage } from '../llm/client';
 import { LLMSettings, loadSettings, saveSettings, isConfigured } from './settings';
 import { Conversation, Message, emptyConversation, loadConversation, newId, saveConversation } from './conversation';
-import { readTemplateSummary, TemplateSummary } from '../office/templateSummary';
+import { loadTemplate, TemplateState } from '../office/templateLoader';
+import { finalize } from '../template/classify';
+import { saveProfile } from '../template/cache';
+import { reviewProfile } from '../template/review';
+import { RoleId, TemplateProfile } from '../template/profile';
 import { systemPrompt } from '../prompts/system';
 
-export type View = 'chat' | 'settings' | 'diagnostics';
+export type View = 'chat' | 'settings' | 'diagnostics' | 'charter';
 
 interface Store {
   view: View;
@@ -19,8 +23,13 @@ interface Store {
   stop: () => void;
   retry: () => Promise<void>;
   newConversation: () => void;
-  template: TemplateSummary;
-  refreshTemplate: () => void;
+  template: TemplateState;
+  /** Relit le masque ; `reanalyse` ignore le cache (les corrections manuelles sont gardées) */
+  refreshTemplate: (reanalyse?: boolean) => void;
+  /** Corrige le rôle d'une disposition ; `null` rend la main à l'analyse */
+  setRoleOverride: (index: number, role: RoleId | null) => void;
+  reviewTemplate: () => Promise<void>;
+  reviewing: boolean;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -34,14 +43,54 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [view, setView] = useState<View>(() => (isConfigured(loadSettings()) ? 'chat' : 'settings'));
   const [conversation, setConversation] = useState<Conversation>(loadConversation);
   const [busy, setBusy] = useState(false);
-  const [template, setTemplate] = useState<TemplateSummary>({ status: 'loading' });
+  const [template, setTemplate] = useState<TemplateState>({ status: 'loading' });
+  const [reviewing, setReviewing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
-  const refreshTemplate = useCallback(() => {
+  const refreshTemplate = useCallback((reanalyse = false) => {
     setTemplate({ status: 'loading' });
-    readTemplateSummary().then(setTemplate);
+    loadTemplate({ reanalyse }).then(setTemplate);
   }, []);
-  useEffect(refreshTemplate, [refreshTemplate]);
+  useEffect(() => refreshTemplate(), [refreshTemplate]);
+
+  /** Modifie le profil chargé, recalcule ce qui en dépend et le met en cache. */
+  const updateProfile = useCallback((fn: (p: TemplateProfile) => TemplateProfile) => {
+    setTemplate((t) => {
+      if (t.status !== 'ready') return t;
+      const profile = finalize(fn(t.profile));
+      saveProfile(profile);
+      return { ...t, profile };
+    });
+  }, []);
+
+  const setRoleOverride = useCallback(
+    (index: number, role: RoleId | null) =>
+      updateProfile((p) => {
+        const overrides = { ...p.overrides };
+        if (role) overrides[index] = role;
+        else delete overrides[index];
+        return { ...p, overrides };
+      }),
+    [updateProfile]
+  );
+
+  const reviewTemplate = useCallback(async () => {
+    if (template.status !== 'ready' || reviewing || !isConfigured(settings)) return;
+    setReviewing(true);
+    try {
+      const review = await reviewProfile(template.profile, settings);
+      updateProfile((p) => ({ ...p, review }));
+    } finally {
+      setReviewing(false);
+    }
+  }, [template, reviewing, settings, updateProfile]);
+
+  // Relecture par l'IA, une seule fois par version du masque (le résultat est mis en cache)
+  const reviewPending = template.status === 'ready' && template.profile.review.status === 'pending';
+  useEffect(() => {
+    if (reviewPending && configured) reviewTemplate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewPending, configured]);
 
   // Enregistrement dans le document à chaque changement stable
   useEffect(() => {
@@ -121,8 +170,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

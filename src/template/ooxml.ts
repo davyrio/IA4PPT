@@ -26,6 +26,9 @@ export interface OoxmlDecoration {
   kind: 'sp' | 'pic' | 'grpSp' | 'cxnSp' | 'graphicFrame';
   name: string;
   box?: Box;
+  /** Remplissage uni : « #RRGGBB » ou « scheme:accent1 » */
+  fill?: string;
+  text: string;
 }
 
 export interface OoxmlLayout {
@@ -33,8 +36,12 @@ export interface OoxmlLayout {
   index: number;
   file: string;
   name: string;
+  /** Type OOXML de la disposition (title, obj, secHead, titleOnly, blank, cust…) */
+  type: string;
   placeholders: OoxmlPlaceholder[];
   decorations: OoxmlDecoration[];
+  /** Fond propre à la disposition : « #RRGGBB » ou « scheme:… » */
+  background?: string;
 }
 
 export interface OoxmlMaster {
@@ -43,6 +50,8 @@ export interface OoxmlMaster {
   name: string;
   layouts: OoxmlLayout[];
   theme?: OoxmlTheme;
+  /** Correspondance des couleurs logiques (bg1, tx1, bg2, tx2…) vers celles du thème (lt1, dk1…) */
+  clrMap: Record<string, string>;
 }
 
 export interface OoxmlTheme {
@@ -53,6 +62,8 @@ export interface OoxmlTheme {
 }
 
 export interface OoxmlPackage {
+  /** Empreinte SHA-256 des dispositions et du thème : change si le masque change */
+  fingerprint: string;
   slideSize: { cx: number; cy: number };
   masters: OoxmlMaster[];
   slideCount: number;
@@ -134,6 +145,17 @@ function readBox(spPr: Element | undefined): Box | undefined {
   };
 }
 
+/** Couleur d'un remplissage uni (srgbClr ou schemeClr). */
+function readSolidFill(container: Element | undefined): string | undefined {
+  const solid = path(container, 'solidFill');
+  const c = solid?.children[0];
+  if (!c) return undefined;
+  if (c.localName === 'srgbClr') return `#${(c.getAttribute('val') ?? '').toUpperCase()}`;
+  if (c.localName === 'schemeClr') return `scheme:${c.getAttribute('val')}`;
+  if (c.localName === 'sysClr') return `#${(c.getAttribute('lastClr') ?? '').toUpperCase()}`;
+  return undefined;
+}
+
 function shapeText(el: Element): string {
   return Array.from(el.getElementsByTagName('*'))
     .filter((e) => e.localName === 't')
@@ -147,6 +169,7 @@ interface RawShape {
   kind: OoxmlDecoration['kind'];
   name: string;
   box?: Box;
+  fill?: string;
   ph?: { type: string; idx: number };
   text: string;
 }
@@ -168,6 +191,7 @@ function readShapes(doc: Document): RawShape[] {
       kind,
       name: cNvPr?.getAttribute('name') ?? '',
       box,
+      fill: kind === 'sp' ? readSolidFill(spPr) : undefined,
       ph: ph ? { type: ph.getAttribute('type') ?? 'obj', idx: Number(ph.getAttribute('idx') ?? 0) } : undefined,
       text: shapeText(el),
     });
@@ -214,6 +238,7 @@ export async function readPackage(bytes: Uint8Array | ArrayBuffer): Promise<Ooxm
   const presRels = await text('ppt/_rels/presentation.xml.rels');
 
   const masters: OoxmlMaster[] = [];
+  const hashParts: string[] = [];
   const masterIds = find(pres, 'sldMasterIdLst');
   const masterRefs = masterIds ? kids(masterIds, 'sldMasterId') : [];
 
@@ -232,6 +257,7 @@ export async function readPackage(bytes: Uint8Array | ArrayBuffer): Promise<Ooxm
 
     const themeFile = relsByType(masterRels, '/theme', dirOf(masterFile))[0];
     const themeXml = themeFile ? await text(themeFile) : undefined;
+    hashParts.push(themeXml ?? '');
 
     const layouts: OoxmlLayout[] = [];
     const layoutList = find(masterDoc, 'sldLayoutIdLst');
@@ -249,6 +275,7 @@ export async function readPackage(bytes: Uint8Array | ArrayBuffer): Promise<Ooxm
         index: li,
         file: layoutFile,
         name: cSld?.getAttribute('name') ?? '',
+        type: layoutDoc.documentElement.getAttribute('type') ?? 'cust',
         placeholders: shapes
           .filter((s) => s.ph)
           .map((s) => {
@@ -262,8 +289,10 @@ export async function readPackage(bytes: Uint8Array | ArrayBuffer): Promise<Ooxm
               sampleText: s.text,
             };
           }),
-        decorations: shapes.filter((s) => !s.ph).map((s) => ({ kind: s.kind, name: s.name, box: s.box })),
+        decorations: shapes.filter((s) => !s.ph).map((s) => ({ kind: s.kind, name: s.name, box: s.box, fill: s.fill, text: s.text })),
+        background: readBackground(layoutDoc),
       });
+      hashParts.push(await text(layoutFile) ?? '');
     }
 
     masters.push({
@@ -272,13 +301,40 @@ export async function readPackage(bytes: Uint8Array | ArrayBuffer): Promise<Ooxm
       name: find(masterDoc, 'cSld')?.getAttribute('name') ?? '',
       layouts,
       theme: themeXml ? readTheme(themeXml) : undefined,
+      clrMap: readClrMap(masterDoc),
     });
   }
 
   const slideIds = find(pres, 'sldIdLst');
   return {
+    fingerprint: await sha256(hashParts.join('\u0000')),
     slideSize: { cx: Number(sz?.getAttribute('cx') ?? 0), cy: Number(sz?.getAttribute('cy') ?? 0) },
     masters,
     slideCount: slideIds ? kids(slideIds, 'sldId').length : 0,
   };
+}
+
+function readBackground(doc: Document): string | undefined {
+  const bg = find(doc, 'bg');
+  if (!bg) return undefined;
+  const bgPr = path(bg, 'bgPr');
+  if (bgPr) return readSolidFill(bgPr);
+  const ref = path(bg, 'bgRef');
+  const c = ref?.children[0];
+  if (c?.localName === 'schemeClr') return `scheme:${c.getAttribute('val')}`;
+  if (c?.localName === 'srgbClr') return `#${c.getAttribute('val')}`;
+  return undefined;
+}
+
+async function sha256(text: string): Promise<string> {
+  const data = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+}
+
+function readClrMap(doc: Document): Record<string, string> {
+  const el = find(doc, 'clrMap');
+  const out: Record<string, string> = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' };
+  if (el) for (const a of Array.from(el.attributes)) out[a.localName] = a.value;
+  return out;
 }

@@ -6,7 +6,7 @@ import path from 'path';
 /**
  * Outils de développement uniquement (serveur de dev, jamais dans le build) :
  * - POST /__diag/report : enregistre le rapport de l'écran Diagnostic dans diag/last-report.json
- * - GET  /__diag/sample : sert le fichier désigné par INEXIA_SAMPLE (tests du lecteur de masque)
+ * - GET  /__diag/sample?file= : sert un fichier du dossier INEXIA_SAMPLES (tests du lecteur de masque)
  */
 function devDiagnostics(): Plugin {
   return {
@@ -30,11 +30,14 @@ function devDiagnostics(): Plugin {
           res.end();
         });
       });
-      server.middlewares.use('/__diag/sample', (_req, res) => {
-        const file = process.env.INEXIA_SAMPLE;
+      server.middlewares.use('/__diag/sample', (req, res) => {
+        // ?file=nom.pptx : fichier du dossier INEXIA_SAMPLES (nom simple, sans chemin)
+        const dir = process.env.INEXIA_SAMPLES;
+        const name = new URL(req.url ?? '', 'http://x').searchParams.get('file') ?? '';
+        const file = dir && /^[\w.-]+$/.test(name) ? path.join(dir, name) : '';
         if (!file || !fs.existsSync(file)) {
           res.statusCode = 404;
-          return res.end('INEXIA_SAMPLE non défini');
+          return res.end('Échantillon introuvable (INEXIA_SAMPLES, ?file=)');
         }
         res.setHeader('Content-Type', 'application/octet-stream');
         fs.createReadStream(file).pipe(res);

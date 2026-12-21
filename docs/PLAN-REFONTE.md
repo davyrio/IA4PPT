@@ -313,6 +313,24 @@ Les 12 vérifications passent. **PowerPointApi disponible jusqu'à la 1.10** (1.
 | Export d'une diapositive | OK (~1,1 Mo) | Aperçus et contrôle possibles au lot 2 |
 | Pied de page | Affiche « TITRE DE LA PRESENTATION » (texte du masque) | Renseigner le pied de page avec le titre de la présentation |
 
+### Résultats de l'étape 2 (21/12/2026, vérifié dans le navigateur sur les fichiers)
+
+Code : `src/template/` (`ooxml.ts` lecture, `classify.ts` rôles/zones/palette/alertes,
+`review.ts` relecture IA, `cache.ts`), `src/office/templateLoader.ts`, écran `CharterView`.
+
+| Critère | Masque In Extenso (43 dispositions) | Masque Office vierge (11 dispositions) |
+|---|---|---|
+| Rôles | Les 11 rôles attendus ; 15 couvertures, 7 intercalaires, 7 sous-intercalaires, 6 verbatims regroupés en variantes | 6 rôles : couverture, intercalaire, contenu, image à droite, colonnes (2), titre seul ; 3 dispositions non utilisées (texte vertical, contenu avec légende) |
+| Faux amis | Noms trompeurs signalés (`1_Illustration gauche…`, `1_Disposition Partie SOFT YELLOW`) ; illustrations figées ; dk2/lt2 écartés du texte et du fond ; « DATE - AUTEUR » de type contenu traité en sous-titre ; noms de zones dupliqués ignorés (idx + position) | Aucun |
+| Cadre des mises en page composées | « Contenu 3 colonnes » (pas de « titre seul ») ; zone de contenu 30,4 × 11,8 cm, bande « message » sous le titre | « Titre seul » |
+| Contrôles en plus | Le numéro « 00 » des intercalaires dépasse du cadre (alerte automatique) ; l'IA signale le verbatim qui recouvre le pied de page | — |
+| Temps | Classification 2 ms ; profil en cache par empreinte du masque | idem |
+
+La relecture par l'IA tourne une fois par version du masque, n'a corrigé aucun rôle sur les
+deux masques et ne répète pas les alertes déjà affichées. Les corrections manuelles de rôle
+sont gardées en cache et survivent à une réanalyse. **Reste à vérifier dans PowerPoint** : le
+rattachement des dispositions à leur identifiant (`layoutId`).
+
 Le **lot 2** (modifier et contrôler les diapositives) s'appuiera sur les tags et les
 spécifications enregistrées : régénérer une diapositive, changer de modèle, raccourcir un texte,
 vérifier la conformité d'une présentation existante.

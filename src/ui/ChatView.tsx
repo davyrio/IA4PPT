@@ -3,6 +3,7 @@ import { Presentation, ListTree, FileText, Lightbulb } from 'lucide-react';
 import { useStore } from '../state/store';
 import MessageItem from './MessageItem';
 import Composer from './Composer';
+import SlideBar from './SlideBar';
 import { Logo } from './Header';
 
 const SUGGESTIONS = [
@@ -97,6 +98,7 @@ export default function ChatView() {
           </button>
         </div>
       )}
+      <SlideBar />
       <Composer draft={draft} onDraftConsumed={clearDraft} />
     </div>
   );

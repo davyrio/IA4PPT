@@ -20,7 +20,17 @@ function devSample(): string | null {
 }
 
 async function readBytes(): Promise<{ bytes: Uint8Array | ArrayBuffer; source: 'document' | 'sample' } | { reason: string }> {
-  if (inPowerPoint()) return { bytes: (await readOpenDocument()).bytes, source: 'document' };
+  if (inPowerPoint()) {
+    try {
+      return { bytes: (await readOpenDocument()).bytes, source: 'document' };
+    } catch (e) {
+      // Lecture du fichier refusée par PowerPoint (erreur interne, fichier déjà ouvert par une
+      // lecture précédente…) : le masque est relu depuis l'export d'une diapositive, qui l'embarque
+      const bytes = await masterFromSlideExport().catch(() => undefined);
+      if (bytes) return { bytes, source: 'document' };
+      throw e;
+    }
+  }
   const sample = devSample();
   if (sample) {
     const res = await fetch(`/__diag/sample?file=${encodeURIComponent(sample)}`);
@@ -28,6 +38,23 @@ async function readBytes(): Promise<{ bytes: Uint8Array | ArrayBuffer; source: '
     return { bytes: await res.arrayBuffer(), source: 'sample' };
   }
   return { reason: 'Hors de PowerPoint' };
+}
+
+/** Paquet d'une diapositive exportée : il contient son masque, ses dispositions et le thème. */
+async function masterFromSlideExport(): Promise<Uint8Array | undefined> {
+  const b64 = await PowerPoint.run(async (ctx) => {
+    const slides = ctx.presentation.slides.load('items/id');
+    await ctx.sync();
+    if (!slides.items.length) return undefined;
+    const r = slides.items[0].exportAsBase64();
+    await ctx.sync();
+    return r.value;
+  });
+  if (!b64) return undefined;
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }
 
 /**

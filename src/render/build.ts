@@ -109,6 +109,16 @@ function fillZones(item: DeckItem, zones: Map<string, PowerPoint.Shape>, spec: A
   return filled;
 }
 
+/** Description d'une diapositive de contenu, gardée dans ses étiquettes (INEXIA_SLIDE). */
+export interface SlideMeta {
+  title: string;
+  message: string;
+  content: string;
+  /** Titre affiché (avec le numéro de partie) */
+  heading: string;
+  accent: string;
+}
+
 export interface RenderedSlide {
   slideId: string;
   /** Zones d'image laissées vides, à remplir */
@@ -161,6 +171,9 @@ export async function renderItem(
       slide.tags.add('INEXIA_PLAN_SLIDE', item.slide.id);
       slide.tags.add('INEXIA_PATTERN', item.slide.pattern);
       if (spec) slide.tags.add('INEXIA_SPEC', JSON.stringify(spec.spec).slice(0, 30000));
+      // De quoi refaire la diapositive seule (Lot 2) : titre, message, contenu prévu, couleur
+      const meta: SlideMeta = { title: item.slide.title, message: item.slide.message, content: item.slide.content, heading: item.title, accent: item.accent };
+      slide.tags.add('INEXIA_SLIDE', JSON.stringify(meta).slice(0, 8000));
     }
     await ctx.sync();
     const images = [...zones]
@@ -380,7 +393,7 @@ export async function buildPresentation(opts: {
 export const slim = (p: Photo): NonNullable<PlacedPhoto['photo']> => ({ id: p.id, source: p.source, thumb: p.thumb, author: p.author, authorUrl: p.authorUrl, pageUrl: p.pageUrl });
 
 /** Contenu d'un modèle mis à plat (repli en texte simple). */
-function specText(spec: AnySpec): string {
+export function specText(spec: AnySpec): string {
   const out: string[] = [];
   const walk = (v: unknown) => {
     if (typeof v === 'string') { if (v.trim() && !/^[a-z ,-]+$/.test(v)) out.push(v.trim()); }

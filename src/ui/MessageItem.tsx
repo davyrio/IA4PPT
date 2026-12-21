@@ -7,6 +7,7 @@ import Sources from './Sources';
 import { Message } from '../state/conversation';
 import { useStore } from '../state/store';
 import PlanCard from './PlanCard';
+import CheckCard from './CheckCard';
 
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
@@ -41,6 +42,14 @@ export default function MessageItem({ message, isLast }: { message: Message; isL
         <div className="max-w-[88%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-ink-100 px-3.5 py-2 text-sm leading-relaxed text-ink-900 dark:bg-ink-800 dark:text-ink-100">
           {message.content}
         </div>
+      </div>
+    );
+  }
+
+  if (message.kind === 'check') {
+    return (
+      <div className="animate-fadein">
+        <CheckCard message={message} />
       </div>
     );
   }

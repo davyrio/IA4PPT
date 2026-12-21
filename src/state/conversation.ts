@@ -3,6 +3,7 @@ import type { PlacedPhoto } from '../images/insert';
 import type { PlanDoc } from '../planner/plan';
 import { Attachment, attachmentStub } from '../llm/attachments';
 import type { WebSource } from '../llm/client';
+import type { CheckReport } from '../edit/check';
 
 export type MessageStatus = 'done' | 'streaming' | 'error' | 'stopped';
 
@@ -16,8 +17,10 @@ export interface Message {
   model?: string;
   error?: string;
   /** Carte de plan : `plan` est rempli une fois le plan prêt (le texte reprend ses notes) */
-  kind?: 'plan';
+  kind?: 'plan' | 'check';
   plan?: PlanDoc;
+  /** Vérification de conformité de la présentation (carte « check ») */
+  check?: CheckReport;
   /** Dernière création des diapositives à partir de ce plan */
   built?: BuildSummary;
   /** Fichiers joints (message utilisateur) ; le document n'en garde que le nom */

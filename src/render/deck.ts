@@ -54,7 +54,7 @@ function fallbackAccents(p: TemplateProfile): string[] {
 }
 
 /** Disposition « à zones » utilisée par un modèle ; absente : composé sur le cadre. */
-function zonedLayout(pattern: PatternId, L: Layouts, imageCount: number): LayoutInfo | undefined {
+export function zonedLayout(pattern: PatternId, L: Layouts, imageCount: number): LayoutInfo | undefined {
   switch (pattern) {
     case 'bullets':
       return L.content;
@@ -67,6 +67,14 @@ function zonedLayout(pattern: PatternId, L: Layouts, imageCount: number): Layout
     default:
       return undefined;
   }
+}
+
+/** Élément de déroulé pour une seule diapositive de contenu (refaite depuis le volet). */
+export function contentItem(profile: TemplateProfile, slide: PlanSlide, heading: string, accent: string, footer = '', imageTurn = 0): { item: Extract<DeckItem, { kind: 'content' }>; deck: Deck } {
+  const L = pickLayouts(profile, true);
+  const zoned = zonedLayout(slide.pattern, L, imageTurn);
+  const item = { kind: 'content' as const, layout: zoned ?? L.frame, slide, title: heading, accent, composed: !zoned };
+  return { item, deck: { items: [item], footer, frame: L.frame } };
 }
 
 export function buildDeck(plan: PlanDoc, profile: TemplateProfile, inDocument = true): Deck {

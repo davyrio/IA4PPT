@@ -16,6 +16,8 @@ import { buildPresentation, BuildProgress, deleteSlides, existingSlides, goToSli
 import { croppedBase64, Photo, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
+import { actionLabel, readSelectedSlide, runSlideAction, SelectedSlide, SlideAction, undoAction, watchSelection } from '../edit/slides';
+import { checkPresentation, fixFonts } from '../edit/check';
 
 /** Dernier plan de la conversation (celui qui est modifiable). */
 export function latestPlanId(messages: Message[]): string | undefined {
@@ -93,6 +95,26 @@ interface Store {
   goToSlide: (slideId: string) => Promise<boolean>;
   /** Remplace la photo d'une zone d'image créée */
   replacePhoto: (messageId: string, index: number, photo: Photo) => Promise<void>;
+  /** Diapositive sélectionnée dans PowerPoint (actions du Lot 2) */
+  selected: SelectedSlide | null;
+  /** Action en cours ou dernier résultat sur la diapositive sélectionnée */
+  slideTask: SlideTask | null;
+  slideAction: (action: SlideAction) => Promise<void>;
+  undoSlideAction: () => Promise<void>;
+  dismissSlideTask: () => void;
+  /** Vérifie la conformité de la présentation (carte dans la conversation) */
+  checkDeck: () => Promise<void>;
+  /** Applique la police de la charte aux textes signalés, puis revérifie */
+  fixCheckFonts: (messageId: string) => Promise<void>;
+}
+
+export interface SlideTask {
+  running: boolean;
+  label: string;
+  slideId?: string;
+  error?: string;
+  note?: string;
+  undo?: { base64: string; index: number };
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -111,6 +133,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [building, setBuilding] = useState<Store['building']>(null);
   /** Création directe : plan à créer dès qu'il est prêt */
   const [pendingBuild, setPendingBuild] = useState<string | null>(null);
+  const [selected, setSelected] = useState<SelectedSlide | null>(null);
+  const [slideTask, setSlideTask] = useState<SlideTask | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const refreshTemplate = useCallback((reanalyse = false) => {
@@ -400,9 +424,100 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setConversation(emptyConversation());
   }, []);
 
+  // Diapositive sélectionnée : suivie dans PowerPoint uniquement
+  const inDocument = template.status === 'ready' && template.source === 'document';
+  const refreshSelection = useCallback(() => {
+    readSelectedSlide()
+      .then((s) => setSelected(s ?? null))
+      .catch(() => setSelected(null));
+  }, []);
+  useEffect(() => {
+    if (!inDocument) return;
+    refreshSelection();
+    return watchSelection(refreshSelection);
+  }, [inDocument, refreshSelection]);
+
+  const slideAction = useCallback(
+    async (action: SlideAction) => {
+      if (!selected || busy || template.status !== 'ready' || !configured) return;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setBusy(true);
+      const running = action.type === 'regenerate' ? 'Rédaction de la diapositive…' : action.type === 'pattern' ? 'Changement de modèle…' : action.type === 'visual' ? 'Changement de visuel…' : action.type === 'shorten' ? 'Raccourcissement des textes…' : 'Reformulation des textes…';
+      setSlideTask({ running: true, label: running, slideId: selected.id });
+      try {
+        const host = conversation.messages.find((m) => m.plan?.sections.some((s) => s.slides.some((x) => x.id === selected.planSlideId)));
+        const r = await runSlideAction(selected, action, {
+          settings,
+          profile: template.profile,
+          plan: host?.plan,
+          brief: transcriptOf(conversation.messages).slice(-4000),
+          attachments: conversationAttachments(conversation.messages),
+          signal: controller.signal,
+        });
+        setSlideTask({ running: false, label: actionLabel(action), slideId: r.slideId, undo: r.undo, note: r.note });
+      } catch (e) {
+        const stopped = controller.signal.aborted;
+        setSlideTask({ running: false, label: stopped ? 'Action arrêtée' : 'Action impossible', error: stopped ? undefined : e instanceof Error ? e.message : String(e) });
+      } finally {
+        abortRef.current = null;
+        setBusy(false);
+        refreshSelection();
+      }
+    },
+    [selected, busy, template, configured, conversation.messages, settings, refreshSelection]
+  );
+
+  const undoSlideAction = useCallback(async () => {
+    if (!slideTask?.undo || !slideTask.slideId || busy) return;
+    try {
+      await undoAction(slideTask.slideId, slideTask.undo);
+      setSlideTask({ running: false, label: 'Diapositive d\'origine rétablie' });
+    } catch (e) {
+      setSlideTask({ running: false, label: 'Annulation impossible', error: e instanceof Error ? e.message : String(e) });
+    }
+    refreshSelection();
+  }, [slideTask, busy, refreshSelection]);
+
+  const dismissSlideTask = useCallback(() => setSlideTask(null), []);
+
+  const checkDeck = useCallback(async () => {
+    if (busy || template.status !== 'ready' || template.source !== 'document') return;
+    setBusy(true);
+    const id = newId();
+    const msg: Message = { id, role: 'assistant', kind: 'check', content: '', createdAt: new Date().toISOString(), status: 'streaming' };
+    setConversation((c) => ({ ...c, updatedAt: msg.createdAt, messages: [...c.messages, msg] }));
+    try {
+      const check = await checkPresentation(template.profile);
+      patchMessage(id, { check, status: 'done' });
+    } catch (e) {
+      patchMessage(id, { status: 'error', error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, template]);
+
+  const fixCheckFonts = useCallback(
+    async (messageId: string) => {
+      const report = conversation.messages.find((m) => m.id === messageId)?.check;
+      if (!report || busy || template.status !== 'ready') return;
+      setBusy(true);
+      patchMessage(messageId, { status: 'streaming' });
+      try {
+        await fixFonts(report);
+        patchMessage(messageId, { check: await checkPresentation(template.profile), status: 'done' });
+      } catch (e) {
+        patchMessage(messageId, { status: 'error', error: e instanceof Error ? e.message : String(e) });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [conversation.messages, busy, template]
+  );
+
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

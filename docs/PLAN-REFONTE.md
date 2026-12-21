@@ -331,6 +331,32 @@ deux masques et ne répète pas les alertes déjà affichées. Les corrections m
 sont gardées en cache et survivent à une réanalyse. **Reste à vérifier dans PowerPoint** : le
 rattachement des dispositions à leur identifiant (`layoutId`).
 
+### Résultats de l'étape 3 (21/12/2026, vérifié dans le navigateur avec claude-sonnet-5-5)
+
+Code : `src/planner/` (catalogue des modèles, schéma du plan, génération), `src/prompts/plan.ts`,
+carte `src/ui/PlanCard.tsx`.
+
+- **Parcours** : l'assistant cadre la demande (au plus trois questions, deux tours au plus), puis
+  écrit un marqueur invisible qui lance la préparation du plan ; un bouton « Préparer le plan »
+  permet de ne pas attendre. Le plan arrive en 15 à 27 s, avec une carte d'attente.
+- **Partage des rôles** : l'IA ne choisit que le fond (parties, titre, message, modèle, contenu
+  prévu). Couverture, sommaire, intercalaires, numérotation « 01 — » et fin sont ajoutés par le code.
+- **Carte modifiable** : titres, messages, contenu prévu, modèle de mise en page (limité aux modèles
+  possibles avec le masque), intercalaire, sommaire, fin ; monter, descendre, supprimer (avec
+  annulation), ajouter. Les modifications sont enregistrées dans le document.
+- **Modification par la conversation** : « ajoute une diapositive sur les risques » produit un
+  plan v2 qui garde les modifications manuelles ; l'ancienne version est repliée.
+- **Trois sujets tests** :
+  - *Roadmap DSI rejouée* : 18 diapositives (11 de contenu) : synthèse, point de départ, ce qui
+    change, 8 chantiers en 3 vagues (frise), contenu des chantiers, budget par année, coûts / activité,
+    risques, décision — même logique que l'original (qui en compte 27).
+  - *Baromètre social, CODIR, 10 min* : 13 diapositives (7 de contenu), décision attendue en clôture.
+  - *Restitution d'audit cyber, 30 min* : 21 diapositives (14 de contenu), plan d'action en frise.
+  - Les chiffres absents du brief sont marqués « [à compléter : …] » au lieu d'être inventés.
+- **Demande vague** (« une présentation sur l'IA générative ») : trois questions de cadrage, pas de plan.
+- **Limite** : la synthèse d'ouverture sort souvent en « liste à puces » ou « chiffres clés » ;
+  la Roadmap utilise un format « libellé | texte » sur 4 lignes, à ajouter comme modèle à l'étape 4.
+
 Le **lot 2** (modifier et contrôler les diapositives) s'appuiera sur les tags et les
 spécifications enregistrées : régénérer une diapositive, changer de modèle, raccourcir un texte,
 vérifier la conformité d'une présentation existante.

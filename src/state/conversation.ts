@@ -1,4 +1,5 @@
 import { getDocSetting, setDocSetting } from '../office/documentSettings';
+import type { PlanDoc } from '../planner/plan';
 
 export type MessageStatus = 'done' | 'streaming' | 'error' | 'stopped';
 
@@ -11,6 +12,9 @@ export interface Message {
   /** Modèle ayant produit la réponse */
   model?: string;
   error?: string;
+  /** Carte de plan : `plan` est rempli une fois le plan prêt (le texte reprend ses notes) */
+  kind?: 'plan';
+  plan?: PlanDoc;
 }
 
 export interface Conversation {

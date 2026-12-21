@@ -1,0 +1,42 @@
+import { LLMClient } from '../llm/client';
+import { LLMSettings } from '../state/settings';
+import { Message } from '../state/conversation';
+import { TemplateProfile } from '../template/profile';
+import { describeCharter, PLAN_MARKER } from '../prompts/system';
+import { planSystemPrompt, planUserPrompt } from '../prompts/plan';
+import { availablePatterns } from './catalog';
+import { fromDraft, planSchema, PlanDoc, toDraft } from './plan';
+
+/** Nombre de messages récents transmis pour rédiger le plan. */
+const TRANSCRIPT_MESSAGES = 24;
+
+export function transcriptOf(messages: Message[]): string {
+  return messages
+    .filter((m) => m.kind !== 'plan' && m.status !== 'error' && m.content.trim())
+    .slice(-TRANSCRIPT_MESSAGES)
+    .map((m) => `${m.role === 'user' ? 'Utilisateur' : 'InexIA'} : ${m.content.replace(PLAN_MARKER, '').trim()}`)
+    .join('\n\n');
+}
+
+export async function generatePlan(opts: {
+  settings: LLMSettings;
+  profile?: TemplateProfile;
+  messages: Message[];
+  current?: PlanDoc;
+  signal?: AbortSignal;
+}): Promise<PlanDoc> {
+  const patterns = availablePatterns(opts.profile);
+  const charter = opts.profile ? describeCharter(opts.profile) : 'Masque du document inconnu : modèles composés uniquement.';
+  const client = new LLMClient(opts.settings);
+  const draft = await client.structured(
+    [
+      { role: 'system', content: planSystemPrompt(patterns, charter) },
+      { role: 'user', content: planUserPrompt(transcriptOf(opts.messages), opts.current ? JSON.stringify(toDraft(opts.current)) : undefined) },
+    ],
+    planSchema(patterns),
+    'plan_presentation',
+    { signal: opts.signal }
+  );
+  if (!draft.sections.some((s) => s.slides.length)) throw new Error('Le plan proposé ne contient aucune diapositive');
+  return fromDraft(draft, (opts.current?.revision ?? 0) + 1, opts.settings.model);
+}

@@ -7,7 +7,31 @@ import { finalize } from '../template/classify';
 import { saveProfile } from '../template/cache';
 import { reviewProfile } from '../template/review';
 import { RoleId, TemplateProfile } from '../template/profile';
-import { systemPrompt } from '../prompts/system';
+import { PLAN_MARKER, systemPrompt } from '../prompts/system';
+import { generatePlan } from '../planner/generate';
+import { PlanDoc, planToText } from '../planner/plan';
+
+/** Dernier plan de la conversation (celui qui est modifiable). */
+export function latestPlanId(messages: Message[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].plan) return messages[i].id;
+  return undefined;
+}
+
+/** Messages envoyés au modèle de conversation : les cartes de plan sont converties en texte. */
+function toChatMessages(history: Message[]): ChatMessage[] {
+  const latest = latestPlanId(history);
+  return history
+    .filter((m) => m.status !== 'error' && (m.plan || m.content.trim()))
+    .slice(-CONTEXT_MESSAGES)
+    .map((m) => ({
+      role: m.role,
+      content: m.plan
+        ? m.id === latest
+          ? 'Plan proposé, affiché à l\'utilisateur dans une carte modifiable (version actuelle, modifications manuelles comprises) :\n\n' + planToText(m.plan)
+          : '(Ancienne version du plan, remplacée depuis.)'
+        : m.content,
+    }));
+}
 
 export type View = 'chat' | 'settings' | 'diagnostics' | 'charter';
 
@@ -30,6 +54,10 @@ interface Store {
   setRoleOverride: (index: number, role: RoleId | null) => void;
   reviewTemplate: () => Promise<void>;
   reviewing: boolean;
+  /** Prépare un nouveau plan à partir de la conversation et du plan actuel */
+  regeneratePlan: () => Promise<void>;
+  /** Enregistre les modifications manuelles d'une carte de plan */
+  updatePlan: (messageId: string, plan: PlanDoc) => void;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -109,6 +137,36 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       messages: c.messages.map((m) => (m.id === id ? { ...m, ...(typeof patch === 'function' ? patch(m) : patch) } : m)),
     }));
 
+  const profile = template.status === 'ready' ? template.profile : undefined;
+
+  /** Prépare un plan (carte) à partir de l'historique donné, qui peut contenir un plan précédent. */
+  const runPlan = useCallback(
+    async (history: Message[]) => {
+      const card: Message = { id: newId(), role: 'assistant', kind: 'plan', content: '', createdAt: new Date().toISOString(), status: 'streaming', model: settings.model };
+      setConversation((c) => ({ ...c, updatedAt: card.createdAt, messages: [...history, card] }));
+      setBusy(true);
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const currentId = latestPlanId(history);
+      try {
+        const plan = await generatePlan({
+          settings,
+          profile,
+          messages: history,
+          current: history.find((m) => m.id === currentId)?.plan,
+          signal: controller.signal,
+        });
+        patchMessage(card.id, { plan, content: plan.notes, status: 'done' });
+      } catch (e) {
+        patchMessage(card.id, controller.signal.aborted ? { status: 'stopped' } : { status: 'error', error: e instanceof Error ? e.message : String(e) });
+      } finally {
+        abortRef.current = null;
+        setBusy(false);
+      }
+    },
+    [settings, profile]
+  );
+
   /** Lance la réponse de l'assistant à partir de l'historique donné. */
   const respond = useCallback(
     async (history: Message[]) => {
@@ -119,26 +177,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const controller = new AbortController();
       abortRef.current = controller;
 
-      const messages: ChatMessage[] = [
-        { role: 'system', content: systemPrompt(template) },
-        ...history
-          .filter((m) => m.status !== 'error' && m.content.trim())
-          .slice(-CONTEXT_MESSAGES)
-          .map((m) => ({ role: m.role, content: m.content })),
-      ];
+      const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(template) }, ...toChatMessages(history)];
 
+      let full = '';
+      let wantsPlan = false;
       try {
-        await client.stream(messages, (delta) => patchMessage(answer.id, (m) => ({ content: m.content + delta })), { signal: controller.signal });
-        patchMessage(answer.id, { status: controller.signal.aborted ? 'stopped' : 'done' });
+        await client.stream(
+          messages,
+          (delta) => {
+            full += delta;
+            // Le marqueur n'est jamais affiché, même pendant la diffusion
+            patchMessage(answer.id, { content: full.replace(PLAN_MARKER, '').replace(/\[\[?P?L?A?N?\]?$/, '') });
+          },
+          { signal: controller.signal }
+        );
+        wantsPlan = !controller.signal.aborted && full.includes(PLAN_MARKER);
+        patchMessage(answer.id, { content: full.replace(PLAN_MARKER, '').trim(), status: controller.signal.aborted ? 'stopped' : 'done' });
       } catch (e) {
         patchMessage(answer.id, { status: 'error', error: e instanceof Error ? e.message : String(e) });
       } finally {
         abortRef.current = null;
         setBusy(false);
       }
+      if (wantsPlan) await runPlan([...history, { ...answer, content: full.replace(PLAN_MARKER, '').trim(), status: 'done' }]);
     },
-    [settings, template]
+    [settings, template, runPlan]
   );
+
+  const regeneratePlan = useCallback(async () => {
+    if (busy || !configured) return;
+    await runPlan(conversation.messages);
+  }, [busy, configured, conversation.messages, runPlan]);
+
+  const updatePlan = useCallback((messageId: string, plan: PlanDoc) => patchMessage(messageId, { plan }), []);
 
   const send = useCallback(
     async (text: string) => {
@@ -157,10 +228,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const retry = useCallback(async () => {
     if (busy) return;
     const msgs = conversation.messages;
+    // Dernier message = carte de plan : on refait le plan, pas la réponse précédente
+    if (msgs[msgs.length - 1]?.kind === 'plan') return runPlan(msgs.slice(0, -1));
     const lastUser = msgs.map((m) => m.role).lastIndexOf('user');
     if (lastUser < 0) return;
     await respond(msgs.slice(0, lastUser + 1));
-  }, [busy, conversation.messages, respond]);
+  }, [busy, conversation.messages, respond, runPlan]);
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
@@ -170,8 +243,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

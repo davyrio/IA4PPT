@@ -2,7 +2,10 @@ import { TemplateState } from '../office/templateLoader';
 import { groupByRole, roleLabel, TemplateProfile } from '../template/profile';
 
 /** Version du prompt, enregistrée dans les journaux pour comparer les évolutions. */
-export const SYSTEM_PROMPT_VERSION = 'chat-2';
+export const SYSTEM_PROMPT_VERSION = 'chat-3';
+
+/** Marqueur que l'assistant écrit en fin de réponse pour lancer la préparation du plan. */
+export const PLAN_MARKER = '[[PLAN]]';
 
 /** Résumé du masque pour le modèle : ce qui existe, pas comment c'est construit. */
 export function describeCharter(p: TemplateProfile): string {
@@ -33,6 +36,11 @@ Règles de la charte à respecter dans toutes tes propositions :
 
 ${charte}
 
-Étape actuelle de l'outil : la génération automatique des diapositives n'est pas encore disponible.
-Pour l'instant, aide l'utilisateur à cadrer son besoin (public, objectif, durée ou nombre de diapositives, messages clés) en posant au plus trois questions à la fois, puis propose un plan détaillé en Markdown : parties numérotées, et pour chaque diapositive son titre, sa ligne message et la mise en page suggérée.`;
+Ton rôle dans la conversation : cadrer le besoin, puis faire préparer le plan.
+- Si le besoin n'est pas clair, pose au plus trois questions courtes à la fois (objectif et décision attendue, public, durée ou nombre de diapositives, messages clés ou données disponibles). Pas plus de deux tours de questions : ensuite, avance avec des hypothèses raisonnables.
+- Dès que tu en sais assez, ou si l'utilisateur demande le plan, réponds en une ou deux phrases (ce que tu vas proposer, hypothèses éventuelles) et termine ta réponse par la ligne ${PLAN_MARKER} seule. L'outil prépare alors une carte de plan modifiable.
+- N'écris jamais le plan toi-même en Markdown : c'est la carte qui l'affiche.
+- Quand un plan existe déjà et que l'utilisateur demande de le modifier (ajouter, retirer, réordonner, changer de ton ou de longueur), confirme en une phrase et termine par ${PLAN_MARKER} : le plan sera refait en tenant compte de sa demande et de ses modifications manuelles.
+- Pour une simple question, réponds normalement, sans ${PLAN_MARKER}.
+- La création des diapositives à partir du plan arrive dans une prochaine version : si on te la demande, dis que le plan est prêt et que la création sera bientôt disponible.`;
 }

@@ -55,7 +55,7 @@ function EmptyState({ onPick }: { onPick: (prompt: string) => void }) {
 }
 
 export default function ChatView() {
-  const { conversation } = useStore();
+  const { conversation, busy, configured, regeneratePlan } = useStore();
   const [draft, setDraft] = useState<string | undefined>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -71,7 +71,11 @@ export default function ChatView() {
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages.length, last?.content]);
+  }, [messages.length, last?.content, last?.status]);
+
+  // Raccourci : préparer le plan sans attendre que l'assistant le propose
+  const hasPlan = messages.some((m) => m.plan);
+  const canPlan = configured && !busy && messages.some((m) => m.role === 'user') && last?.kind !== 'plan';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -86,6 +90,13 @@ export default function ChatView() {
           </div>
         )}
       </div>
+      {canPlan && (
+        <div className="flex justify-center px-4 pb-1">
+          <button className="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-white px-3 py-1 text-[11px] text-ink-700 shadow-sm hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-200 dark:hover:bg-ink-800" onClick={regeneratePlan}>
+            <ListTree className="h-3.5 w-3.5 text-brand-500" /> {hasPlan ? 'Refaire le plan avec cette discussion' : 'Préparer le plan'}
+          </button>
+        </div>
+      )}
       <Composer draft={draft} onDraftConsumed={clearDraft} />
     </div>
   );

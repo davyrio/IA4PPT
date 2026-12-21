@@ -22,3 +22,12 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Rapports du diagnostic (dev)
+diag/
+
+# Certificats HTTPS locaux (générés sur chaque poste)
+.cert/
+
+# Réglages locaux Claude Code
+.claude/

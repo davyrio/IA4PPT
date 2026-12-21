@@ -1,0 +1,344 @@
+# InexIA for PowerPoint — Plan de refonte (lot 1)
+
+> Objectif : à partir d'une problématique utilisateur, produire dans le document PowerPoint ouvert
+> une présentation **professionnelle et conforme à la charte**, en s'appuyant sur le masque de
+> l'entreprise tel qu'il est *réellement* (et non tel que ses noms le laissent croire).
+>
+> Lot 2 (hors périmètre ici) : modifier et contrôler les diapositives existantes. Le lot 1 est
+> conçu pour le rendre possible (chaque diapositive générée garde la trace de sa spécification).
+
+---
+
+## 1. Ce que nous apprennent les deux fichiers
+
+### 1.1 Le masque `Masque template_Juin2024.potx`
+
+- Format 16:9 : 33,87 × 19,05 cm. Un seul masque, **43 dispositions**, 91 diapositives d'exemple
+  (dont une bibliothèque d'environ 380 pictos classés par thème, diapositives 65 à 80).
+- Polices : titres **Arial Narrow** (capitales italiques grasses), texte **Arial**.
+- Familles de dispositions réellement utiles :
+
+| Rôle réel | Dispositions (noms dans le masque) | Zones clés (idx) |
+|---|---|---|
+| Couverture (8 illustrations + 7 aplats couleur) | `1_` à `14_Diapositive de titrage SOFT YELLOW` | 0 titre (petit, en bas à gauche), 11 « DATE - AUTEUR » |
+| Sommaire | `Disposition Sommaire` | 0 titre, 13 liste des parties, 14 numéros |
+| Intercalaire de partie (une couleur par partie) | `Disposition Partie ORANGE / RED / SOFT PURPLE / HOT PINK / BRIGHT BLU / DARK GREEN / SOFT YELLOW` | 0 titre, 10 numéro « 00 » géant |
+| Intercalaire de sous-partie | `Disposition personnalisée`, `1_` à `5_Disposition personnalisée`, `1_Disposition Partie SOFT YELLOW` | 0 titre, 10 numéro |
+| Contenu pleine largeur | `1_Illustration gauche - contenu droite` | 0 titre, 14 sous-titre, 15 texte |
+| Image à gauche + texte | `Illustration gauche - contenu droite` | 13 **image**, 0 titre, 14 sous-titre, 1 contenu |
+| Texte + image à droite | `Contenu gauche - Illustration droite` | 13 **image**, 0 titre, 14 sous-titre, 1 contenu |
+| 3 colonnes de texte | `Contenu 3 colonnes` | 0 titre, 14/16/18 sous-titres, 1/15/17 contenus |
+| 3 images légendées | `Illustrations 3 colonnes` | 0 titre, 14 sous-titre, 18/19/20 **images**, 21/22/23 légendes |
+| Verbatim / chiffre clé | `Verbatim 3 colonnes` (+ 5 variantes de couleur) | 14 verbatim, 13 chiffre clé, 15 liste |
+| Fin | `Dernière de couv - MERCI`, `1_End slide` | aucune zone |
+
+### 1.2 Les faux amis repérés (l'application ne doit pas s'y fier)
+
+1. **Noms de dispositions trompeurs** : `1_Illustration gauche - contenu droite` ne contient
+   *aucune* image (c'est la disposition texte pleine largeur) ; `Disposition personnalisée` est en
+   fait un intercalaire de sous-partie ; `1_Disposition Partie SOFT YELLOW` aussi.
+2. **Fausses zones d'image** : sur les couvertures, « Espace réservé pour une image 2 » est une
+   *image décorative figée*, pas une zone remplaçable.
+3. **Noms de zones dupliqués** : dans `Contenu 3 colonnes`, trois zones s'appellent
+   « Espace réservé du texte 21 » et trois « Espace réservé du contenu 2 ». Seul l'**idx** (et la
+   position) permet de les distinguer, jamais le nom. Les noms sont en français et changent d'une
+   diapositive à l'autre (« Titre 1 », « Titre 4 »…).
+4. **Thème détourné** : les couleurs « Texte 2 » (dk2) et « Arrière-plan 2 » (lt2), normalement
+   foncé et clair, valent ici **orange F58220** et **jaune FFCB05**. Une IA qui s'en sert comme
+   couleurs de texte/fond produit de l'orange sur jaune. Palette réelle : rouge EF483E, violet
+   8981B5, rose E33E80, bleu 00AADB, vert 6BB989, jaune F9EC00, orange F58220.
+5. **Types de zones ambigus** : « DATE - AUTEUR » est une zone de type *contenu* (OBJECT) ;
+   le numéro de partie « 00 » est une zone *texte* ; les colonnes du verbatim occupent toute la
+   hauteur de la diapositive.
+6. **Variantes en série** : 15 couvertures et 7 intercalaires ne diffèrent que par l'illustration
+   ou la couleur. Ce sont des *variantes* d'un même rôle, pas des dispositions différentes.
+7. Le titre de couverture est un petit texte en bas à gauche : le grand slogan
+   (« ENTREPRENEZ L'AVENIR ») fait partie de l'image.
+
+### 1.3 L'exemple `Roadmap DSI 27-31.pptx` (27 diapositives)
+
+- Structure : couverture → synthèse → (intercalaire coloré → 2 à 3 diapositives de contenu) × 3
+  → annexes (intercalaire + 9 fiches chantier) → MERCI.
+- **20 diapositives sur 27 utilisent `Contenu 3 colonnes` comme simple cadre** : on garde le titre,
+  le pied de page et le numéro, on retire les zones de colonnes, et la mise en page est
+  **composée de formes** (cartes numérotées, chiffres clés, frise 2027-2031, chevrons de processus,
+  tableaux, encadrés « à retenir »).
+- Grammaire constante d'une diapositive de contenu :
+  - titre « `01 — Point de départ` » (numéro de partie + titre court, rouge, capitales italiques) ;
+  - **ligne « message »** juste dessous : la phrase à retenir, en gras ;
+  - corps composé, sur un fond blanc, avec une couleur d'accent par partie ;
+  - parfois un bandeau de conclusion ou d'indicateur en bas.
+- C'est cette grammaire que l'IA doit reproduire. Les dispositions à colonnes du masque restent
+  utiles, mais la vraie richesse vient des **compositions**.
+
+---
+
+## 2. Principes de conception
+
+1. **L'IA décide du fond, le code décide de la forme.** Le LLM produit un plan puis, pour chaque
+   diapositive, une *spécification* structurée (JSON validé) : quel modèle de mise en page,
+   quels textes, quelles données. Il ne fournit **jamais de coordonnées ni de couleurs**. Un moteur
+   de rendu déterministe place les formes selon la charte : la conformité est garantie par
+   construction.
+2. **Le masque est lu, pas codé en dur.** Le masque peut changer : l'application l'analyse au
+   démarrage et en tire un *profil de charte*. Aucun identifiant de disposition dans le code.
+3. **Se fier à la structure, pas aux noms.** Le rôle d'une zone vient de son type, de son idx, de
+   sa position et de sa taille ; les noms ne servent que d'indice.
+4. **Toujours valider avec l'utilisateur avant de générer** : plan modifiable, puis génération.
+5. **Traçabilité** : chaque diapositive générée porte des *tags* (identifiant, modèle, spécification)
+   pour pouvoir la régénérer ou la modifier au lot 2.
+
+---
+
+## 3. Parcours utilisateur
+
+```
+┌ Ouverture du volet ──────────────────────────────────────────────────┐
+│ 1. Analyse du masque du document ouvert  →  « Charte In Extenso      │
+│    détectée · 11 rôles · 43 dispositions »  (cache si déjà connu)    │
+│ 2. Brief : l'utilisateur décrit son besoin (chat). L'IA pose 2 ou 3  │
+│    questions si nécessaire : public, objectif, durée/nombre de       │
+│    diapositives, ton.                                                │
+│ 3. Plan : carte interactive (parties, diapositives, message de       │
+│    chaque diapositive, modèle proposé). Réordonner, renommer,        │
+│    supprimer, changer de modèle, « Régénérer le plan ».              │
+│ 4. Génération : diapositive par diapositive, avec progression.       │
+│ 5. Visuels : sur les diapositives à zone d'image, propositions       │
+│    d'images libres de droits ; l'utilisateur choisit.                │
+│ 6. Récapitulatif : alertes (texte trop long, image manquante…).      │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 4. Architecture
+
+```
+src/
+  office/        Accès PowerPoint (Office.js) : lecture du fichier, slides, formes, tags
+  template/      Lecture du masque → profil de charte (analyse + classification + cache)
+  llm/           Client LiteLLM (existant), sorties structurées, prompts versionnés
+  planner/       Brief → plan → spécifications de diapositives (schémas JSON)
+  render/        Moteur de rendu : grille de la zone de contenu + un renderer par modèle
+  images/        Recherche d'images (Unsplash, Pexels), crédits
+  ui/            Volet de type chat (composants React)
+  state/         État de la conversation, persisté dans le document
+```
+
+### 4.1 Lecture du masque → profil de charte
+
+**Deux sources combinées :**
+
+- `Office.context.document.getFileAsync(Compressed)` récupère le fichier ouvert ; on le décompresse
+  dans le navigateur (JSZip) et on lit le XML des dispositions et du thème. C'est la seule façon
+  d'obtenir les couleurs et polices du thème, l'idx et le type exact de chaque zone, et de
+  distinguer une vraie zone d'image d'une image décorative.
+- L'API PowerPoint (`slideMasters.layouts`) fournit les identifiants à utiliser pour créer les
+  diapositives. On rapproche les deux par l'ordre des dispositions dans le masque, en vérifiant
+  que les noms concordent.
+
+**Classification en trois temps :**
+
+1. *Heuristiques* sur la structure : nombre et type des zones, zones d'image, position du titre,
+   aplat plein cadre, etc. → rôle candidat (couverture, sommaire, intercalaire, sous-intercalaire,
+   contenu, colonnes, image gauche/droite, galerie, verbatim, fin).
+2. *Regroupement des variantes* : les dispositions de même structure, qui ne diffèrent que par la
+   couleur ou l'illustration, deviennent un rôle avec plusieurs variantes.
+3. *Contrôle par le LLM*, une seule fois par version du masque : on lui envoie la description
+   compacte, il confirme ou corrige les rôles et signale les incohérences. Le résultat est mis en
+   cache, indexé par une empreinte du masque : si le masque change, il est réanalysé.
+
+**Extrait du profil produit :**
+
+```json
+{
+  "templateHash": "…",
+  "slide": { "widthCm": 33.87, "heightCm": 19.05 },
+  "fonts": { "heading": "Arial Narrow", "body": "Arial" },
+  "palette": {
+    "accents": ["EF483E", "F58220", "8981B5", "E33E80", "00AADB", "6BB989"],
+    "text": "000000", "background": "FFFFFF",
+    "warnings": ["dk2/lt2 ne sont pas des couleurs de texte/fond"]
+  },
+  "contentArea": { "left": 1.7, "top": 5.2, "width": 30.4, "height": 11.6 },
+  "roles": {
+    "section": {
+      "variants": [
+        { "layoutId": "2147483…#…", "name": "Disposition Partie ORANGE", "accent": "F58220" }
+      ],
+      "zones": { "title": { "idx": 0 }, "number": { "idx": 10 } }
+    },
+    "imageLeft": {
+      "variants": [{ "layoutId": "…", "name": "Illustration gauche - contenu droite" }],
+      "zones": {
+        "image": { "idx": 13, "kind": "picture" }, "title": { "idx": 0 },
+        "subtitle": { "idx": 14 }, "body": { "idx": 1 }
+      }
+    }
+  }
+}
+```
+
+Un écran **« Charte »** (dans les Settings) affiche ce profil : rôles, variantes, zones, alertes.
+Il sert à vérifier l'analyse et, si besoin, à corriger un rôle à la main (correction conservée
+avec le profil).
+
+### 4.2 Le LLM : du brief aux spécifications
+
+- Sorties **structurées** (outils / JSON schema via LiteLLM), validées côté client (zod). En cas de
+  JSON invalide : une relance automatique avec le message d'erreur.
+- Trois appels distincts, chacun avec un prompt versionné :
+  1. **Brief** (conversation) : clarifier la demande.
+  2. **Plan** : `{ titre, sousTitre, parties: [{ titre, diapositives: [{ message, modèle, intention }] }] }`.
+     Le prompt contient le *catalogue des modèles disponibles dans ce masque*, et les bonnes pratiques :
+     une idée par diapositive, titres-messages, pyramide (synthèse en tête), alternance des modèles.
+  3. **Spécification** de chaque diapositive selon le schéma de son modèle, avec des *budgets de
+     texte* (nombre de mots ou de caractères par élément) tirés de la taille réelle des zones.
+- Le modèle se choisit dans les Settings (déjà en place).
+
+### 4.3 Catalogue de modèles de diapositives (v1)
+
+| Modèle | Rendu | S'appuie sur |
+|---|---|---|
+| `cover` | titre + date/auteur, variante d'illustration ou de couleur | rôle couverture |
+| `agenda` | liste des parties numérotées | rôle sommaire |
+| `section` | titre de partie + numéro, couleur tournante | rôle intercalaire |
+| `bullets` | titre + message + liste à puces | contenu pleine largeur |
+| `columns` | 2 à 3 colonnes titrées | `Contenu 3 colonnes` |
+| `imageText` | image gauche ou droite + texte | rôles image gauche/droite |
+| `gallery` | 3 images légendées | `Illustrations 3 colonnes` |
+| `quote` | verbatim + chiffre clé + liste | `Verbatim 3 colonnes` |
+| `cards` | 3 à 5 cartes numérotées (titre + texte) | cadre « titre seul » + formes |
+| `kpis` | 2 à 4 chiffres clés + légendes | cadre + formes |
+| `process` | 3 à 5 étapes en chevrons + puces sous chaque étape | cadre + formes |
+| `timeline` | jalons ou frise par années, lignes de chantiers | cadre + formes |
+| `comparison` | tableau 2 ou 3 colonnes (avant/après, options) | cadre + tableau |
+| `table` | tableau de données | cadre + tableau |
+| `closing` | MERCI / fin | rôle fin |
+
+Les modèles « composés » (cartes, chiffres clés, étapes, frise) reproduisent la grammaire de la
+Roadmap DSI : titre `NN — Titre`, ligne message, corps dans la zone de contenu, couleur d'accent
+de la partie, bandeau de conclusion optionnel.
+
+### 4.4 Moteur de rendu (Office.js)
+
+- Création des diapositives : `slides.add({ layoutId, slideMasterId })`, puis remplissage des
+  zones par **idx/type** (`placeholderFormat`, API 1.8). Les zones restées vides sont supprimées.
+- Formes composées : `addGeometricShape`, `addLine`, `addTextBox`, `addTable` (API 1.8), avec
+  mise en forme des remplissages, contours et polices. Les couleurs viennent de la palette
+  corrigée, les polices du thème, les positions d'une grille calculée sur la zone de contenu
+  du masque.
+- Ajustement du texte : budgets de texte en amont ; en dernier recours, réduction automatique de
+  la police (ajustement de la zone) et alerte dans le récapitulatif.
+- Tags sur chaque diapositive et forme (`inexia.slideId`, `inexia.pattern`, `inexia.spec`),
+  pour le lot 2.
+- Une synchronisation par diapositive, avec la progression affichée et la reprise possible en
+  cas d'erreur.
+
+### 4.5 Visuels libres de droits
+
+- Proposés seulement pour les modèles qui ont une vraie zone d'image (`imageText`, `gallery`, et
+  la couverture si on la remplace).
+- Le LLM fournit 2 ou 3 requêtes en anglais (meilleurs résultats) ; recherche Unsplash et Pexels ;
+  vignettes dans le volet ; l'utilisateur choisit.
+- Insertion **dans la zone d'image** : remplissage de la zone par l'image (`fill.setImage`) si
+  l'API le permet, sinon sélection de la diapositive puis insertion (qui remplace la zone vide).
+  Le crédit du photographe va dans les notes de la diapositive (exigence d'Unsplash).
+- Les clés Unsplash/Pexels passent dans les Settings (la clé Unsplash actuelle est en clair dans
+  le code et sur GitHub : à renouveler).
+- Plus tard : réutiliser les illustrations et pictos de la charte, déjà présents dans le masque.
+
+### 4.6 Le volet, façon « Claude for Outlook »
+
+Volet étroit (320 à 450 px), sobre et conversationnel :
+
+```
+┌───────────────────────────────┐
+│ ◆ InexIA        claude-sonnet ⚙ │  en-tête : logo, modèle, réglages
+│ ● Charte In Extenso · 11 rôles │  pastille d'état du masque
+├───────────────────────────────┤
+│  Bonjour, que voulez-vous     │
+│  présenter ?                  │
+│  [Nouvelle présentation]      │  suggestions de départ
+│  [À partir d'un texte collé]  │
+│                               │
+│  ▸ message utilisateur        │  fil de conversation
+│  ◂ réponse de l'IA            │
+│  ┌ Plan proposé ────────────┐ │  carte interactive :
+│  │ 01 Point de départ   ⋮   │ │  glisser-déposer, renommer,
+│  │   · Synthèse   [cartes]  │ │  changer de modèle
+│  │ 02 …                     │ │
+│  │ [Modifier] [Générer ▶]   │ │
+│  └──────────────────────────┘ │
+│  ✓ 1/12  ✓ 2/12  ◌ 3/12 …     │  progression
+├───────────────────────────────┤
+│ [ Écrire un message…    ] [↑] │  zone de saisie fixe
+└───────────────────────────────┘
+```
+
+Fond clair, coins arrondis, typographie système, une seule couleur d'accent ; états de chargement
+discrets ; mode sombre suivant le thème d'Office ; journaux techniques repliés dans un onglet
+« Diagnostic » plutôt qu'en bas de page.
+
+---
+
+## 5. Découpage en étapes
+
+| # | Étape | Livrable | Vérification |
+|---|---|---|---|
+| 0 | **Vérifications techniques** (1-2 j) | Petit écran de test dans le volet | Versions d'API PowerPoint réellement disponibles (1.8 ? 1.9 ?) ; lecture du fichier ouvert (temps, taille : 35 Mo pour ce masque) ; remplissage d'une zone d'image ; suppression d'une zone ; formes colorées ; tableau ; tags |
+| 1 | **Socle et nouveau volet** | Volet conversationnel, Settings et Diagnostic, client LLM à sorties structurées, état persisté dans le document | Échange de chat de bout en bout avec le modèle choisi |
+| 2 | **Lecture du masque** | Profil de charte + écran « Charte » + cache | Sur le masque In Extenso : les 11 rôles attendus, les 7 faux amis neutralisés ; sur un document vierge (masque Office par défaut) : rôles minimaux détectés |
+| 3 | **Brief et plan** | Plan généré, modifiable dans la carte | 3 sujets tests, dont la Roadmap DSI rejouée à partir de son brief |
+| 4 | **Rendu des modèles** | Modèles « zones » (couverture, sommaire, intercalaire, texte, colonnes, image+texte, galerie, verbatim, fin) puis « composés » (cartes, chiffres clés, étapes, frise, tableau) | Comparaison visuelle avec la Roadmap DSI ; pas de débordement ; pied de page et numéros corrects |
+| 5 | **Visuels** | Recherche, choix et insertion dans les zones d'image, crédits | Image bien dans la zone et non posée par-dessus |
+| 6 | **Finitions** | Récapitulatif et alertes, reprise après erreur, nettoyage du code hérité | Génération d'une présentation de 15 à 25 diapositives sans intervention |
+
+### Résultats de l'étape 0 (21/12/2026, PowerPoint Windows 16.0.20625, document créé depuis le masque)
+
+Les 12 vérifications passent. **PowerPointApi disponible jusqu'à la 1.10** (1.11 et 1.12 absentes).
+
+| Vérification | Résultat | Conséquence pour la suite |
+|---|---|---|
+| Lecture du document ouvert | 1,5 Mo en 0,3 s ; analyse XML en 44 ms | Analyse du masque à chaque ouverture, sans attente perceptible |
+| Dispositions API ↔ XML | 43/43, même ordre, mêmes noms | Rapprochement par position dans le masque, fiable |
+| Zones typées | Chaque zone retrouvée par type + position, écart 0 pt | Remplissage par type et position ; **les noms sur la diapositive sont en anglais** (« Title 2 », « Picture Placeholder 1 ») alors qu'ils sont en français dans le masque : 8e faux ami |
+| Image par `fill.setImage` | Fonctionne, mais **l'image est étirée** (aucun recadrage) | Recadrer l'image aux proportions de la zone avant de l'envoyer |
+| Image par sélection + insertion | Remplace bien la zone, recadrage « remplir » correct | Solution de repli ; inconvénient : change la diapositive affichée |
+| Suppression des zones vides | OK | Cadre « titre seul » obtenu à partir de `Contenu 3 colonnes` |
+| Formes, couleurs, polices | OK (cartes, chevrons, ligne, zone de texte) | Texte des formes centré par défaut : forcer l'alignement à gauche |
+| Ligne horizontale (`addLine`, hauteur 0) | **Rendue en diagonale** | Corriger la hauteur après création, ou utiliser un rectangle fin |
+| Tableau | OK, style du thème (rouge) appliqué | Styles de tableau à piloter |
+| Tags | OK (clés mises en majuscules) | Traçabilité pour le lot 2 confirmée |
+| Export d'une diapositive | OK (~1,1 Mo) | Aperçus et contrôle possibles au lot 2 |
+| Pied de page | Affiche « TITRE DE LA PRESENTATION » (texte du masque) | Renseigner le pied de page avec le titre de la présentation |
+
+Le **lot 2** (modifier et contrôler les diapositives) s'appuiera sur les tags et les
+spécifications enregistrées : régénérer une diapositive, changer de modèle, raccourcir un texte,
+vérifier la conformité d'une présentation existante.
+
+---
+
+## 6. Risques et parades
+
+| Risque | Parade |
+|---|---|
+| API 1.8 indisponible sur certains postes (Mac, anciennes versions, PowerPoint Web) | Vérification à l'étape 0 ; détection au démarrage et mode dégradé (repérage des zones par position) |
+| Fichier ouvert lourd (35 Mo) à lire au démarrage | Lecture en arrière-plan, uniquement les XML utiles ; cache par empreinte |
+| Texte qui déborde | Budgets de texte dans les spécifications ; réduction automatique ; alerte |
+| Rendu hétérogène d'un modèle à l'autre | Grille commune, constantes de style tirées du profil, revue visuelle avec la Roadmap DSI comme référence |
+| Le masque change | Analyse automatique, nouvelle analyse si l'empreinte change, corrections manuelles conservées |
+| Confidentialité des contenus envoyés au LLM | Passage par LiteLLM (déjà le cas) ; rien n'est stocké hors du document |
+
+---
+
+## 7. Décisions (21/12/2026)
+
+1. **Postes cibles** : PowerPoint Windows ; PowerPoint Web si cela ne demande pas de modification
+   lourde. Pas de Mac.
+2. **Document de départ** : les deux cas — nouvelle présentation créée depuis le masque, et ajout
+   de diapositives à une présentation existante.
+3. **Images** : Unsplash et Pexels conviennent pour l'instant.
+4. **Grammaire des titres** : la ligne « message » sous le titre et la numérotation « 01 — » sont
+   des **règles de la charte**.
+5. **Langue** : français uniquement.

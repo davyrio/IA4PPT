@@ -1,16 +1,25 @@
-import React, { useState, useEffect } from 'react';
-import { Send, Key, ChevronDown, ChevronUp, AlertCircle, RefreshCw, Image } from 'lucide-react';
-import { MistralService, ApiLog, Slide } from './services/mistral';
+import { useState, useEffect } from 'react';
+import { Send, Settings, ChevronDown, ChevronUp, AlertCircle, RefreshCw, Image } from 'lucide-react';
+import { LLMService, ApiLog, Slide } from './services/llm';
+import { LLMSettings, loadSettings, saveSettings, isConfigured } from './services/settings';
 import { PowerPointService, SlideOperationLog } from './services/powerpoint';
 import { UnsplashService, UnsplashImage } from './services/unsplash';
+import SettingsPanel from './components/SettingsPanel';
+import DiagnosticsPanel from './components/DiagnosticsPanel';
+import { Stethoscope } from 'lucide-react';
 
 function App() {
-  const [apiKey, setApiKey] = useState('');
+  const [settings, setSettings] = useState<LLMSettings>(loadSettings);
+  const [showSettings, setShowSettings] = useState(() => !isConfigured(loadSettings()));
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [mistralService, setMistralService] = useState<MistralService | null>(null);
+  const [llmService, setLlmService] = useState<LLMService | null>(() => {
+    const initial = loadSettings();
+    return isConfigured(initial) ? new LLMService(initial) : null;
+  });
   const [showLogs, setShowLogs] = useState(false);
   const [showPPTLogs, setShowPPTLogs] = useState(false);
   const [slides, setSlides] = useState<Slide[]>([]);
@@ -21,12 +30,9 @@ function App() {
   const [refreshingImages, setRefreshingImages] = useState<{ [key: number]: boolean }>({});
 
   useEffect(() => {
-    const savedApiKey = localStorage.getItem('mistral_api_key');
-    if (savedApiKey) {
-      setApiKey(savedApiKey);
-      setMistralService(new MistralService(savedApiKey));
-    }
-    
+    // Ancienne clé Mistral, plus utilisée
+    localStorage.removeItem('mistral_api_key');
+
     // Check if Office.js is available
     if (!window.Office) {
       setError("Cette application nécessite Microsoft Office pour fonctionner. Veuillez l'ouvrir dans un add-in Office.");
@@ -38,17 +44,23 @@ function App() {
     }
   }, []);
 
-  const saveApiKey = () => {
-    if (apiKey) {
-      localStorage.setItem('mistral_api_key', apiKey);
-      setMistralService(new MistralService(apiKey));
-      setMessage('Clé API sauvegardée');
+  const handleSaveSettings = (next: LLMSettings) => {
+    saveSettings(next);
+    setSettings(next);
+    if (isConfigured(next)) {
+      setLlmService(new LLMService(next));
+      setShowSettings(false);
+      setMessage(`Réglages enregistrés (modèle : ${next.model})`);
+    } else {
+      setLlmService(null);
+      setMessage('Réglages enregistrés, mais incomplets : URL, clé et modèle sont requis.');
     }
   };
 
   const handleSubmit = async () => {
-    if (!mistralService) {
-      setMessage('Veuillez d\'abord configurer votre clé API');
+    if (!llmService) {
+      setMessage('Veuillez d\'abord configurer le LLM dans les Settings');
+      setShowSettings(true);
       return;
     }
 
@@ -66,13 +78,14 @@ function App() {
     setOperationStatus('Initialisation...');
 
     try {
-      setOperationStatus('Génération du contenu via API Mistral...');
-      const generatedSlides = await mistralService.generatePresentation(prompt);
+      setOperationStatus(`Génération du contenu via ${settings.model}...`);
+      const generatedSlides = await llmService.generatePresentation(prompt);
       setSlides(generatedSlides);
       
       try {
         setOperationStatus('Création des diapositives dans PowerPoint...');
-        await PowerPointService.createSlides(generatedSlides);
+        const slideIds = await PowerPointService.createSlides(generatedSlides);
+        setSlides(generatedSlides.map((s, i) => ({ ...s, slideId: slideIds[i] })));
         setOperationStatus('');
         setMessage('Présentation générée avec succès ! Les diapositives ont été insérées dans PowerPoint.');
       } catch (powerPointError) {
@@ -92,8 +105,8 @@ function App() {
   };
 
   const handleSuggestImages = async (slideIndex: number) => {
-    if (!mistralService) {
-      setError('Veuillez d\'abord configurer votre clé API');
+    if (!llmService) {
+      setError('Veuillez d\'abord configurer le LLM dans les Settings');
       return;
     }
 
@@ -106,7 +119,7 @@ function App() {
       const slideContent = `${slide.title}\n${slide.content}`;
 
       // Générer des mots-clés pour la recherche d'images
-      const keywords = await mistralService.generateKeywordsForImage(slideContent);
+      const keywords = await llmService.generateKeywordsForImage(slideContent);
       console.log(`Mots-clés générés: ${keywords}`);
       
       // Enregistrer les mots-clés pour une utilisation ultérieure (rafraîchissement)
@@ -163,7 +176,7 @@ function App() {
     try {
       setOperationStatus('Mise à jour de la diapositive avec l\'image sélectionnée...');
       // Appeler la méthode pour se positionner sur la slide et ajouter l'image
-      await PowerPointService.updateSlideImage(slideIndex, imageUrl);
+      await PowerPointService.updateSlideImage(slideIndex, imageUrl, slides[slideIndex]?.slideId);
       setOperationStatus('');
       setMessage('Image ajoutée à la diapositive avec succès !');
     } catch (error) {
@@ -300,8 +313,41 @@ function App() {
     <div className="min-h-screen bg-gray-50 p-4">
       <div className="max-w-4xl mx-auto bg-white rounded-xl shadow-md overflow-hidden">
         <div className="p-6">
-          <h1 className="text-2xl font-bold text-gray-900 mb-4">InexIA - Assistant Mistral PowerPoint</h1>
-          
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h1 className="text-2xl font-bold text-gray-900">InexIA - Assistant PowerPoint</h1>
+              <p className="text-xs text-gray-500 mt-1">
+                {isConfigured(settings) ? `Modèle : ${settings.model}` : 'LLM non configuré'}
+              </p>
+            </div>
+            <div className="flex gap-1">
+            <button
+              onClick={() => setShowDiagnostics(!showDiagnostics)}
+              className={`p-2 rounded-md border hover:bg-gray-100 ${showDiagnostics ? 'bg-gray-100 border-gray-300' : 'border-transparent'}`}
+              title="Diagnostic (étape 0)"
+            >
+              <Stethoscope className="h-5 w-5 text-gray-600" />
+            </button>
+            <button
+              onClick={() => setShowSettings(!showSettings)}
+              className={`p-2 rounded-md border hover:bg-gray-100 ${showSettings ? 'bg-gray-100 border-gray-300' : 'border-transparent'}`}
+              title="Settings"
+            >
+              <Settings className="h-5 w-5 text-gray-600" />
+            </button>
+            </div>
+          </div>
+
+          {showDiagnostics && <DiagnosticsPanel onClose={() => setShowDiagnostics(false)} />}
+
+          {showSettings && (
+            <SettingsPanel
+              settings={settings}
+              onSave={handleSaveSettings}
+              onClose={() => setShowSettings(false)}
+            />
+          )}
+
           {error && (
             <div className="mb-4 p-4 rounded-md bg-red-50 flex items-start">
               <AlertCircle className="h-5 w-5 text-red-500 mr-2 mt-0.5" />
@@ -310,27 +356,6 @@ function App() {
           )}
           
           <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700">
-                Clé API Mistral
-              </label>
-              <div className="mt-1 flex rounded-md shadow-sm">
-                <input
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  className="flex-1 min-w-0 block w-full px-3 py-2 rounded-l-md border border-gray-300 focus:ring-indigo-500 focus:border-indigo-500"
-                  placeholder="sk-..."
-                />
-                <button
-                  onClick={saveApiKey}
-                  className="inline-flex items-center px-4 py-2 border border-l-0 border-gray-300 rounded-r-md bg-gray-50 hover:bg-gray-100"
-                >
-                  <Key className="h-5 w-5 text-gray-400" />
-                </button>
-              </div>
-            </div>
-
             <div>
               <label className="block text-sm font-medium text-gray-700">
                 Description de la présentation
@@ -411,16 +436,16 @@ function App() {
                   ) : (
                     <ChevronDown className="h-4 w-4 mr-1" />
                   )}
-                  Logs API Mistral
+                  Logs API LLM
                 </button>
-                
-                {showLogs && mistralService && (
+
+                {showLogs && llmService && (
                   <div className="mt-2">
-                    {mistralService.getLogs().length === 0 ? (
+                    {llmService.getLogs().length === 0 ? (
                       <div className="text-sm text-gray-500">Aucun log disponible</div>
                     ) : (
                       <div className="space-y-1 max-h-64 overflow-y-auto">
-                        {mistralService.getLogs().map((log, index) => (
+                        {llmService.getLogs().map((log, index) => (
                           <LogViewer key={index} log={log} />
                         ))}
                       </div>

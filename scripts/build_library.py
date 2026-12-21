@@ -46,7 +46,7 @@ V = [
          items=[{i: [('title', 0), ('text', 2)]} for i in (12, 14, 16)]),
     dict(id='three-rows', slide=87, label='Trois bandeaux numérotés', fits={'rows': [3]},
          items=[{i: [('lead', 0)]} for i in (17, 19, 21)]),
-    dict(id='swot', slide=97, label='Matrice SWOT', fits={'swot': [4]},
+    dict(id='swot', slide=97, label='Matrice SWOT', fits={'swot': [4]}, grow=1.8,
          items=[{t: [('title', 0)], x: [('text', 0)]} for t, x in ((22, 18), (23, 19), (24, 20), (25, 21))]),
     dict(id='four-tabs', slide=100, label='Quatre onglets numérotés', fits={'process': [4], 'cards': [4]},
          items=[{t: [('title', 0)], x: [('text', 0, 0, 1400)]} for t, x in ((4, 3), (7, 6), (10, 9), (13, 12))]),

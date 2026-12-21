@@ -303,7 +303,7 @@ async function editableTexts(slideId: string): Promise<{ id: string; text: strin
     // Zone remplie (image, graphique) : pas de cadre de texte
     const texts = shapes.items.map((s, i) => (textual.has(s.type) && !phs[i]?.containedType ? s.textFrame.load('hasText') : null));
     await ctx.sync();
-    const keep = shapes.items.filter((s, i) => texts[i]?.hasText && !/footer|slideNumber|date/i.test(String(phs[i]?.type ?? '')));
+    const keep = shapes.items.filter((_, i) => texts[i]?.hasText && !/footer|slideNumber|date/i.test(String(phs[i]?.type ?? '')));
     const ranges = keep.map((s) => s.textFrame.textRange.load('text'));
     await ctx.sync();
     return keep.map((s, i) => ({ id: s.id, text: ranges[i].text })).filter((x) => x.text.trim().length > 2);

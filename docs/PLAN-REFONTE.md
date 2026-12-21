@@ -1,4 +1,4 @@
-# InexIA for PowerPoint — Plan de refonte (lot 1)
+# InexIA for PowerPoint — Plan de refonte (lots 1 et 2)
 
 > Objectif : à partir d'une problématique utilisateur, produire dans le document PowerPoint ouvert
 > une présentation **professionnelle et conforme à la charte**, en s'appuyant sur le masque de
@@ -441,6 +441,84 @@ Code : `src/images/` (`search.ts` recherche et recadrage, `insert.ts` pose dans 
 Le **lot 2** (modifier et contrôler les diapositives) s'appuiera sur les tags et les
 spécifications enregistrées : régénérer une diapositive, changer de modèle, raccourcir un texte,
 vérifier la conformité d'une présentation existante.
+
+---
+
+## 5 bis. Lot 2 et compléments (nuit du 21 au 22/12/2026, vérifié dans PowerPoint Windows)
+
+Tout est en commits locaux sur `Refonte` (non poussés), testé dans « Baromètre social 2027 ».
+
+### Fichiers joints, recherche web, création directe, connecteurs
+
+- **API Responses** du proxy LiteLLM (`/v1/responses`) à la place de Chat Completions, avec
+  repli automatique sur Chat Completions si le modèle ou le proxy la refusent. Vérifié avec
+  `claude-sonnet-5-5` et `gpt-6-luna` : recherche web (`web_search`), sources renvoyées et
+  affichées sous la réponse. Claude laisse parfois des balises `<invoke name="cite">` dans le
+  texte : elles sont retirées.
+- **Fichiers joints** (menu « + », glisser-déposer, coller) : PDF et images transmis tels quels
+  au modèle ; Word, Excel, PowerPoint, CSV, texte lus dans le volet et transmis en texte. 20 Mo
+  au plus par message. Ils servent au plan et à la rédaction de chaque diapositive.
+- **Créer directement** (menu « + ») : les diapositives sont créées dès que le plan est rédigé ;
+  la carte du plan reste disponible pour modifier et recréer.
+- **Connecteurs** (API, MCP) : registre et réglages prêts (nom, type, adresse, clé), aucun appel
+  encore ; ils s'afficheront dans le menu « + » et seront offerts au modèle comme outils.
+
+### Visuels de la trame graphique
+
+- `scripts/build_library.py` extrait **20 visuels** de la trame (`Trame graphique nouvelle charte
+  MAJ-07-04-2026.pptx`) vers `public/library/visuels.json` : chiffres clés (2), 2 à 7 éléments
+  (flèches, pastilles, options, étapes, onglets, colonnes, panneaux, quadrants, six cartes),
+  matrice SWOT, pyramide, entonnoir, frises à 4, 5 et 7 dates. Chaque visuel est un groupe de
+  formes natives (modifiables) dont les textes d'exemple sont remplacés par des jetons.
+- Trois nouveaux modèles proposés au planificateur : **SWOT**, **pyramide**, **entonnoir**.
+- À la création, un visuel est retenu s'il a le bon nombre d'éléments et si les textes tiennent
+  (réduction de police limitée à 28 %, 8,8 pt au moins) ; sinon la mise en page composée habituelle
+  est utilisée. Les visuels sont alternés d'une diapositive à l'autre.
+- Insertion : export de la diapositive, ajout du groupe dans son XML, réinsertion à la même place
+  (≈ 0,3 s) ; aucune disposition ni masque étranger n'est ajouté au document.
+- Réglage « Visuels de la trame graphique » (activé par défaut).
+- ⚠ La trame porte la mention « C1 - Restreint (utilisateur habilité) » : `visuels.json` en
+  reprend les formes. Vérifier la visibilité du dépôt GitHub avant de pousser.
+
+### Actions sur la diapositive sélectionnée
+
+Barre au-dessus de la zone de saisie, mise à jour quand la sélection change dans PowerPoint :
+**Refaire** (nouvelle rédaction), **Modèle** (autre modèle, en reprenant le contenu actuel),
+**Autre visuel** (visuel suivant de la trame, sans appel au modèle), **Raccourcir**,
+**Reformuler**, puis **Annuler** (la diapositive d'origine est remise à sa place). Sur une
+diapositive qui n'a pas été créée par InexIA, Raccourcir et Reformuler agissent texte par texte.
+Durées mesurées : changement de visuel < 1 s, raccourcir/reformuler ≈ 3 s, refaire ou changer de
+modèle ≈ 6 s.
+
+### Vérification de conformité (menu « + » → « Vérifier la présentation »)
+
+Diapositives hors masque, polices et couleurs hors charte (une teinte proche d'une couleur du
+thème est admise, les gris aussi), mentions « à compléter », textes qui débordent, zones vides.
+Carte verte « Présentation conforme » ou orange « N points à revoir », regroupés par type, chacun
+avec la marche à suivre et un lien vers la diapositive ; « Appliquer la police de la charte »
+corrige les polices en un clic. 55 diapositives vérifiées en 0,2 s.
+
+### Corrections faites en chemin
+
+- **Tableaux** : PowerPoint refusait un tableau (InvalidArgument) dès que la somme des largeurs de
+  colonnes différait de la largeur du tableau d'un arrondi ; la largeur est désormais la somme
+  exacte. Ce défaut existait au lot 1 (tableaux remplacés par du texte simple).
+- **Lecture du masque** : après de nombreuses insertions, PowerPoint a refusé la lecture du
+  fichier (`getFileAsync`, erreur interne 5001) ; le masque est alors relu dans l'export d'une
+  diapositive.
+
+### Test de bout en bout (plan stratégique d'une coopérative agricole fictive)
+
+Plan rédigé en 24 s, 21 diapositives créées en 8,2 s ; visuels de la trame choisis naturellement
+(quatre panneaux, deux flèches, frise à 4 dates, puis SWOT après resserrement des consignes).
+Un tableau en échec (défaut ci-dessus, corrigé et refait avec « Refaire »).
+
+### Pistes
+
+- Les deux visuels de chiffres clés sont rarement retenus (textes trop longs pour leurs cases).
+- Contraste : sur le visuel « deux flèches », le texte blanc sur jaune est peu lisible (couleur
+  de la trame) ; à recolorer avec l'accent de la partie.
+- Brancher les connecteurs (outils MCP et API) sur les appels au modèle.
 
 ---
 

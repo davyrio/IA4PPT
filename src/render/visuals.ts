@@ -266,7 +266,8 @@ function trameSize(sp: Element, root: Element): { w: number; h: number } | undef
 
 /** Texte d'une course ; les retours à la ligne deviennent des sauts de ligne (a:br). */
 function setRunText(doc: Document, t: Element, text: string) {
-  const lines = text.split('\n');
+  // Espace insécable entre un nombre et son unité : « 46 % » ne se coupe pas en fin de ligne
+  const lines = text.replace(/(\d) (%|€|[kM]€|pts?\b)/g, '$1\u00a0$2').split('\n');
   t.textContent = lines[0];
   const run = t.parentElement;
   if (!run || lines.length === 1) return;

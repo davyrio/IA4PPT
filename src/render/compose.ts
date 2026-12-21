@@ -201,12 +201,14 @@ function table(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'table'
   const border = { color: st.rule, weight: 0.75 };
   const weight = s.headers.map((_, j) => Math.sqrt(Math.max(6, ...rows.map((r) => r[j].length))));
   const sum = weight.reduce((x, y) => x + y, 0);
+  // Largeur du tableau = somme exacte des colonnes : PowerPoint refuse le moindre écart d'arrondi
+  const columns = weight.map((w) => ({ columnWidth: pt((rest.w * w) / sum) }));
   const t = shapes.addTable(rows.length, n, {
     style: 'NoStyleNoGrid',
-    columns: weight.map((w) => ({ columnWidth: pt((rest.w * w) / sum) })),
+    columns,
     left: rest.x * (72 / 2.54),
     top: rest.y * (72 / 2.54),
-    width: rest.w * (72 / 2.54),
+    width: columns.reduce((a, c) => a + c.columnWidth, 0),
     height: rowH * rows.length * (72 / 2.54),
     values: rows.map((r, i) => r.map((c) => (i === 0 ? caps(c) : c))),
     uniformCellProperties: {

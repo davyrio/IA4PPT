@@ -80,3 +80,22 @@ for (const item of deck.items) await renderItem(item, deck, profile, item.kind =
 Le canal n'existe que sur le serveur de dev (`apply: 'serve'`) et dans le volet lancé en mode
 développement : il est absent de la version livrée. Attention, le script agit sur la présentation
 ouverte.
+
+## Régénérer la bibliothèque de visuels
+
+Les visuels de la trame graphique sont décrits dans `scripts/build_library.py` (diapositive
+source, modèles et nombres d'éléments acceptés, formes à retirer, jetons de texte). Après une
+modification de la trame ou du manifeste :
+
+```sh
+python scripts/build_library.py "<trame>.pptx" public/library/visuels.json
+```
+
+`scripts/library_analyse.py "<trame>.pptx" <numéro>` liste les zones de texte d'une diapositive
+de la trame (identifiants, positions) pour écrire une entrée du manifeste. Python 3 avec `lxml`.
+
+## Lecture du masque de secours
+
+Si PowerPoint refuse la lecture du fichier ouvert (erreur interne 5001 de `getFileAsync`,
+observée après de nombreuses insertions dans une même session), le masque est relu dans l'export
+d'une diapositive (`exportAsBase64`), qui contient le masque, les dispositions et le thème.

@@ -316,16 +316,16 @@ function buildWarnings(p: TemplateProfile): Warning[] {
   const w: Warning[] = [];
   const t = p.palette.theme;
   if (t.dk2 && contrast(t.dk2, '#FFFFFF') < 4.5)
-    w.push({ level: 'warn', text: `La couleur « Texte 2 » du thème (dk2) vaut ${t.dk2} : ce n'est pas une couleur de texte foncée. Elle n'est jamais utilisée pour le texte.` });
+    w.push({ action: 'auto', text: `La couleur « Texte 2 » du thème (dk2) vaut ${t.dk2} : ce n'est pas une couleur de texte foncée. Elle n'est jamais utilisée pour le texte.` });
   if (t.lt2 && saturation(t.lt2) > 0.4 && luminance(t.lt2) < 0.85)
-    w.push({ level: 'warn', text: `La couleur « Arrière-plan 2 » du thème (lt2) vaut ${t.lt2} : ce n'est pas un fond clair neutre. Elle n'est jamais utilisée comme fond.` });
+    w.push({ action: 'auto', text: `La couleur « Arrière-plan 2 » du thème (lt2) vaut ${t.lt2} : ce n'est pas un fond clair neutre. Elle n'est jamais utilisée comme fond.` });
 
   const hasPicture = (l: LayoutInfo) => l.zones.some((z) => z.kind === 'picture');
   for (const l of p.layouts) {
     if (/illustration|image|photo|picture/i.test(l.name) && !hasPicture(l) && !['cover', 'closing'].includes(l.role))
-      w.push({ level: 'warn', text: `Nom trompeur : « ${l.name} » n'a aucune zone d'image. Rôle retenu : ${roleLabel(l.role)}.` });
+      w.push({ action: 'auto', text: `Nom trompeur : « ${l.name} » n'a aucune zone d'image. Rôle retenu : ${roleLabel(l.role)}.` });
     if (/partie|section/i.test(l.name) && l.role === 'subsection')
-      w.push({ level: 'warn', text: `Nom trompeur : « ${l.name} » est un intercalaire de sous-partie (bandeau partiel), pas de partie.` });
+      w.push({ action: 'auto', text: `Nom trompeur : « ${l.name} » est un intercalaire de sous-partie (bandeau partiel), pas de partie.` });
   }
   // Zones qui dépassent du cadre de la diapositive : leur contenu risque d'être rogné
   const overflow = new Map<string, LayoutInfo[]>();
@@ -337,36 +337,36 @@ function buildWarnings(p: TemplateProfile): Warning[] {
     }
   for (const [k, ls] of overflow) {
     const [role, key] = k.split('|');
-    w.push({ level: 'warn', text: `La zone « ${zoneLabel(key)} » dépasse du cadre de la diapositive dans ${ls.length > 1 ? `${ls.length} dispositions « ${roleLabel(role as RoleId)} »` : `« ${ls[0].name} »`} : son contenu peut être rogné.` });
+    w.push({ action: 'report', text: `La zone « ${zoneLabel(key)} » dépasse du cadre de la diapositive dans ${ls.length > 1 ? `${ls.length} dispositions « ${roleLabel(role as RoleId)} »` : `« ${ls[0].name} »`} : son contenu peut être rogné. Est-ce voulu ?` });
   }
 
   const generic = p.layouts.filter((l) => /personnalis|custom/i.test(l.name) && l.role !== 'other');
-  if (generic.length) w.push({ level: 'info', text: `${generic.length} dispositions au nom générique (« ${generic[0].name} »…) identifiées par leur structure : ${[...new Set(generic.map((l) => roleLabel(l.role)))].join(', ')}.` });
+  if (generic.length) w.push({ action: 'auto', text: `${generic.length} dispositions au nom générique (« ${generic[0].name} »…) identifiées par leur structure : ${[...new Set(generic.map((l) => roleLabel(l.role)))].join(', ')}.` });
 
   const frozen = p.layouts.filter((l) => l.role === 'cover' && l.illustrated && !hasPicture(l));
-  if (frozen.length) w.push({ level: 'info', text: `${frozen.length} couvertures ont une illustration figée : elle fait partie du masque et ne peut pas être remplacée. Le titre de couverture est une petite zone.` });
+  if (frozen.length) w.push({ action: 'auto', text: `${frozen.length} couvertures ont une illustration figée : elle fait partie du masque et ne peut pas être remplacée. Le titre de couverture est une petite zone.` });
 
   const objSubtitle = p.layouts.filter((l) => l.role === 'cover' && l.zones.some((z) => z.key === 'subtitle' && z.type === 'obj'));
   if (objSubtitle.length) {
     const z = objSubtitle[0].zones.find((x) => x.key === 'subtitle')!;
-    w.push({ level: 'info', text: `Sur la couverture, la zone « ${z.sample || 'sous-titre'} » est de type contenu : elle est traitée comme sous-titre (date, auteur).` });
+    w.push({ action: 'auto', text: `Sur la couverture, la zone « ${z.sample || 'sous-titre'} » est de type contenu : elle est traitée comme sous-titre (date, auteur).` });
   }
   const duplicates = p.layouts.filter((l) => new Set(l.rawZones.map((z) => z.name)).size < l.rawZones.length).length;
-  if (duplicates) w.push({ level: 'info', text: `Dans ${duplicates} dispositions, plusieurs zones portent le même nom : elles sont distinguées par leur numéro (idx) et leur position.` });
+  if (duplicates) w.push({ action: 'auto', text: `Dans ${duplicates} dispositions, plusieurs zones portent le même nom : elles sont distinguées par leur numéro (idx) et leur position.` });
 
   if (!p.layouts.some((l) => l.role === 'titleOnly')) {
     const frame = p.layouts.find((l) => l.index === p.frameLayout);
     w.push({
-      level: 'info',
+      action: 'auto',
       text: frame
         ? `Pas de disposition « titre seul » : les mises en page composées utiliseront « ${frame.name} » en retirant ses zones de contenu.`
         : 'Pas de disposition « titre seul » ni de cadre utilisable : les mises en page composées seront limitées.',
     });
   }
   for (const role of ['cover', 'section', 'content'] as RoleId[])
-    if (!p.layouts.some((l) => l.role === role)) w.push({ level: 'warn', text: `Aucune disposition « ${roleLabel(role)} » : ce type de diapositive sera construit sur un cadre générique.` });
+    if (!p.layouts.some((l) => l.role === role)) w.push({ action: 'report', text: `Aucune disposition « ${roleLabel(role)} » : ce type de diapositive sera construit sur un cadre générique.` });
   const unused = p.layouts.filter((l) => l.role === 'other');
-  if (unused.length) w.push({ level: 'info', text: `${unused.length} disposition${unused.length > 1 ? 's' : ''} non utilisée${unused.length > 1 ? 's' : ''} : ${unused.map((l) => `« ${l.name} »`).join(', ')}.` });
+  if (unused.length) w.push({ action: 'auto', text: `${unused.length} disposition${unused.length > 1 ? 's' : ''} non utilisée${unused.length > 1 ? 's' : ''} : ${unused.map((l) => `« ${l.name} »`).join(', ')}.` });
   return w;
 }
 

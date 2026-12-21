@@ -120,8 +120,12 @@ export interface Palette {
   theme: Record<string, string>;
 }
 
+/**
+ * Point d'attention sur le masque. `auto` : l'application le contourne, rien à faire ;
+ * `report` : défaut du masque à signaler à son responsable.
+ */
 export interface Warning {
-  level: 'info' | 'warn';
+  action: 'auto' | 'report';
   text: string;
 }
 
@@ -131,7 +135,7 @@ export interface TemplateReview {
   version?: number;
   model?: string;
   at?: string;
-  remarks: string[];
+  remarks: Warning[];
   corrections: { index: number; role: RoleId; reason: string }[];
   error?: string;
 }

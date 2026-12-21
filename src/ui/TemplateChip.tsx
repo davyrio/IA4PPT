@@ -12,7 +12,7 @@ export default function TemplateChip() {
       case 'ready': {
         const p = template.profile;
         const types = groupByRole(p).filter((g) => !['other', 'blank'].includes(g.role)).length;
-        const warn = p.warnings.some((w) => w.level === 'warn');
+        const warn = [...p.warnings, ...p.review.remarks].some((w) => w.action === 'report');
         return [
           warn ? 'bg-amber-500' : 'bg-emerald-500',
           `Charte · ${types} types`,

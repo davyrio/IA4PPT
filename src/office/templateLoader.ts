@@ -52,7 +52,7 @@ async function attachLayoutIds(profile: TemplateProfile): Promise<TemplateProfil
       return { ...l, layoutId: match?.id };
     });
     const warnings = mismatches
-      ? [...profile.warnings, { level: 'warn' as const, text: `${mismatches} dispositions n'ont pas été retrouvées dans PowerPoint : elles ne seront pas utilisées.` }]
+      ? [...profile.warnings, { action: 'report' as const, text: `${mismatches} dispositions n'ont pas été retrouvées dans PowerPoint : elles ne seront pas utilisées.` }]
       : profile.warnings;
     return { ...profile, master: { ...profile.master, id: master.id }, layouts, warnings };
   });

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { AlertTriangle, Bot, ChevronDown, ChevronRight, Info, Loader2, RefreshCw, RotateCcw, Sparkles, User } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Loader2, RefreshCw, RotateCcw, Sparkles, User } from 'lucide-react';
 import { useStore } from '../../state/store';
-import { groupByRole, LayoutInfo, ROLES, roleLabel, RoleId, TemplateProfile, zoneLabel } from '../../template/profile';
+import { groupByRole, LayoutInfo, ROLES, roleLabel, RoleId, TemplateProfile, Warning, zoneLabel } from '../../template/profile';
 import LayoutThumb from '../LayoutThumb';
 
 const fmt = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
@@ -76,22 +76,46 @@ function Palette({ profile }: { profile: TemplateProfile }) {
   );
 }
 
+function WarningItem({ w, fromIa }: { w: Warning; fromIa?: boolean }) {
+  const Icon = fromIa ? Bot : w.action === 'report' ? AlertTriangle : CheckCircle2;
+  const color = w.action === 'report' ? 'text-amber-500' : fromIa ? 'text-ink-400' : 'text-emerald-600';
+  return (
+    <li className="flex gap-2 text-xs">
+      <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${color}`} />
+      <span>
+        {w.text}
+        {fromIa && <span className="text-ink-400"> (relecture IA)</span>}
+      </span>
+    </li>
+  );
+}
+
 function Attention({ profile }: { profile: TemplateProfile }) {
   const { reviewTemplate, reviewing, configured } = useStore();
   const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   const r = profile.review;
-  const warns = profile.warnings.filter((w) => w.level === 'warn');
-  const infos = profile.warnings.filter((w) => w.level === 'info');
-  const shown = open ? [...warns, ...infos] : warns;
+  const items = [...profile.warnings.map((w) => ({ w, ia: false })), ...r.remarks.map((w) => ({ w, ia: true }))];
+  const report = items.filter((i) => i.w.action === 'report');
+  const auto = items.filter((i) => i.w.action === 'auto');
+
+  const copy = () => {
+    const name = profile.themeName || profile.master.name || 'masque';
+    const text = `Points à vérifier dans le masque « ${name} » (analyse InexIA) :\n${report.map((i) => `- ${i.w.text}`).join('\n')}`;
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  };
 
   const reviewLine = reviewing ? (
     <span className="flex items-center gap-1.5"><Loader2 className="h-3 w-3 animate-spin" /> Relecture par l'IA en cours…</span>
   ) : r.status === 'done' ? (
-    <span>Relu par l'IA ({r.model}) · {r.corrections.length ? `${r.corrections.length} correction${r.corrections.length > 1 ? 's' : ''}` : 'aucune correction'}</span>
+    <span>Relu par l'IA ({r.model}) · {r.corrections.length ? `${r.corrections.length} correction${r.corrections.length > 1 ? 's' : ''} de rôle` : 'aucune correction de rôle'}</span>
   ) : r.status === 'error' ? (
     <span className="text-brand-600">Relecture IA impossible : {r.error}</span>
   ) : (
-    <span>{configured ? "Pas encore relu par l'IA" : "Relecture IA : configurez le modèle dans les Réglages"}</span>
+    <span>{configured ? "Pas encore relu par l'IA" : 'Relecture IA : configurez le modèle dans les Réglages'}</span>
   );
 
   return (
@@ -104,25 +128,31 @@ function Attention({ profile }: { profile: TemplateProfile }) {
         </button>
       }
     >
-      <ul className="space-y-1.5">
-        {shown.map((w, i) => (
-          <li key={i} className="flex gap-2 text-xs">
-            {w.level === 'warn' ? <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" /> : <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-400" />}
-            <span>{w.text}</span>
-          </li>
-        ))}
-        {r.remarks.map((t, i) => (
-          <li key={`r${i}`} className="flex gap-2 text-xs">
-            <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-500" />
-            <span>{t}</span>
-          </li>
-        ))}
-      </ul>
-      {infos.length > 0 && (
-        <button className="text-[11px] text-ink-500 hover:underline" onClick={() => setOpen(!open)}>
-          {open ? 'Masquer les informations' : `Voir ${infos.length} information${infos.length > 1 ? 's' : ''} de plus`}
+      <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-2.5 dark:border-amber-900/50 dark:bg-amber-900/10">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-semibold">À signaler au responsable du masque ({report.length})</p>
+          {report.length > 0 && (
+            <button className="btn-secondary shrink-0 px-2 py-0.5 text-[11px]" onClick={copy} title="Copier la liste pour l'envoyer">
+              {copied ? <CheckCircle2 className="h-3 w-3" /> : <Copy className="h-3 w-3" />} {copied ? 'Copié' : 'Copier'}
+            </button>
+          )}
+        </div>
+        {report.length ? (
+          <ul className="mt-1.5 space-y-1.5">{report.map((i, k) => <WarningItem key={k} w={i.w} fromIa={i.ia} />)}</ul>
+        ) : (
+          <p className="mt-1 text-xs text-ink-500">Aucun défaut repéré.</p>
+        )}
+        <p className="mt-1.5 text-[11px] text-ink-500 dark:text-ink-400">Défauts du masque lui-même. En attendant, l'application respecte le masque tel qu'il est.</p>
+      </div>
+
+      <div className="rounded-lg border border-ink-100 p-2.5 dark:border-ink-800">
+        <button className="flex w-full items-center justify-between gap-2 text-left" onClick={() => setOpen(!open)}>
+          <span className="text-xs font-semibold">Gérés automatiquement ({auto.length})</span>
+          {open ? <ChevronDown className="h-3.5 w-3.5 text-ink-400" /> : <ChevronRight className="h-3.5 w-3.5 text-ink-400" />}
         </button>
-      )}
+        <p className="mt-0.5 text-[11px] text-ink-500 dark:text-ink-400">Pièges du masque que l'application contourne : rien à faire.</p>
+        {open && <ul className="mt-1.5 space-y-1.5">{auto.map((i, k) => <WarningItem key={k} w={i.w} fromIa={i.ia} />)}</ul>}
+      </div>
       <p className="text-[11px] text-ink-400">{reviewLine}</p>
     </Section>
   );

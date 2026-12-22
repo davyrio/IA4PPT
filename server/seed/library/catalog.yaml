@@ -44,6 +44,14 @@ patterns:
     label: Entonnoir
     when: "5 étapes successives qui filtrent ou convertissent : parcours client, sélection, recrutement"
     enabled: true
+  - id: chart
+    label: Graphique
+    when: "évolution ou comparaison chiffrée sur 3 à 12 périodes ou catégories (chiffre d'affaires, effectifs, trésorerie, parts) avec les chiffres à retenir"
+    enabled: true
+  - id: gantt
+    label: Gantt
+    when: "planning de projet : 4 à 12 actions réparties sur des mois ou des trimestres, avec priorités ou charges"
+    enabled: true
   - id: columns
     label: Colonnes
     when: 2 ou 3 thèmes parallèles, chacun titré avec 2 à 4 points

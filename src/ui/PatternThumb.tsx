@@ -129,6 +129,33 @@ function shapes(id: PatternId) {
           {box([18, 26, 12, 2], A, 1)}
         </>
       );
+    case 'chart':
+      return (
+        <>
+          <rect x={6} y={29.4} width={36} height={1} className={T} />
+          <polyline points="7,25 14,20 21,22 28,13 35,15 41,8" fill="none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="stroke-brand-500" />
+          <polyline points="7,27 14,25 21,26 28,21 35,22 41,19" fill="none" strokeWidth={1.4} strokeLinecap="round" className="stroke-ink-300 dark:stroke-ink-600" />
+          <text x={46} y={15} fontSize={7} fontWeight={700} className={A}>
+            +12
+          </text>
+          {line(46, 18.5, 13)}
+          {line(46, 22.5, 10)}
+        </>
+      );
+    case 'gantt':
+      return (
+        <>
+          {[0, 1, 2].map((i) => (
+            <g key={i}>{box([24 + i * 12, 4, 6, 28], 'fill-ink-100 dark:fill-ink-800', 0)}</g>
+          ))}
+          {[0, 1, 2, 3, 4].map((i) => (
+            <g key={i}>
+              {line(4, 6 + i * 5.4, 15)}
+              {box([[20, 26, 32, 22, 40][i], 5.4 + i * 5.4, [10, 14, 12, 20, 18][i], 2.8], i % 2 ? 'fill-amber-400' : A, 1.4)}
+            </g>
+          ))}
+        </>
+      );
     case 'bullets':
     default:
       return range(4).map((i) => (

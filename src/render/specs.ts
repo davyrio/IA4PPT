@@ -24,6 +24,21 @@ export const SPEC_SCHEMAS = {
   swot: z.object({ items: z.array(z.object({ title: z.string(), text: z.string() })), takeaway: z.string() }),
   pyramid: z.object({ items: z.array(z.object({ title: z.string(), text: z.string() })), takeaway: z.string() }),
   funnel: z.object({ items: z.array(z.object({ title: z.string(), text: z.string() })), takeaway: z.string() }),
+  chart: z.object({
+    kind: z.enum(['line', 'column', 'bar']),
+    categories: z.array(z.string()),
+    series: z.array(z.object({ name: z.string(), values: z.array(z.number()) })),
+    unit: z.string(),
+    highlights: z.array(z.object({ value: z.string(), label: z.string() })),
+    source: z.string(),
+    takeaway: z.string(),
+  }),
+  gantt: z.object({
+    periods: z.array(z.string()),
+    tasks: z.array(z.object({ group: z.string(), label: z.string(), start: z.number(), end: z.number(), tag: z.string(), load: z.string() })),
+    legend: z.array(z.object({ tag: z.string(), label: z.string() })),
+    takeaway: z.string(),
+  }),
 } satisfies Record<PatternId, z.ZodTypeAny>;
 
 export type SpecOf<P extends PatternId> = z.infer<(typeof SPEC_SCHEMAS)[P]>;
@@ -45,6 +60,10 @@ export const SPEC_GUIDES: Record<PatternId, string> = {
   swot: 'Exactement 4 éléments dans l\'ordre forces, faiblesses, opportunités, menaces. title : « Forces », « Faiblesses », « Opportunités », « Menaces » ; text : 8 à 10 mots, pas davantage (le visuel de la trame a de petites cases). takeaway : une phrase, ou « ».',
   pyramid: 'Exactement 4 niveaux, du sommet à la base. title : 1 à 3 mots ; text : 18 mots au plus. takeaway : une phrase, ou « ».',
   funnel: 'Exactement 5 étapes, de la plus large à la plus étroite. title : 1 à 3 mots ; text : 10 mots au plus. takeaway : une phrase, ou « ».',
+  chart:
+    "kind : « line » pour une évolution dans le temps, « column » pour comparer des périodes ou des catégories, « bar » pour un classement (libellés longs). categories : 3 à 12, courtes (« Janv. », « 2025 », « Nord ») ; series : 1 à 3 séries, la première est la principale ; name : 1 à 3 mots ; values : un nombre par catégorie, sans unité (point décimal), réels ou fournis par l'utilisateur, sinon des ordres de grandeur plausibles signalés dans takeaway. unit : « k€ », « % », « ETP »… ou « ». highlights : 0 à 3 chiffres à retenir ; value : 9 caractères au plus (« −21,9 k€ », « +12 % ») ; label : 15 mots au plus. source : origine des données, 15 mots au plus, ou « ». takeaway : une phrase, ou « ».",
+  gantt:
+    "periods : 3 à 12 colonnes de temps dans l'ordre (« Janv. », « Févr. »… ou « T1 2027 »). tasks : 3 à 12 actions dans l'ordre du planning ; group : thème de 1 à 3 mots, identique pour les actions d'un même thème (consécutives), ou « » ; label : 8 mots au plus ; start et end : numéros des périodes de début et de fin, à partir de 1 (end ≥ start) ; tag : priorité ou statut court (« P0 », « P1 », « Fait », « En cours »), ou « » ; load : charge courte (« 15 j », « 2 ETP »), ou « ». legend : une entrée par tag utilisé, label de 1 à 3 mots, ou [] sans tag. takeaway : une phrase, ou « ».",
   table: 'headers : 2 à 5 colonnes, 1 à 3 mots ; rows : 2 à 8 lignes, autant de cellules que de colonnes, 8 mots au plus par cellule. takeaway : une phrase (total, source, hypothèse), ou « ».',
 };
 
@@ -90,6 +109,21 @@ export function normalise(s: AnySpec): AnySpec {
       return { ...s, spec: { ...s.spec, items: clip(s.spec.items, 4, 4, () => ({ title: TODO, text: '' })) } };
     case 'funnel':
       return { ...s, spec: { ...s.spec, items: clip(s.spec.items, 5, 5, () => ({ title: TODO, text: '' })) } };
+    case 'chart': {
+      const categories = clip(s.spec.categories, 2, 12, () => '…');
+      const series = clip(s.spec.series, 1, 3, () => ({ name: TODO, values: [] })).map((x) => ({ ...x, values: clip(x.values.map((v) => (Number.isFinite(v) ? v : 0)), categories.length, categories.length, () => 0) }));
+      return { ...s, spec: { ...s.spec, categories, series, highlights: s.spec.highlights.slice(0, 3) } };
+    }
+    case 'gantt': {
+      const periods = clip(s.spec.periods, 2, 12, () => '…');
+      const n = periods.length;
+      const bound = (v: number) => Math.min(n, Math.max(1, Math.round(Number.isFinite(v) ? v : 1)));
+      const tasks = clip(s.spec.tasks, 1, 12, () => ({ group: '', label: TODO, start: 1, end: 1, tag: '', load: '' })).map((t) => {
+        const start = bound(t.start);
+        return { ...t, start, end: Math.max(start, bound(t.end)) };
+      });
+      return { ...s, spec: { ...s.spec, periods, tasks, legend: s.spec.legend.slice(0, 6) } };
+    }
     case 'table': {
       const headers = clip(s.spec.headers, 1, 6, () => '');
       const rows = clip(s.spec.rows, 1, 10, () => []).map((r) => clip(r, headers.length, headers.length, () => ''));

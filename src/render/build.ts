@@ -2,11 +2,12 @@ import { LLMSettings } from '../state/settings';
 import type { Attachment } from '../llm/attachments';
 import type { WebSource } from '../llm/client';
 import { PlanDoc } from '../planner/plan';
-import { TemplateProfile } from '../template/profile';
+import { Rect, TemplateProfile } from '../template/profile';
 import { buildDeck, Deck, DeckItem } from './deck';
 import { writeSlideContent } from './content';
-import { AnySpec } from './specs';
-import { compose, hasTodo, labelledParas, mix, reserve, Style, takeaway } from './compose';
+import { AnySpec, SpecOf } from './specs';
+import { placeChart } from './chart';
+import { chartAsTable, chartBoxes, readableAccent, compose, hasTodo, labelledParas, mix, reserve, Style, takeaway } from './compose';
 import { fillVisual, loadVisuals, pickVisual, placeVisual, takeawayOf, Visual, visualFits, visualItems } from './visuals';
 import { addBox, addSlide, fitSize, KEEP_ZONES, mapZones, para, Para, setZone } from './office';
 import { croppedBase64, orientationOf, Photo, searchPhotos, trackUse } from '../images/search';
@@ -135,6 +136,7 @@ export async function renderItem(
   visual?: Visual
 ): Promise<RenderedSlide> {
   let pending: { xml: string } | undefined;
+  let chart: { spec: SpecOf<'chart'>; box: Rect; st: Style } | undefined;
   const rendered = await PowerPoint.run(async (ctx) => {
     const layout = item.layout ?? deck.frame;
     if (!layout?.layoutId) throw new Error('Aucune disposition utilisable dans le masque');
@@ -161,7 +163,11 @@ export async function renderItem(
         pending = { xml: v.xml };
         if (note) takeaway(slide.shapes, profile.contentArea, v.box.y + v.box.h, note, st);
         slide.tags.add('INEXIA_VISUAL', visual.id);
-      } else if (spec) compose(slide.shapes, profile.contentArea, spec, st);
+      } else if (spec) {
+        compose(slide.shapes, profile.contentArea, spec, st);
+        // Graphique natif : posé après coup, comme les visuels
+        if (spec.pattern === 'chart') chart = { spec: spec.spec, box: chartBoxes(profile.contentArea, spec.spec).chart, st };
+      }
       else if (fallbackText) addBox(slide.shapes, profile.contentArea, [para(fallbackText)], { font: st.body, size: 14, color: st.muted, name: 'inexia-fallback' });
     }
 
@@ -193,6 +199,21 @@ export async function renderItem(
       throw e;
     }
   });
+  if (chart) {
+    const c = chart;
+    try {
+      const slideId = await placeChart(rendered.slideId, c.spec, c.box, { colors: [c.st.accent, '#8C8C8C', c.st.rotation.find((x) => x.toUpperCase() !== c.st.accent.toUpperCase()) ?? c.st.dark], text: c.st.muted, accentText: readableAccent(c.st.accent), grid: '#D9D9D9', font: c.st.body });
+      return { ...rendered, slideId };
+    } catch (e) {
+      // Graphique refusé : les valeurs en tableau, à la même place
+      await PowerPoint.run(async (ctx) => {
+        chartAsTable(ctx.presentation.slides.getItem(rendered.slideId).shapes, profile.contentArea, c.spec, c.st);
+        await ctx.sync();
+      });
+      console.warn('Graphique non posé', e);
+      return rendered;
+    }
+  }
   if (!pending) return rendered;
   try {
     const slideId = await placeVisual(rendered.slideId, pending.xml);

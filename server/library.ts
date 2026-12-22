@@ -46,13 +46,23 @@ interface StoredVisual {
   [k: string]: unknown;
 }
 
-export function readCatalog(): Catalog {
+const readFile = (file: string): Catalog | undefined => {
   try {
-    const c = parse(fs.readFileSync(pick('catalog.yaml'), 'utf8')) as Catalog;
+    const c = parse(fs.readFileSync(file, 'utf8')) as Catalog;
     return { version: c.version ?? 0, patterns: c.patterns ?? [], visuals: c.visuals ?? [], updatedAt: c.updatedAt, updatedBy: c.updatedBy };
   } catch {
-    return { version: 0, patterns: [], visuals: [] };
+    return undefined;
   }
+};
+
+/** Catalogue de l'admin, complété des modèles et visuels livrés depuis (nouvelle version de l'application). */
+export function readCatalog(): Catalog {
+  const seed = readFile(path.join(SEED, 'catalog.yaml')) ?? { version: 0, patterns: [], visuals: [] };
+  const own = fs.existsSync(path.join(DATA, 'catalog.yaml')) ? readFile(path.join(DATA, 'catalog.yaml')) : undefined;
+  if (!own) return seed;
+  const patterns = [...own.patterns, ...seed.patterns.filter((p) => !own.patterns.some((o) => o.id === p.id))];
+  const visuals = [...own.visuals, ...seed.visuals.filter((v) => !own.visuals.some((o) => o.id === v.id))];
+  return { ...own, patterns, visuals };
 }
 
 export function writeCatalog(c: Catalog) {

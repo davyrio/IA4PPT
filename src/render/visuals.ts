@@ -284,10 +284,11 @@ function setRunText(doc: Document, t: Element, text: string) {
 }
 
 /**
- * Pose le groupe rempli sur une diapositive existante : exportée, complétée, réinsérée à sa place.
+ * Modifie une diapositive par son XML : exportée, modifiée (`patch` renvoie le nouveau XML de la
+ * diapositive et peut ajouter des parties au paquet), réinsérée à sa place.
  * Renvoie l'identifiant de la nouvelle diapositive (l'ancienne est supprimée).
  */
-export async function placeVisual(slideId: string, groupXml: string): Promise<string> {
+export async function patchSlide(slideId: string, patch: (zip: JSZip, slidePath: string, slideXml: string) => Promise<string> | string): Promise<string> {
   const exported = await PowerPoint.run(async (ctx) => {
     const r = ctx.presentation.slides.getItem(slideId).exportAsBase64();
     await ctx.sync();
@@ -297,9 +298,8 @@ export async function placeVisual(slideId: string, groupXml: string): Promise<st
   const path = Object.keys(zip.files).find((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n));
   if (!path) throw new Error('diapositive exportée illisible');
   const xml = await zip.file(path)!.async('string');
-  const at = xml.lastIndexOf('</p:spTree>');
-  if (at < 0) throw new Error('diapositive exportée illisible');
-  zip.file(path, xml.slice(0, at) + groupXml + xml.slice(at));
+  if (xml.lastIndexOf('</p:spTree>') < 0) throw new Error('diapositive exportée illisible');
+  zip.file(path, await patch(zip, path, xml));
   const b64 = await zip.generateAsync({ type: 'base64' });
   return PowerPoint.run(async (ctx) => {
     const slides = ctx.presentation.slides.load('items/id');
@@ -310,9 +310,17 @@ export async function placeVisual(slideId: string, groupXml: string): Promise<st
     const after = ctx.presentation.slides.load('items/id');
     await ctx.sync();
     const created = after.items[index + 1]?.id;
-    if (!created || created === slideId) throw new Error('visuel non inséré');
+    if (!created || created === slideId) throw new Error('diapositive non réinsérée');
     ctx.presentation.slides.getItem(slideId).delete();
     await ctx.sync();
     return created;
+  });
+}
+
+/** Pose le groupe rempli d'un visuel sur une diapositive existante ; renvoie la nouvelle diapositive. */
+export function placeVisual(slideId: string, groupXml: string): Promise<string> {
+  return patchSlide(slideId, (_zip, _path, xml) => {
+    const at = xml.lastIndexOf('</p:spTree>');
+    return xml.slice(0, at) + groupXml + xml.slice(at);
   });
 }

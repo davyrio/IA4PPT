@@ -272,6 +272,154 @@ function bullets(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'bull
   return area.y + area.h;
 }
 
+/** Place du graphique, de la colonne de chiffres à retenir et de la source (cm). */
+export function chartBoxes(area: Rect, s: SpecOf<'chart'>) {
+  const rest = reserve(area, s.takeaway);
+  const sourceH = s.source.trim() ? 0.6 : 0;
+  const sideW = s.highlights.length ? Math.min(8.5, rest.w * 0.3) : 0;
+  const h = Math.min(12, rest.h - sourceH - (sourceH ? 0.15 : 0));
+  const chart = { x: rest.x, y: rest.y, w: rest.w - (sideW ? sideW + GAP * 1.5 : 0), h };
+  const side = sideW ? { x: rest.x + rest.w - sideW, y: rest.y, w: sideW, h } : undefined;
+  const source = sourceH ? { x: rest.x, y: rest.y + h + 0.15, w: rest.w, h: sourceH } : undefined;
+  return { chart, side, source };
+}
+
+/** Graphique : chiffres à retenir et source (le graphique lui-même est posé ensuite, en XML). */
+function chartFrame(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'chart'>, st: Style) {
+  const { chart, side, source } = chartBoxes(area, s);
+  if (side) {
+    const n = s.highlights.length;
+    const each = Math.min(4, side.h / n);
+    s.highlights.forEach((k, i) => {
+      const y = side.y + i * each;
+      if (i) addFill(shapes, { x: side.x, y: y - 0.02, w: side.w, h: 0.03 }, st.rule);
+      const size = fitSize([k.label], side.w - 0.2, each - 1.9, 13, 10);
+      addBox(
+        shapes,
+        { x: side.x, y: y + 0.25, w: side.w, h: each - 0.4 },
+        [para([{ t: k.value, font: st.heading, size: k.value.length > 7 ? 24 : 28, bold: true, color: readableAccent(st.accent) }]), para([{ t: k.label }])],
+        { font: st.body, size, color: st.text, valign: 'Top', margin: [0, 0, 0, 0], name: `inexia-highlight-${i + 1}` }
+      );
+    });
+  }
+  if (source) addBox(shapes, source, [para(`Source : ${s.source.replace(/^source\s*:\s*/i, '')}`)], { font: st.body, size: 9.5, italic: true, color: st.muted, margin: [0, 0, 0, 0], name: 'inexia-source' });
+  return (source ? source.y + source.h : chart.y + chart.h) - 0.6;
+}
+
+/** Valeurs du graphique en tableau (si le graphique n'a pas pu être posé). */
+export function chartAsTable(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'chart'>, st: Style) {
+  const unit = s.unit.trim() ? ` (${s.unit.trim()})` : '';
+  const fmt = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+  const t: SpecOf<'table'> =
+    s.categories.length <= 6
+      ? { headers: ['', ...s.categories], rows: s.series.map((x) => [x.name + unit, ...x.values.map(fmt)]), takeaway: '' }
+      : { headers: ['', ...s.series.map((x) => x.name + unit)], rows: s.categories.map((c, j) => [c, ...s.series.map((x) => fmt(x.values[j] ?? 0))]), takeaway: '' };
+  table(shapes, chartBoxes(area, s).chart, t, st);
+}
+
+const GANTT_COLORS = ['#F58220', '#FFCB05', '#8981B5', '#7F7F7F', '#00A3AD'];
+const darkText = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return 0.299 * r + 0.587 * g + 0.114 * b > 0.62;
+};
+/** Couleur d'accent lisible en texte sur fond blanc (un jaune est foncé). */
+export const readableAccent = (hex: string) => (darkText(hex) ? mix(hex, '#000000', 0.35) : hex);
+
+/** Diagramme de Gantt en formes : thèmes, actions, charge, périodes en bandes, barres par priorité. */
+function gantt(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'gantt'>, st: Style) {
+  const rest = reserve(area, s.takeaway);
+  const tags = [...new Set([...s.legend.map((l) => l.tag.trim()), ...s.tasks.map((t) => t.tag.trim())].filter(Boolean))];
+  const palette = [...new Set([st.accent, ...st.rotation, ...GANTT_COLORS].map((c) => c.toUpperCase()))];
+  const colorOf = (tag: string) => (tag.trim() ? palette[tags.indexOf(tag.trim()) % palette.length] : st.accent);
+
+  const hasGroup = s.tasks.some((t) => t.group.trim());
+  const hasLoad = s.tasks.some((t) => t.load.trim());
+  const legendH = tags.length ? 0.7 : 0;
+  const headH = 0.75;
+  const groupW = hasGroup ? Math.max(3.2, rest.w * 0.15) : 0;
+  const labelW = Math.max(5, rest.w * (hasGroup ? 0.25 : 0.32));
+  const loadW = hasLoad ? 1.6 : 0;
+  const x0 = rest.x + groupW + labelW + loadW + 0.3;
+  const tw = rest.x + rest.w - x0;
+  const n = s.periods.length;
+  const pw = tw / n;
+  const top = rest.y + legendH + headH;
+  const rowH = Math.min(1.1, (rest.h - legendH - headH) / s.tasks.length);
+  const bodyH = rowH * s.tasks.length;
+  const size = rowH < 0.65 ? 9.5 : rowH < 0.95 ? 10.5 : 12;
+
+  // Légende
+  let lx = rest.x;
+  s.legend
+    .filter((l) => l.tag.trim())
+    .forEach((l, i) => {
+      addFill(shapes, { x: lx, y: rest.y + 0.18, w: 0.6, h: 0.3 }, colorOf(l.tag), 'RoundRectangle', `inexia-gantt-legend-${i + 1}`);
+      const text = l.label.trim() && l.label.trim() !== l.tag.trim() ? `${l.tag.trim()} ${l.label.trim()}` : l.tag.trim();
+      const w = Math.min(5, 0.35 + text.length * 0.19);
+      addBox(shapes, { x: lx + 0.7, y: rest.y + 0.05, w, h: 0.55 }, [para(text)], { font: st.body, size: 9.5, color: st.text, valign: 'Middle', margin: [0, 0, 0, 0] });
+      lx += 0.7 + w + 0.4;
+    });
+
+  // Périodes : bandes alternées et en-têtes
+  s.periods.forEach((p, i) => {
+    if (i % 2 === 1) addFill(shapes, { x: x0 + i * pw, y: top, w: pw, h: bodyH }, st.panel, 'Rectangle', `inexia-gantt-band-${i + 1}`);
+    addBox(shapes, { x: x0 + i * pw, y: top - headH, w: pw, h: headH }, [para(p, { align: 'Center' })], {
+      font: st.body,
+      size: fitSize([p], pw - 0.1, headH - 0.1, 10.5, 8, 0.55),
+      bold: true,
+      color: st.text,
+      valign: 'Middle',
+      margin: [0, 0, 0, 0],
+      name: `inexia-gantt-period-${i + 1}`,
+    });
+  });
+  if (hasLoad) addBox(shapes, { x: x0 - loadW - 0.3, y: top - headH, w: loadW, h: headH }, [para('Charge', { align: 'Right' })], { font: st.body, size: 9.5, color: st.muted, valign: 'Middle', margin: [0, 0, 4, 0] });
+  addFill(shapes, { x: rest.x, y: top - 0.02, w: rest.w, h: 0.04 }, st.dark);
+
+  // Thèmes (actions consécutives d'un même thème regroupées)
+  if (hasGroup) {
+    let i = 0;
+    while (i < s.tasks.length) {
+      let j = i;
+      while (j + 1 < s.tasks.length && s.tasks[j + 1].group.trim() === s.tasks[i].group.trim()) j++;
+      const y = top + i * rowH;
+      if (i) addFill(shapes, { x: rest.x, y: y - 0.01, w: rest.w, h: 0.02 }, st.rule);
+      const g = s.tasks[i].group.trim();
+      if (g) addBox(shapes, { x: rest.x, y, w: groupW - 0.2, h: (j - i + 1) * rowH }, [para(g)], { font: st.body, size, bold: true, color: st.text, valign: 'Top', margin: [0, 4, 0, 0], name: `inexia-gantt-group-${i + 1}` });
+      i = j + 1;
+    }
+  }
+
+  // Actions, charges et barres
+  s.tasks.forEach((t, i) => {
+    const y = top + i * rowH;
+    if (!hasGroup && i) addFill(shapes, { x: rest.x, y: y - 0.01, w: rest.w, h: 0.02 }, st.rule);
+    addBox(shapes, { x: rest.x + groupW, y, w: labelW, h: rowH }, [para(t.label)], { font: st.body, size: fitSize([t.label], labelW - 0.1, rowH, size, 8.5, 0.5), color: st.text, valign: 'Middle', margin: [0, 0, 0, 0], name: `inexia-gantt-task-${i + 1}` });
+    if (hasLoad && t.load.trim()) addBox(shapes, { x: rest.x + groupW + labelW, y, w: loadW, h: rowH }, [para(t.load, { align: 'Right' })], { font: st.body, size, color: st.muted, valign: 'Middle', margin: [0, 0, 4, 0] });
+    const color = colorOf(t.tag);
+    const bx = x0 + (t.start - 1) * pw + 0.08;
+    const bw = (t.end - t.start + 1) * pw - 0.16;
+    const bh = Math.min(0.45, rowH * 0.6);
+    const tag = t.tag.trim();
+    const inside = tag && bw >= 0.25 * tag.length + 0.4;
+    addBox(shapes, { x: bx, y: y + (rowH - bh) / 2, w: bw, h: bh }, [para(inside ? tag : '', { align: 'Center' })], {
+      shape: 'RoundRectangle',
+      fill: color,
+      font: st.body,
+      size: 8.5,
+      bold: true,
+      color: darkText(color) ? st.dark : '#FFFFFF',
+      valign: 'Middle',
+      margin: [0, 0, 0, 0],
+      name: `inexia-gantt-bar-${i + 1}`,
+    });
+    if (tag && !inside && bx + bw + 1.4 <= rest.x + rest.w)
+      addBox(shapes, { x: bx + bw + 0.1, y, w: 1.4, h: rowH }, [para(tag)], { font: st.body, size: 8.5, bold: true, color: st.muted, valign: 'Middle', margin: [0, 0, 0, 0] });
+  });
+  addFill(shapes, { x: rest.x, y: top + bodyH - 0.01, w: rest.w, h: 0.02 }, st.rule);
+  return top + bodyH;
+}
+
 export function labelledParas(points: { label: string; text: string }[], bullet = true): Para[] {
   return points.map((p) => para(p.label.trim() ? [{ t: `${p.label.trim()} : `, bold: true }, { t: p.text }] : [{ t: p.text }], { bullet }));
 }
@@ -298,6 +446,10 @@ export function compose(shapes: PowerPoint.ShapeCollection, area: Rect, s: AnySp
         return [columns(shapes, area, s.spec, st), s.spec.takeaway];
       case 'bullets':
         return [bullets(shapes, area, s.spec, st), ''];
+      case 'chart':
+        return [chartFrame(shapes, area, s.spec, st), s.spec.takeaway];
+      case 'gantt':
+        return [gantt(shapes, area, s.spec, st), s.spec.takeaway];
       // Modèles de la trame graphique, quand le visuel n'est pas disponible : cartes
       case 'swot':
       case 'pyramid':

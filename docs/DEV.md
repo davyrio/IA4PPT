@@ -123,6 +123,18 @@ reste toujours actif (modèle de repli). Dans le plan, l'utilisateur choisit le 
 un visuel de la trame (`visual` de la diapositive ; `none` : sans visuel) ; si le contenu rédigé n'a
 pas le bon nombre d'éléments pour ce visuel, le choix automatique reprend.
 
+## Graphiques et Gantt
+
+- **Graphique** (`chart`) : graphique natif PowerPoint (courbes, colonnes ou barres, 1 à 3 séries),
+  écrit en XML (`src/render/chart.ts`) avec son classeur Excel incorporé : les données restent
+  modifiables (clic droit › Modifier les données). La diapositive est composée (chiffres à retenir
+  à droite, source, bandeau), puis exportée, complétée du graphique et réinsérée (`patchSlide`,
+  le même mécanisme que les visuels de la trame). Si PowerPoint refuse le graphique, les valeurs
+  sont posées en tableau à la même place.
+- **Gantt** (`gantt`) : composé en formes (`compose.ts`) : thèmes regroupés, actions, charge,
+  périodes en bandes alternées, barres colorées par étiquette (priorité, statut) avec légende.
+  Couleurs : accent de la partie, couleurs des intercalaires, puis une palette de réserve.
+
 ## Régénérer la bibliothèque de visuels
 
 Les visuels de la trame graphique sont décrits dans `scripts/build_library.py` (diapositive

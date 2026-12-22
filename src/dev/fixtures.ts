@@ -57,7 +57,7 @@ export const specs: Record<string, AnySpec> = {
     { value: '+3 pts', label: 'en deux ans', detail: 'Hausse concentrée sur les profils de 2 à 5 ans d\'ancienneté.' },
     { value: 'XX %', label: 'd\'absentéisme [à compléter]', detail: '' },
   ] } },
-  comparison: { pattern: 'comparison', spec: { takeaway: '', options: ['Aujourd\'hui', 'Avec le baromètre'], rows: [
+  comparison: { pattern: 'comparison', spec: { takeaway: '', highlight: 2, options: ['Aujourd\'hui', 'Avec le baromètre'], rows: [
     { label: 'Fréquence', cells: ['Enquêtes ponctuelles, à l\'initiative de chaque direction', 'Une vague annuelle, comparable d\'une année sur l\'autre'] },
     { label: 'Périmètre', cells: ['Quelques équipes volontaires', 'Les 4 000 collaborateurs, toutes agences'] },
     { label: 'Restitution', cells: ['Rapport global, peu partagé', 'Résultats par direction et plans d\'action locaux'] },
@@ -92,7 +92,7 @@ export const specs: Record<string, AnySpec> = {
     { when: 'Mai 2027', title: 'Analyse', text: 'Résultats par direction et par agence.' },
     { when: 'Juin 2027', title: 'Restitution', text: 'Présentation au CODIR puis aux équipes.' },
   ] } },
-  table: { pattern: 'table', spec: { takeaway: 'Estimation à confirmer après consultation de trois prestataires.', headers: ['Poste', 'Contenu', 'Année 1', 'Années suivantes'], rows: [
+  table: { pattern: 'table', spec: { highlight: 0, takeaway: 'Estimation à confirmer après consultation de trois prestataires.', headers: ['Poste', 'Contenu', 'Année 1', 'Années suivantes'], rows: [
     ['Outil d\'enquête', 'Licence, hébergement, anonymisation', '25 k€', '20 k€'],
     ['Analyse', 'Traitements statistiques, rapports par direction', '15 k€', '10 k€'],
     ['Communication', 'Kit managers, supports, relances', '10 k€', '5 k€'],

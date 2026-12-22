@@ -312,8 +312,8 @@ export function chartAsTable(shapes: PowerPoint.ShapeCollection, area: Rect, s: 
   const fmt = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
   const t: SpecOf<'table'> =
     s.categories.length <= 6
-      ? { headers: ['', ...s.categories], rows: s.series.map((x) => [x.name + unit, ...x.values.map(fmt)]), takeaway: '' }
-      : { headers: ['', ...s.series.map((x) => x.name + unit)], rows: s.categories.map((c, j) => [c, ...s.series.map((x) => fmt(x.values[j] ?? 0))]), takeaway: '' };
+      ? { headers: ['', ...s.categories], rows: s.series.map((x) => [x.name + unit, ...x.values.map(fmt)]), highlight: 0, takeaway: '' }
+      : { headers: ['', ...s.series.map((x) => x.name + unit)], rows: s.categories.map((c, j) => [c, ...s.series.map((x) => fmt(x.values[j] ?? 0))]), highlight: 0, takeaway: '' };
   table(shapes, chartBoxes(area, s).chart, t, st);
 }
 

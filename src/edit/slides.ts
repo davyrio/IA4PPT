@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LLMClient } from '../llm/client';
+import { ConnectorTools, LLMClient, toolOptions } from '../llm/client';
 import type { Attachment } from '../llm/attachments';
 import { LLMSettings, hasImageKeys } from '../state/settings';
 import { TemplateProfile } from '../template/profile';
@@ -169,6 +169,19 @@ export interface ActionContext {
   brief: string;
   attachments?: Attachment[];
   signal?: AbortSignal;
+  /** Outils des connecteurs : la modification peut consulter les données de l'utilisateur */
+  tools?: ConnectorTools;
+}
+
+/** Diapositive du plan après une action : de quoi mettre le plan à jour. */
+export interface PlanSlideUpdate {
+  planSlideId: string;
+  title: string;
+  message: string;
+  pattern: PatternId;
+  /** Contenu de la diapositive, en une ligne (devient le « contenu prévu » du plan) */
+  content: string;
+  before: { title: string; message: string; content: string };
 }
 
 export interface ActionResult {
@@ -176,7 +189,11 @@ export interface ActionResult {
   /** Diapositive d'origine, pour annuler */
   undo?: { base64: string; index: number };
   note?: string;
+  /** Diapositive rattachée à un plan : nouvel état, pour mettre le plan à jour */
+  updated?: PlanSlideUpdate;
 }
+
+const sys = (base: string, ctx: ActionContext) => (ctx.tools?.prompt ? `${base}\n\n${ctx.tools.prompt}` : base);
 
 /** Copie d'une diapositive (pour annuler une action). */
 async function snapshot(slideId: string): Promise<string> {
@@ -248,12 +265,15 @@ async function instructSpec(sel: SelectedSlide, meta: SlideMeta, text: string, c
     [
       {
         role: 'system',
-        content: `Tu modifies une diapositive In Extenso, en français, selon la demande de l'utilisateur. Applique exactement la demande ; garde tel quel ce qu'elle ne vise pas (textes, chiffres, nombre d'éléments), sauf le titre et le message s'ils deviennent faux : corrige-les alors au plus juste (par exemple « Quatre » devient « Cinq »), sinon renvoie-les à l'identique. N'invente pas de chiffres : s'il en manque, écris « à compléter ». title : titre court (sans numéro de partie) ; message : phrase à retenir. Format du contenu : ${SPEC_GUIDES[spec.pattern]}`,
+        content: sys(
+          `Tu modifies une diapositive In Extenso, en français, selon la demande de l'utilisateur. Applique exactement la demande ; garde tel quel ce qu'elle ne vise pas (textes, chiffres, nombre d'éléments), sauf le titre et le message s'ils deviennent faux : corrige-les alors au plus juste (par exemple « Quatre » devient « Cinq »), sinon renvoie-les à l'identique. N'invente pas de chiffres : s'ils viennent des données de l'utilisateur, consulte les outils disponibles (connecteurs) ; sinon, écris « à compléter ». title : titre court (sans numéro de partie) ; message : phrase à retenir. Format du contenu : ${SPEC_GUIDES[spec.pattern]}`,
+          ctx
+        ),
       },
       {
         role: 'user',
         content: [
-          ctx.brief ? `Contexte (extraits de la conversation) :\n${ctx.brief.slice(-2500)}` : '',
+          ctx.brief ? `Contexte (extraits de la conversation, données déjà consultées comprises) :\n${ctx.brief.slice(-8000)}` : '',
           `Diapositive actuelle (JSON) :\n${JSON.stringify({ title: meta.title, message: meta.message, content: spec.spec })}`,
           `Demande : ${text}`,
         ]
@@ -263,7 +283,7 @@ async function instructSpec(sel: SelectedSlide, meta: SlideMeta, text: string, c
     ],
     schema,
     `modif_${spec.pattern}`,
-    { signal: ctx.signal }
+    { signal: ctx.signal, ...toolOptions(ctx.tools) }
   );
   return { spec: normalise({ pattern: spec.pattern, spec: out.content } as AnySpec), title: out.title.trim() || meta.title, message: out.message.trim() };
 }
@@ -313,7 +333,7 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
     planSlide.title = r.title;
     planSlide.message = r.message;
   } else {
-    spec = await writeSlideContent({ settings: ctx.settings, plan: planWithSlide, slide: planSlide, brief: ctx.brief, attachments: ctx.attachments, signal: ctx.signal });
+    spec = await writeSlideContent({ settings: ctx.settings, plan: planWithSlide, slide: planSlide, brief: ctx.brief, attachments: ctx.attachments, signal: ctx.signal, tools: ctx.tools });
   }
 
   // Visuel de la trame : le suivant pour « autre visuel », sinon le même s'il convient encore
@@ -361,7 +381,17 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
       }
     }
   }
-  return { slideId: r.slideId, undo, note };
+  const updated: PlanSlideUpdate | undefined = sel.planSlideId
+    ? {
+        planSlideId: sel.planSlideId,
+        title: meta.title,
+        message: meta.message,
+        pattern: spec.pattern,
+        content: specText(spec).replace(/\n/g, ' ; '),
+        before: { title: sel.meta?.title ?? sel.title, message: sel.meta?.message ?? sel.message, content: current },
+      }
+    : undefined;
+  return { slideId: r.slideId, undo, note, updated };
 }
 
 /** La nouvelle diapositive (créée à la fin) prend la place de l'ancienne, qui est supprimée. */
@@ -397,7 +427,7 @@ async function editableTexts(slideId: string): Promise<{ id: string; text: strin
 }
 
 /** Raccourcit, reformule ou modifie selon une consigne les textes d'une diapositive qui n'a pas été créée par InexIA. */
-async function retouchTexts(sel: SelectedSlide, how: string, ctx: ActionContext): Promise<ActionResult> {
+async function retouchTexts(sel: SelectedSlide, how: string, ctx: ActionContext, withTools = false): Promise<ActionResult> {
   const items = await editableTexts(sel.id);
   if (!items.length) throw new Error('aucun texte à retoucher sur cette diapositive');
   const schema = z.object({ texts: z.array(z.object({ id: z.string(), text: z.string() })) });
@@ -405,13 +435,19 @@ async function retouchTexts(sel: SelectedSlide, how: string, ctx: ActionContext)
     [
       {
         role: 'system',
-        content: `Tu retouches les textes d'une diapositive In Extenso, en français. ${how} Garde les retours à la ligne (un paragraphe par ligne) et le même nombre de lignes quand c'est une liste. Le titre reste court. Renvoie chaque texte avec son identifiant.`,
+        content: sys(
+          `Tu retouches les textes d'une diapositive In Extenso, en français. ${how} Garde les retours à la ligne (un paragraphe par ligne) et le même nombre de lignes quand c'est une liste. Le titre reste court. Renvoie chaque texte avec son identifiant.${withTools ? ' Si la demande porte sur des données de l\'utilisateur, consulte les outils disponibles plutôt que d\'inventer.' : ''}`,
+          withTools ? ctx : { ...ctx, tools: undefined }
+        ),
       },
-      { role: 'user', content: `Textes de la diapositive :\n${JSON.stringify(items)}` },
+      {
+        role: 'user',
+        content: [withTools && ctx.brief ? `Contexte (extraits de la conversation) :\n${ctx.brief.slice(-6000)}` : '', `Textes de la diapositive :\n${JSON.stringify(items)}`].filter(Boolean).join('\n\n'),
+      },
     ],
     schema,
     'retouche_textes',
-    { signal: ctx.signal }
+    { signal: ctx.signal, ...(withTools ? toolOptions(ctx.tools) : {}) }
   );
   const undo = { base64: await snapshot(sel.id), index: sel.index };
   const byId = new Map(out.texts.map((t) => [t.id, t.text.replace(/\r\n?/g, '\n')]));
@@ -431,8 +467,24 @@ export async function runSlideAction(sel: SelectedSlide, action: SlideAction, ct
   if (sel.inexia) return remake(sel, action, ctx);
   if (action.type === 'shorten' || action.type === 'reword') return retouchTexts(sel, REWRITE[action.type], ctx);
   if (action.type === 'instruct')
-    return retouchTexts(sel, `Applique exactement la demande de l'utilisateur et laisse tel quel ce qu'elle ne vise pas : « ${action.text} ». Un texte inchangé est renvoyé à l'identique.`, ctx);
+    return retouchTexts(sel, `Applique exactement la demande de l'utilisateur et laisse tel quel ce qu'elle ne vise pas : « ${action.text} ». Un texte inchangé est renvoyé à l'identique.`, ctx, true);
   throw new Error('cette diapositive n\'a pas été créée par InexIA : seules les retouches de texte sont possibles');
+}
+
+/**
+ * Position (1 = première) de la diapositive créée pour une diapositive du plan ; dans la même série
+ * que `buildId` de préférence (un plan créé deux fois a deux diapositives).
+ */
+export async function slideIndexOfPlanSlide(planSlideId: string, buildId?: string): Promise<number | undefined> {
+  return PowerPoint.run(async (ctx) => {
+    const slides = ctx.presentation.slides.load('items/id');
+    await ctx.sync();
+    const tags = slides.items.map((s) => s.tags.load('items/key,items/value'));
+    await ctx.sync();
+    const found = slides.items.map((_, i) => ({ i, plan: tag(tags[i].items, 'INEXIA_PLAN_SLIDE'), build: tag(tags[i].items, 'INEXIA_BUILD') })).filter((x) => x.plan === planSlideId);
+    const best = found.find((x) => buildId && x.build === buildId) ?? found[found.length - 1];
+    return best ? best.i + 1 : undefined;
+  });
 }
 
 /** Sélectionne la diapositive n (1 = première) dans PowerPoint et la lit. */

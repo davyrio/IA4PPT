@@ -4,7 +4,7 @@ import { ClipboardEvent, DragEvent, KeyboardEvent, useEffect, useRef, useState }
 import { ArrowUp, Check, ChevronRight, Globe, Paperclip, Plug, Plus, Square, Zap, ShieldCheck } from 'lucide-react';
 import { useStore } from '../state/store';
 import { ACCEPT, Attachment, MAX_TOTAL_BYTES, readAttachment } from '../llm/attachments';
-import { connectorSummaries } from '../connectors/registry';
+import ConnectorsMenu from './ConnectorsMenu';
 import AttachmentChip from './AttachmentChip';
 import { slideTitles } from '../edit/slides';
 
@@ -16,7 +16,7 @@ interface Pending {
 }
 
 export default function Composer({ draft, onDraftConsumed }: { draft?: string; onDraftConsumed?: () => void }) {
-  const { send, stop, busy, settings, setView, updateSettings, checkDeck, template, modelBlocker } = useStore();
+  const { send, stop, busy, settings, updateSettings, checkDeck, template, modelBlocker, connectors } = useStore();
   const canCheck = template.status === 'ready' && template.source === 'document' && !busy;
   const [text, setText] = useState('');
   const [files, setFiles] = useState<Pending[]>([]);
@@ -144,7 +144,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
   };
 
   const toggle = (key: 'webSearch' | 'directBuild') => updateSettings({ ...settings, [key]: !settings[key] });
-  const connectors = connectorSummaries(settings);
+  const activeConnectors = (connectors ?? []).filter((c) => c.connected && !settings.connectorsOff.includes(c.id));
 
   return (
     <div className="shrink-0 px-3 pb-3 pt-1">
@@ -201,7 +201,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
               <Plus className="h-4 w-4" />
             </button>
             {menu && (
-              <div className="absolute bottom-10 left-0 z-20 w-60 rounded-xl border border-ink-200 bg-white p-1 text-[13px] shadow-lg dark:border-ink-700 dark:bg-ink-900">
+              <div className="absolute bottom-10 left-0 z-20 w-64 rounded-xl border border-ink-200 bg-white p-1 text-[13px] shadow-lg dark:border-ink-700 dark:bg-ink-900">
                 {menu === 'main' ? (
                   <>
                     <MenuItem
@@ -214,7 +214,13 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
                     />
                     <MenuItem icon={Globe} label="Recherche web" checked={settings.webSearch} onClick={() => toggle('webSearch')} />
                     <MenuItem icon={Zap} label="Créer directement" hint="Diapositives créées sans attendre la validation du plan" checked={settings.directBuild} onClick={() => toggle('directBuild')} />
-                    <MenuItem icon={Plug} label="Connecteurs" chevron onClick={() => setMenu('connectors')} />
+                    <MenuItem
+                      icon={Plug}
+                      label="Connecteurs"
+                      hint={connectors === null ? 'Serveur InexIA injoignable' : !connectors?.length ? 'Aucun connecteur proposé' : activeConnectors.length ? `${activeConnectors.map((c) => c.name).join(', ')} : utilisé${activeConnectors.length > 1 ? 's' : ''}` : `${connectors.length} disponible${connectors.length > 1 ? 's' : ''}`}
+                      chevron
+                      onClick={() => setMenu('connectors')}
+                    />
                     {canCheck && (
                       <MenuItem
                         icon={ShieldCheck}
@@ -232,17 +238,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
                     <button className="mb-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800" onClick={() => setMenu('main')}>
                       ‹ Retour
                     </button>
-                    {connectors.length ? (
-                      connectors.map((c) => <MenuItem key={c.id} icon={Plug} label={c.name} hint={c.status} />)
-                    ) : (
-                      <p className="px-2 py-1.5 text-[11px] text-ink-500">
-                        Aucun connecteur configuré. Les connecteurs (API, MCP) donneront accès à vos outils internes ; ils se règlent dans les{' '}
-                        <button className="underline" onClick={() => setView('settings')}>
-                          Réglages
-                        </button>
-                        .
-                      </p>
-                    )}
+                    <ConnectorsMenu />
                   </>
                 )}
               </div>
@@ -259,6 +255,16 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
               e.target.value = '';
             }}
           />
+          {activeConnectors.map((c) => (
+            <button
+              key={c.id}
+              className="inline-flex max-w-[8rem] items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300"
+              onClick={() => setMenu('connectors')}
+              title={`${c.name} : l'IA peut consulter vos données (cliquer pour régler)`}
+            >
+              <Plug className="h-3 w-3 shrink-0" /> <span className="truncate">{c.name}</span>
+            </button>
+          ))}
           {settings.webSearch && (
             <button className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700 hover:bg-sky-100 dark:bg-sky-500/10 dark:text-sky-300" onClick={() => toggle('webSearch')} title="Recherche web activée (cliquer pour désactiver)">
               <Globe className="h-3 w-3" /> Web

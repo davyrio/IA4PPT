@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { RawUsage, recordUsage } from './usage';
 import { LLMSettings } from '../state/settings';
 import { Attachment } from './attachments';
-import { connectorTools } from '../connectors/registry';
 
 export type Role = 'system' | 'user' | 'assistant';
 export interface ChatMessage {
@@ -45,7 +44,50 @@ export interface CallOptions {
   onSources?: (sources: WebSource[]) => void;
   /** Recherche web en cours (pour l'afficher) */
   onStatus?: (status: 'searching' | 'writing') => void;
+  /** Outils que le modèle peut appeler (connecteurs) ; réponse diffusée seulement */
+  tools?: ToolSpec[];
+  /** Exécute un appel d'outil du modèle et renvoie le texte du résultat */
+  onToolCall?: (call: ToolCall) => Promise<string>;
+  /** Nombre maximal d'allers-retours avec les outils (8 par défaut) */
+  maxToolRounds?: number;
 }
+
+/** Outil déclaré au modèle (appel de fonction). */
+export interface ToolSpec {
+  name: string;
+  description?: string;
+  parameters: Record<string, unknown>;
+}
+export interface ToolCall {
+  id: string;
+  name: string;
+  /** Arguments décodés (objet vide si le JSON du modèle est invalide) */
+  args: Record<string, unknown>;
+  raw: string;
+}
+/** Outils à transmettre à une rédaction : déclarations, exécution et consignes système. */
+export interface ConnectorTools {
+  specs: ToolSpec[];
+  onToolCall: (call: ToolCall) => Promise<string>;
+  prompt?: string;
+}
+export const toolOptions = (t?: ConnectorTools): Pick<CallOptions, 'tools' | 'onToolCall'> => (t?.specs.length ? { tools: t.specs, onToolCall: t.onToolCall } : {});
+
+/** Tour d'outils déjà joué : texte du modèle, appels et résultats, renvoyés au tour suivant. */
+interface ToolTurn {
+  text: string;
+  calls: (ToolCall & { output: string })[];
+}
+
+const parseArgs = (raw: string): Record<string, unknown> => {
+  try {
+    const v = JSON.parse(raw || '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+};
+const toolParams = (p?: Record<string, unknown>) => (p && p.type === 'object' ? p : { type: 'object', properties: {}, ...(p ?? {}) });
 
 /** responses : API Responses (recherche web pour tous les modèles) ; chat : Chat Completions. */
 export type Api = 'responses' | 'chat';
@@ -218,22 +260,36 @@ export class LLMClient {
     }
   }
 
-  private body(api: Api, messages: ChatMessage[], opts: CallOptions, extra: { stream?: boolean; schema?: { name: string; schema: Record<string, unknown> } } = {}) {
+  private body(api: Api, messages: ChatMessage[], opts: CallOptions, extra: { stream?: boolean; schema?: { name: string; schema: Record<string, unknown> }; turns?: ToolTurn[] } = {}) {
+    const fnTools = opts.tools?.length && opts.onToolCall ? opts.tools : [];
+    const turns = extra.turns ?? [];
     const body: Record<string, unknown> = { model: this.settings.model };
     if (api === 'responses') {
-      body.input = responsesInput(messages, opts.webSearch);
+      const input: unknown[] = responsesInput(messages, opts.webSearch);
+      for (const t of turns) {
+        if (t.text) input.push({ role: 'assistant', content: t.text });
+        for (const c of t.calls) input.push({ type: 'function_call', call_id: c.id, name: c.name, arguments: c.raw || '{}' });
+        for (const c of t.calls) input.push({ type: 'function_call_output', call_id: c.id, output: c.output });
+      }
+      body.input = input;
       const tools: Record<string, unknown>[] = [];
       if (opts.webSearch) {
         tools.push({ type: 'web_search' });
         body.include = ['web_search_call.action.sources'];
       }
-      // Connecteurs MCP : conversation seulement (pas les réponses structurées)
-      if (!extra.schema) tools.push(...connectorTools(this.settings));
+      // Connecteurs : outils appelés par le volet via le serveur InexIA
+      for (const t of fnTools) tools.push({ type: 'function', name: t.name, description: t.description ?? '', parameters: toolParams(t.parameters) });
       if (tools.length) body.tools = tools;
       if (extra.schema) body.text = { format: { type: 'json_schema', name: extra.schema.name, strict: true, schema: extra.schema.schema } };
       if (opts.maxTokens !== undefined) body.max_output_tokens = opts.maxTokens;
     } else {
-      body.messages = chatMessages(messages, opts.webSearch);
+      const msgs: unknown[] = chatMessages(messages, opts.webSearch);
+      for (const t of turns) {
+        msgs.push({ role: 'assistant', content: t.text || null, tool_calls: t.calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.raw || '{}' } })) });
+        for (const c of t.calls) msgs.push({ role: 'tool', tool_call_id: c.id, content: c.output });
+      }
+      body.messages = msgs;
+      if (fnTools.length) body.tools = fnTools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description ?? '', parameters: toolParams(t.parameters) } }));
       if (opts.webSearch) body.web_search_options = {};
       if (extra.schema) body.response_format = { type: 'json_schema', json_schema: { name: extra.schema.name, strict: true, schema: extra.schema.schema } };
       if (opts.maxTokens !== undefined) body.max_tokens = opts.maxTokens;
@@ -284,16 +340,20 @@ export class LLMClient {
     }
   }
 
-  /** Lit une réponse complète : texte et sources. */
-  private static async read(api: Api, res: Response): Promise<{ text: string; sources: WebSource[]; data: unknown }> {
+  /** Lit une réponse complète : texte, sources et appels d'outils demandés. */
+  private static async read(api: Api, res: Response): Promise<{ text: string; sources: WebSource[]; data: unknown; calls: ToolCall[] }> {
     const data = await res.json();
     if (api === 'responses') {
-      const output: ResponsesOutput[] = data?.output ?? [];
-      return { text: stripCiteTags(responsesText(output)), sources: responsesSources(output), data };
+      const output: (ResponsesOutput & { call_id?: string; name?: string; arguments?: string })[] = data?.output ?? [];
+      const calls = output.filter((o) => o.type === 'function_call' && o.name).map((o, i) => ({ id: o.call_id || `call_${i}`, name: o.name!, raw: o.arguments ?? '', args: parseArgs(o.arguments ?? '') }));
+      return { text: stripCiteTags(responsesText(output)), sources: responsesSources(output), data, calls };
     }
     const message = data?.choices?.[0]?.message;
-    if (typeof message?.content !== 'string') throw new LLMError('Réponse du LLM sans contenu');
-    return { text: stripCiteTags(message.content), sources: chatSources(message), data };
+    const calls: ToolCall[] = (message?.tool_calls ?? [])
+      .filter((c: { function?: { name?: string } }) => c.function?.name)
+      .map((c: { id?: string; function: { name: string; arguments?: string } }, i: number) => ({ id: c.id || `call_${i}`, name: c.function.name, raw: c.function.arguments ?? '', args: parseArgs(c.function.arguments ?? '') }));
+    if (typeof message?.content !== 'string' && !calls.length) throw new LLMError('Réponse du LLM sans contenu');
+    return { text: stripCiteTags(message?.content ?? ''), sources: chatSources(message), data, calls };
   }
 
   /** Réponse complète (non diffusée). */
@@ -317,7 +377,11 @@ export class LLMClient {
     }
   }
 
-  /** Réponse diffusée au fil de l'eau ; renvoie le texte complet. */
+  /**
+   * Réponse diffusée au fil de l'eau ; renvoie le texte complet.
+   * Avec des outils (opts.tools + opts.onToolCall) : quand le modèle demande des appels, ils sont
+   * exécutés puis renvoyés au modèle, jusqu'à sa réponse finale (opts.maxToolRounds tours au plus).
+   */
   async stream(messages: ChatMessage[], onDelta: (text: string) => void, opts: CallOptions = {}): Promise<string> {
     const t = performance.now();
     let raw = '';
@@ -325,6 +389,8 @@ export class LLMClient {
     let api: Api | undefined;
     let body: unknown;
     let sources: WebSource[] = [];
+    const turns: ToolTurn[] = [];
+    const maxRounds = opts.tools?.length && opts.onToolCall ? (opts.maxToolRounds ?? 8) : 0;
     const push = (final = false) => {
       const clean = final ? stripCiteTags(raw) : stableText(raw);
       if (clean.startsWith(emitted) && clean.length > emitted.length) {
@@ -333,56 +399,31 @@ export class LLMClient {
       }
     };
     try {
-      const sent = await this.send(messages, opts, { stream: true });
-      api = sent.api;
-      body = sent.body;
-      if (!sent.res.body) throw new LLMError('Flux de réponse indisponible');
-      const reader = sent.res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-        for (const line of lines) {
-          const l = line.trim();
-          if (!l.startsWith('data:')) continue;
-          const payload = l.slice(5).trim();
-          if (payload === '[DONE]') continue;
-          let ev: Record<string, unknown>;
-          try {
-            ev = JSON.parse(payload);
-          } catch {
-            continue; // ligne partielle ou commentaire SSE
-          }
-          if (api === 'responses') {
-            const type = ev.type as string;
-            if (type === 'response.output_text.delta' && typeof ev.delta === 'string') {
-              raw += ev.delta;
-              push();
-              opts.onStatus?.('writing');
-            } else if (type?.startsWith('response.web_search_call')) opts.onStatus?.('searching');
-            else if (type === 'response.completed') {
-              sources = responsesSources(((ev.response as { output?: ResponsesOutput[] })?.output ?? []) as ResponsesOutput[]);
-              recordUsage(this.settings, this.model, (ev.response as { usage?: RawUsage })?.usage);
-            }
-            else if (type === 'response.failed' || type === 'error') {
-              const err = (ev.response as { error?: { message?: string } })?.error?.message ?? (ev as { message?: string }).message ?? 'Réponse interrompue par le modèle';
-              throw new LLMError(err);
-            }
-          } else {
-            const choice = (ev.choices as { delta?: { content?: string; annotations?: { url_citation?: ChatCitation }[]; provider_specific_fields?: { citations?: ChatCitation[][] } } }[])?.[0];
-            const delta = choice?.delta;
-            if (typeof delta?.content === 'string' && delta.content) {
-              raw += delta.content;
-              push();
-            }
-            if (delta) sources = dedupe([...sources, ...chatSources(delta)]);
-            if (ev.usage) recordUsage(this.settings, this.model, ev.usage as RawUsage);
-          }
+      for (let round = 0; ; round++) {
+        // Dernier tour : plus d'outils, le modèle doit conclure avec ce qu'il a
+        const last = round >= maxRounds;
+        const roundOpts = last ? { ...opts, tools: undefined } : opts;
+        const sent = await this.send(messages, roundOpts, { stream: true, turns });
+        api = sent.api;
+        body = sent.body;
+        if (!sent.res.body) throw new LLMError('Flux de réponse indisponible');
+        // Séparation lisible entre le texte d'un tour et celui du suivant
+        if (raw && !/\n\s*$/.test(raw)) raw += '\n\n';
+        const before = raw.length;
+        const calls = await this.readStream(api, sent.res.body, opts, {
+          text: (d) => {
+            raw += d;
+            push();
+          },
+          sources: (s) => (sources = dedupe([...sources, ...s])),
+        });
+        if (!calls.length || last || !opts.onToolCall) break;
+        const done: ToolTurn['calls'] = [];
+        for (const c of calls) {
+          if (opts.signal?.aborted) throw new DOMException('Interrompu', 'AbortError');
+          done.push({ ...c, output: await opts.onToolCall(c) });
         }
+        turns.push({ text: raw.slice(before).trim(), calls: done });
       }
       push(true);
       if (sources.length) opts.onSources?.(sources);
@@ -396,6 +437,90 @@ export class LLMClient {
     }
   }
 
+  /** Lit un flux SSE : texte au fil de l'eau, sources, et appels d'outils demandés (renvoyés). */
+  private async readStream(api: Api, stream: ReadableStream<Uint8Array>, opts: CallOptions, on: { text: (d: string) => void; sources: (s: WebSource[]) => void }): Promise<ToolCall[]> {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const calls: ToolCall[] = [];
+    // Chat Completions : appels reçus par morceaux, indexés
+    const partial = new Map<number, { id: string; name: string; raw: string }>();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        const l = line.trim();
+        if (!l.startsWith('data:')) continue;
+        const payload = l.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        let ev: Record<string, unknown>;
+        try {
+          ev = JSON.parse(payload);
+        } catch {
+          continue; // ligne partielle ou commentaire SSE
+        }
+        if (api === 'responses') {
+          const type = ev.type as string;
+          if (type === 'response.output_text.delta' && typeof ev.delta === 'string') {
+            on.text(ev.delta);
+            opts.onStatus?.('writing');
+          } else if (type?.startsWith('response.web_search_call')) opts.onStatus?.('searching');
+          else if (type === 'response.completed') {
+            const output = ((ev.response as { output?: ResponsesOutput[] })?.output ?? []) as (ResponsesOutput & { call_id?: string; name?: string; arguments?: string })[];
+            on.sources(responsesSources(output));
+            for (const o of output) if (o.type === 'function_call' && o.name) calls.push({ id: o.call_id || `call_${calls.length}`, name: o.name, raw: o.arguments ?? '', args: parseArgs(o.arguments ?? '') });
+            recordUsage(this.settings, this.model, (ev.response as { usage?: RawUsage })?.usage);
+          } else if (type === 'response.failed' || type === 'error') {
+            const err = (ev.response as { error?: { message?: string } })?.error?.message ?? (ev as { message?: string }).message ?? 'Réponse interrompue par le modèle';
+            throw new LLMError(err);
+          }
+        } else {
+          const choice = (ev.choices as { delta?: { content?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[]; annotations?: { url_citation?: ChatCitation }[]; provider_specific_fields?: { citations?: ChatCitation[][] } } }[])?.[0];
+          const delta = choice?.delta;
+          if (typeof delta?.content === 'string' && delta.content) on.text(delta.content);
+          for (const tc of delta?.tool_calls ?? []) {
+            const i = tc.index ?? 0;
+            const cur = partial.get(i) ?? { id: '', name: '', raw: '' };
+            if (tc.id) cur.id = tc.id;
+            if (tc.function?.name) cur.name += tc.function.name;
+            if (tc.function?.arguments) cur.raw += tc.function.arguments;
+            partial.set(i, cur);
+          }
+          if (delta) on.sources(chatSources(delta));
+          if (ev.usage) recordUsage(this.settings, this.model, ev.usage as RawUsage);
+        }
+      }
+    }
+    for (const [i, c] of [...partial].sort((a, b) => a[0] - b[0])) if (c.name) calls.push({ id: c.id || `call_${i}`, name: c.name, raw: c.raw, args: parseArgs(c.raw) });
+    return calls;
+  }
+
+  /**
+   * Collecte des données de l'utilisateur avec les outils avant une réponse structurée : relevé du
+   * modèle et résultats bruts des outils (texte vide si aucune donnée n'était nécessaire).
+   */
+  private async gather(messages: ChatMessage[], opts: CallOptions): Promise<string> {
+    const outputs: string[] = [];
+    const notes = await this.stream(
+      [...messages, { role: 'user', content: GATHER_PROMPT }],
+      () => undefined,
+      {
+        ...opts,
+        webSearch: false,
+        onToolCall: async (call) => {
+          const out = await opts.onToolCall!(call);
+          outputs.push(`[${call.name} ${call.raw || '{}'}]\n${out.slice(0, 8000)}`);
+          return out;
+        },
+      }
+    );
+    if (!outputs.length) return '';
+    return `Données de l'utilisateur rassemblées avec les outils, à utiliser telles quelles (n'invente rien au-delà) :\n${notes.trim()}\n\nRésultats des outils :\n${outputs.join('\n\n').slice(0, 30_000)}\n\nProduis maintenant la réponse demandée.`;
+  }
+
   /**
    * Réponse JSON conforme à un schéma, validée par zod.
    * En cas de JSON invalide, une relance est faite avec le message d'erreur.
@@ -406,11 +531,23 @@ export class LLMClient {
     name: string,
     opts: CallOptions & { retries?: number } = {}
   ): Promise<z.infer<S>> {
+    // Outils : collecte préalable des données (réponse libre, comme en conversation), puis réponse
+    // structurée sans outils avec ces données ; un format JSON strict pousse sinon le modèle à
+    // conclure trop tôt
+    if (opts.tools?.length && opts.onToolCall) {
+      const gathered = await this.gather(messages, opts);
+      messages = gathered ? [...messages, { role: 'user', content: gathered }] : messages;
+      opts = { ...opts, tools: undefined, onToolCall: undefined };
+    }
     const jsonSchema = z.toJSONSchema(schema) as Record<string, unknown>;
     delete jsonSchema.$schema;
     const retries = opts.retries ?? 1;
     let convo = messages.slice();
     const allSources: WebSource[] = [];
+    // Outils (connecteurs) : le modèle peut consulter des données avant de répondre
+    const maxRounds = opts.tools?.length && opts.onToolCall ? (opts.maxToolRounds ?? 6) : 0;
+    let turns: ToolTurn[] = [];
+    let rounds = 0;
 
     for (let attempt = 0; ; attempt++) {
       const t = performance.now();
@@ -418,13 +555,25 @@ export class LLMClient {
       let api: Api | undefined;
       let body: unknown;
       try {
-        const sent = await this.send(convo, opts, { schema: { name, schema: jsonSchema } });
-        api = sent.api;
-        body = sent.body;
-        const read = await LLMClient.read(sent.api, sent.res);
-        recordUsage(this.settings, this.model, (read.data as { usage?: RawUsage })?.usage);
+        let read: Awaited<ReturnType<typeof LLMClient.read>>;
+        for (;;) {
+          const roundOpts = rounds >= maxRounds ? { ...opts, tools: undefined } : opts;
+          const sent = await this.send(convo, roundOpts, { schema: { name, schema: jsonSchema }, turns });
+          api = sent.api;
+          body = sent.body;
+          read = await LLMClient.read(sent.api, sent.res);
+          recordUsage(this.settings, this.model, (read.data as { usage?: RawUsage })?.usage);
+          allSources.push(...read.sources);
+          if (!read.calls.length || rounds >= maxRounds || !opts.onToolCall) break;
+          const done: ToolTurn['calls'] = [];
+          for (const c of read.calls) {
+            if (opts.signal?.aborted) throw new DOMException('Interrompu', 'AbortError');
+            done.push({ ...c, output: await opts.onToolCall(c) });
+          }
+          turns = [...turns, { text: read.text.trim(), calls: done }];
+          rounds++;
+        }
         raw = read.text;
-        allSources.push(...read.sources);
         const parsed = schema.parse(JSON.parse(extractJson(raw)));
         if (allSources.length) opts.onSources?.(dedupe(allSources));
         log({ at: new Date().toISOString(), kind: 'structured', api, model: this.model, ms: Math.round(performance.now() - t), ok: true, request: body, response: parsed });
@@ -432,12 +581,17 @@ export class LLMClient {
       } catch (e) {
         const msg = e instanceof z.ZodError ? z.prettifyError(e) : e instanceof Error ? e.message : String(e);
         log({ at: new Date().toISOString(), kind: 'structured', api, model: this.model, ms: Math.round(performance.now() - t), ok: false, request: body, response: raw, error: msg });
+        if (e instanceof DOMException && e.name === 'AbortError') throw e;
         const recoverable = raw && (e instanceof z.ZodError || e instanceof SyntaxError);
         if (!recoverable || attempt >= retries) {
           throw new LLMError(`Réponse structurée invalide : ${msg}`);
         }
+        // Relance sans les tours d'outils : leurs résultats sont repris en texte
+        const consulted = turns.flatMap((tt) => tt.calls.map((c) => `[${c.name} ${c.raw || '{}'}]\n${c.output}`)).join('\n\n');
+        turns = [];
         convo = [
           ...messages,
+          ...(consulted ? [{ role: 'user' as const, content: `Données consultées avec les outils :\n${consulted}` }] : []),
           { role: 'assistant', content: raw },
           { role: 'user', content: `Ta réponse ne respecte pas le schéma demandé :\n${msg}\nRenvoie uniquement le JSON corrigé.` },
         ];
@@ -445,6 +599,9 @@ export class LLMClient {
     }
   }
 }
+
+const GATHER_PROMPT =
+  "Étape préalable, avant de produire la réponse demandée : rassemble avec les outils disponibles les données de l'utilisateur dont elle a besoin. Procède méthodiquement (dossier, exercice ou période, puis les données elles-mêmes) ; si un outil est refusé ou vide, essaie les autres outils qui donnent la même information. Si aucune donnée n'est nécessaire, réponds seulement « Aucune donnée nécessaire. » Sinon, termine par un relevé des données obtenues (chiffres exacts, périodes, unités) et de ce qui manque. Ne produis pas encore la réponse finale.";
 
 /** Isole l'objet ou le tableau JSON d'une réponse (au cas où le modèle ajoute du texte ou des ```). */
 function extractJson(raw: string): string {

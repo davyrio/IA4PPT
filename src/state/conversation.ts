@@ -4,6 +4,7 @@ import type { PlanDoc } from '../planner/plan';
 import { Attachment, attachmentStub } from '../llm/attachments';
 import type { WebSource } from '../llm/client';
 import type { CheckReport } from '../edit/check';
+import type { ToolUse } from '../connectors/tools';
 import { conversationForDocument, saveToHistory } from './history';
 
 export type MessageStatus = 'done' | 'streaming' | 'error' | 'stopped';
@@ -30,6 +31,8 @@ export interface Message {
   sources?: WebSource[];
   /** Recherche web en cours */
   searching?: boolean;
+  /** Outils des connecteurs consultés pour cette réponse (résultats gardés en mémoire seulement) */
+  tools?: ToolUse[];
 }
 
 export interface SlideRef {

@@ -199,6 +199,40 @@ Code : `server/mcp.ts` (client MCP « Streamable HTTP », découverte de l'authe
   60 000 caractères.
 - Vérifié avec le MCP Fulll (`https://api.inexweb.fr/fulll-mcp/mcp`) : découverte, inscription,
   connexion, 49 outils en lecture seule, appel, renouvellement du jeton.
+- **Liste des outils** gardée 5 minutes par connecteur et utilisateur (serveur et volet) : un appel
+  d'outil vérifie l'autorisation sans relire la liste (Fulll : 5 requêtes/s au plus). Vidée à
+  l'enregistrement d'un connecteur, à la déconnexion et au test de l'admin.
+
+### Côté volet
+
+Code : `src/connectors/client.ts` (identifiant de session `inexia.sid`, partagé avec
+l'administration ouverte sur le même poste ; connexion dans une boîte de dialogue Office ou une
+fenêtre du navigateur), `src/connectors/tools.ts` (outils proposés au modèle, consignes, exécution),
+`src/ui/ConnectorsMenu.tsx` (menu « + » › Connecteurs), `src/ui/ToolUses.tsx`.
+
+- Menu « + » › Connecteurs : connecteurs activés par l'admin, « Se connecter » (page de l'éditeur),
+  interrupteur « utilisé dans les conversations » (`connectorsOff` dans les réglages), déconnexion.
+  Les connecteurs utilisés apparaissent en pastilles sous la zone de saisie.
+- Conversation : les outils autorisés des connecteurs connectés sont déclarés au modèle comme
+  fonctions, nommées `<connecteur>__<outil>` ; les consignes système reçoivent la description de
+  chaque connecteur et les consignes de son serveur MCP (`instructions`). `LLMClient.stream` joue
+  la boucle : appels demandés → `POST /api/connectors/<id>/call` → résultats renvoyés au modèle, 8
+  tours au plus (API Responses : `function_call` / `function_call_output` ; Chat Completions :
+  `tool_calls` / messages `tool`).
+- Sous la réponse : outil en cours, puis « Fulll : n consultations » (titre, arguments, durée,
+  erreurs). Les résultats restent en mémoire (jamais dans le document) et sont joints au texte de
+  la réponse pour les tours suivants et pour le plan (`toolDataOf`, 8 000 caractères par résultat,
+  24 000 par réponse). Volet rechargé : le modèle est invité à rappeler l'outil.
+- Connexion expirée : le connecteur repasse « à connecter » et le modèle invite l'utilisateur à se
+  reconnecter.
+- Réponses structurées (`LLMClient.structured`) avec outils : d'abord une collecte en réponse libre
+  (boucle d'outils comme en conversation, relevé des données obtenues), puis la réponse JSON sans
+  outils, avec le relevé et les résultats bruts. Constaté avec Fulll : en un seul temps, le format
+  JSON strict pousse le modèle à conclure après un refus (Datahub 403) ; en deux temps, il passe
+  par les outils de comptabilité et trouve les soldes mensuels. Utilisée par les modifications de
+  diapositive (« @diapoN », Refaire, mises à jour d'impact). Le plan et la création des
+  diapositives n'appellent pas les outils : ils reprennent les données consultées pendant la
+  conversation.
 
 ## Graphiques et Gantt
 

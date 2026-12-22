@@ -495,6 +495,16 @@ aussi ; « Modifier… » pose la mention). La demande ne repasse pas par le pla
 est modifié dans le même modèle (titre et message corrigés seulement s'ils deviennent faux) ; une
 demande de modèle (« en frise », « sous forme de tableau ») refait la diapositive dans ce modèle.
 La conversation garde la demande et le résultat ; Régénérer refait la modification.
+La modification (et « Refaire ») peut consulter les connecteurs de l'utilisateur (Fulll…) : mêmes
+outils et consignes que dans la conversation, consultations listées sous la note.
+
+**Cohérence du plan** (diapositive créée à partir d'un plan) : après une action, le plan reprend
+le titre, le message, le modèle et le contenu de la diapositive. Après une demande « @diapoN »,
+l'IA cherche les autres diapositives du plan que la modification rend fausses ou incomplètes
+(chiffre repris, synthèse, conclusion, recommandations qui en découlent ; 5 au plus, souvent
+aucune) et les met à jour une à une, avec une consigne précise pour chacune ; la conversation
+liste les diapositives touchées et pourquoi. « Annuler » ne défait que la diapositive demandée ;
+Stop arrête la mise à jour en cours. Code : `src/edit/impact.ts`.
 Durées mesurées : changement de visuel < 1 s, raccourcir/reformuler ≈ 3 s, refaire ou changer de
 modèle ≈ 6 s.
 

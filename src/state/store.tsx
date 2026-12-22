@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { LLMClient, ChatMessage } from '../llm/client';
+import { LLMClient, ChatMessage, ConnectorTools } from '../llm/client';
 import { Attachment, recallAttachment, rememberAttachment } from '../llm/attachments';
 import { LLMSettings, loadSettings, saveSettings, isConfigured } from './settings';
 import { Conversation, Message, emptyConversation, loadConversation, newId, resumed, saveConversation } from './conversation';
@@ -21,8 +21,11 @@ import { buildPresentation, BuildProgress, deleteSlides, existingSlides, goToSli
 import { croppedBase64, Photo, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
-import { actionLabel, actionRunning, readSelectedSlide, runSlideAction, SelectedSlide, selectSlideAt, slideMention, SlideAction, undoAction, watchSelection } from '../edit/slides';
+import { actionLabel, actionRunning, ActionResult, readSelectedSlide, runSlideAction, SelectedSlide, selectSlideAt, slideIndexOfPlanSlide, slideMention, SlideAction, undoAction, watchSelection } from '../edit/slides';
+import { applySlideUpdate, planHasSlide, planImpact } from '../edit/impact';
 import { checkPresentation, fixFonts } from '../edit/check';
+import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
+import { connectorToolkit, toolDataOf, ToolUse } from '../connectors/tools';
 
 /** Dernier plan de la conversation (celui qui est modifiable). */
 export function latestPlanId(messages: Message[]): string | undefined {
@@ -58,7 +61,7 @@ function toChatMessages(history: Message[]): ChatMessage[] {
         ? m.id === latest
           ? 'Plan proposé, affiché à l\'utilisateur dans une carte modifiable (version actuelle, modifications manuelles comprises) :\n\n' + planToText(m.plan)
           : '(Ancienne version du plan, remplacée depuis.)'
-        : m.content,
+        : m.content + toolDataOf(m.tools),
       attachments: m.role === 'user' ? fullAttachments(m) : undefined,
     }));
 }
@@ -123,6 +126,14 @@ interface Store {
   checkDeck: () => Promise<void>;
   /** Applique la police de la charte aux textes signalés, puis revérifie */
   fixCheckFonts: (messageId: string) => Promise<void>;
+  /** Connecteurs proposés par l'administration (null : serveur injoignable ; undefined : en lecture) */
+  connectors: UserConnector[] | null | undefined;
+  refreshConnectors: () => Promise<void>;
+  /** Connexion de l'utilisateur (fenêtre de l'éditeur) ; renvoie un message d'erreur ou null */
+  loginConnector: (id: string) => Promise<string | null>;
+  logoutConnector: (id: string) => Promise<void>;
+  /** Utiliser ou non un connecteur dans les conversations */
+  toggleConnector: (id: string) => void;
 }
 
 export interface SlideTask {
@@ -145,6 +156,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [view, setView] = useState<View>(() => (location.hash.startsWith('#admin') ? 'admin' : isConfigured(loadSettings()) ? 'chat' : 'settings'));
   const [conversation, setConversation] = useState<Conversation>(loadConversation);
   const [busy, setBusy] = useState(false);
+  const [connectors, setConnectors] = useState<UserConnector[] | null | undefined>(undefined);
   const [template, setTemplate] = useState<TemplateState>({ status: 'loading' });
   const [reviewing, setReviewing] = useState(false);
   const [building, setBuilding] = useState<Store['building']>(null);
@@ -304,6 +316,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [settings, profile]
   );
 
+  const markLoggedOut = useCallback((id: string) => setConnectors((cs) => cs?.map((c) => (c.id === id ? { ...c, connected: false } : c))), []);
+
+  /**
+   * Outils des connecteurs pour une rédaction hors conversation (modification de diapositive) ;
+   * chaque consultation est notée dans `uses`.
+   */
+  const slideTools = useCallback(
+    async (uses: ToolUse[], signal?: AbortSignal): Promise<ConnectorTools | undefined> => {
+      const active = (connectors ?? []).filter((c) => !settings.connectorsOff.includes(c.id));
+      const kit = await connectorToolkit(active, markLoggedOut).catch(() => null);
+      if (!kit) return undefined;
+      return {
+        specs: kit.specs,
+        prompt: kit.prompt,
+        onToolCall: async (call) => {
+          uses.push(kit.describe(call));
+          const r = await kit.run(call, signal);
+          uses[uses.findIndex((u) => u.id === call.id)] = r.use;
+          return r.output;
+        },
+      };
+    },
+    [connectors, settings.connectorsOff, markLoggedOut]
+  );
+  /** Dernière action sur une diapositive : résultat, consultations, conversation du plan concerné */
+  const lastSlideResult = useRef<{ r: ActionResult; uses: ToolUse[]; hostId?: string } | null>(null);
+
   /** Lance la réponse de l'assistant à partir de l'historique donné. */
   const respond = useCallback(
     async (history: Message[]) => {
@@ -315,7 +354,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const controller = new AbortController();
       abortRef.current = controller;
 
-      const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(template) }, ...toChatMessages(history)];
+      // Connecteurs de l'utilisateur : outils proposés au modèle, appelés via le serveur InexIA
+      const active = (connectors ?? []).filter((c) => !settings.connectorsOff.includes(c.id));
+      const kit = await connectorToolkit(active, markLoggedOut).catch(() => null);
+      const uses: ToolUse[] = [];
+      const setUses = () => patchMessage(answer.id, { tools: uses.slice() });
+
+      const system = systemPrompt(template) + (kit?.prompt ? `\n\n${kit.prompt}` : '');
+      const messages: ChatMessage[] = [{ role: 'system', content: system }, ...toChatMessages(history)];
 
       let full = '';
       let wantsPlan = false;
@@ -337,6 +383,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }
             },
             onSources: (sources) => patchMessage(answer.id, { sources }),
+            ...(kit?.specs.length
+              ? {
+                  tools: kit.specs,
+                  onToolCall: async (call) => {
+                    uses.push(kit.describe(call));
+                    setUses();
+                    const r = await kit.run(call, controller.signal);
+                    uses[uses.findIndex((u) => u.id === call.id)] = r.use;
+                    setUses();
+                    return r.output;
+                  },
+                }
+              : {}),
           }
         );
         wantsPlan = !controller.signal.aborted && full.includes(PLAN_MARKER);
@@ -349,7 +408,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       if (wantsPlan) await runPlan([...history, { ...answer, content: full.replace(PLAN_MARKER, '').trim(), status: 'done' }]);
     },
-    [settings, template, runPlan]
+    [settings, template, runPlan, connectors, markLoggedOut]
   );
 
   const regeneratePlan = useCallback(async () => {
@@ -561,16 +620,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setBusy(true);
       setSlideTask({ running: true, label: actionRunning(action), slideId: selected.id });
       let ok = false;
+      lastSlideResult.current = null;
       try {
         const host = conversation.messages.find((m) => m.plan?.sections.some((s) => s.slides.some((x) => x.id === selected.planSlideId)));
+        // Modification ou nouvelle rédaction : l'IA peut consulter les connecteurs
+        const uses: ToolUse[] = [];
+        const tools = action.type === 'instruct' || action.type === 'regenerate' ? await slideTools(uses, controller.signal) : undefined;
         const r = await runSlideAction(selected, action, {
           settings,
           profile: template.profile,
           plan: host?.plan,
-          brief: transcriptOf(conversation.messages).slice(-4000),
+          brief: transcriptOf(conversation.messages).slice(-12000),
           attachments: conversationAttachments(conversation.messages),
           signal: controller.signal,
+          tools,
         });
+        // Le plan suit la diapositive (titre, message, modèle, contenu)
+        const upd = r.updated;
+        if (upd && host?.plan && planHasSlide(host.plan, upd.planSlideId)) patchMessage(host.id, (m) => (m.plan ? { plan: applySlideUpdate(m.plan, upd) } : {}));
+        lastSlideResult.current = { r, uses, hostId: host?.plan ? host.id : undefined };
         setSlideTask({ running: false, label: actionLabel(action), slideId: r.slideId, undo: r.undo, note: r.note });
         ok = true;
       } catch (e) {
@@ -583,7 +651,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       return ok;
     },
-    [current, busy, template, configured, conversation.messages, settings, refreshSelection]
+    [current, busy, template, configured, conversation.messages, settings, refreshSelection, slideTools]
   );
 
   // Modification d'une diapositive demandée dans la conversation (« @diapo5 … »)
@@ -598,9 +666,82 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!target) return add(userMsg, note(`La présentation n'a pas de diapositive ${index}.`, true));
       add(userMsg);
       const ok = await slideAction({ type: 'instruct', text: request }, target);
-      add(note(ok ? `Diapositive ${index} modifiée (bouton « Annuler » sous la conversation pour revenir en arrière).` : `La diapositive ${index} n'a pas pu être modifiée : voir le message sous la conversation.`, !ok));
+      const res = lastSlideResult.current;
+      const host = res?.hostId ? conversation.messages.find((m) => m.id === res.hostId) : undefined;
+      const upd = res?.r.updated;
+      const followsPlan = ok && !!upd && !!host?.plan && planHasSlide(host.plan, upd.planSlideId);
+      const done = note(
+        ok
+          ? `Diapositive ${index} modifiée${followsPlan ? ', plan mis à jour' : ''} (bouton « Annuler » sous la conversation pour revenir en arrière).`
+          : `La diapositive ${index} n'a pas pu être modifiée : voir le message sous la conversation.`,
+        !ok
+      );
+      add(res?.uses.length ? { ...done, tools: res.uses } : done);
+      if (!followsPlan || !upd || !host?.plan || !profile) return;
+
+      // Cohérence : autres diapositives du plan touchées par la modification, mises à jour une à une
+      let plan = applySlideUpdate(host.plan, upd);
+      const id = newId();
+      const lines: string[] = [];
+      const allUses: ToolUse[] = [];
+      const show = (status: Message['status'], text: string) => patchMessage(id, { status, content: [text, ...lines].filter(Boolean).join('\n'), tools: allUses.length ? allUses.slice() : undefined });
+      setConversation((c) => ({ ...c, messages: [...c.messages, { id, role: 'assistant', content: 'Recherche de l\'impact sur le reste du plan…', createdAt: new Date().toISOString(), status: 'streaming' }] }));
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setBusy(true);
+      try {
+        const impacts = await planImpact({ settings, plan, update: upd, request, signal: controller.signal });
+        if (!impacts.length) {
+          show('done', 'Aucune autre diapositive du plan n\'est concernée par cette modification.');
+          return;
+        }
+        const head = `${impacts.length} autre${impacts.length > 1 ? 's' : ''} diapositive${impacts.length > 1 ? 's' : ''} concernée${impacts.length > 1 ? 's' : ''} :`;
+        for (const [k, imp] of impacts.entries()) {
+          if (controller.signal.aborted) break;
+          show('streaming', `${head} mise à jour ${k + 1}/${impacts.length}…`);
+          const at = await slideIndexOfPlanSlide(imp.planSlideId, target.buildId).catch(() => undefined);
+          const sel = at ? await selectSlideAt(at).catch(() => undefined) : undefined;
+          if (!sel?.inexia) {
+            lines.push(`- « ${imp.title} » : ${imp.reason} — diapositive introuvable dans la présentation, à revoir à la main.`);
+            continue;
+          }
+          try {
+            const uses: ToolUse[] = [];
+            const tools = await slideTools(uses, controller.signal);
+            const r = await runSlideAction(sel, { type: 'instruct', text: imp.instruction }, {
+              settings,
+              profile: profile,
+              plan,
+              brief: transcriptOf(conversation.messages).slice(-12000),
+              attachments: conversationAttachments(conversation.messages),
+              signal: controller.signal,
+              tools,
+            });
+            allUses.push(...uses);
+            if (r.updated) {
+              const u = r.updated;
+              plan = applySlideUpdate(plan, u);
+              patchMessage(host.id, (m) => (m.plan ? { plan: applySlideUpdate(m.plan, u) } : {}));
+            }
+            lines.push(`- Diapositive ${sel.index} « ${imp.title} » : ${imp.reason} — mise à jour.`);
+          } catch (e) {
+            if (controller.signal.aborted) break;
+            lines.push(`- Diapositive ${sel.index} « ${imp.title} » : ${imp.reason} — échec (${e instanceof Error ? e.message : String(e)}).`);
+          }
+        }
+        show(controller.signal.aborted ? 'stopped' : 'done', controller.signal.aborted ? `${head} mise à jour arrêtée.` : `${head}`);
+      } catch (e) {
+        if (controller.signal.aborted) show('stopped', 'Recherche de l\'impact arrêtée.');
+        else patchMessage(id, { status: 'error', content: '', error: `Impact sur le plan non vérifié : ${e instanceof Error ? e.message : String(e)}` });
+      } finally {
+        abortRef.current = null;
+        setBusy(false);
+        // Retour sur la diapositive modifiée par l'utilisateur
+        await selectSlideAt(index).catch(() => undefined);
+        refreshSelection();
+      }
     },
-    [inDocument, slideAction]
+    [inDocument, slideAction, conversation.messages, profile, settings, slideTools, refreshSelection]
   );
   useEffect(() => {
     slideEditRef.current = editSlideFromChat;
@@ -653,9 +794,47 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [conversation.messages, busy, template]
   );
 
+  const refreshConnectors = useCallback(async () => {
+    try {
+      setConnectors(await listUserConnectors());
+    } catch {
+      setConnectors(null);
+    }
+  }, []);
+  useEffect(() => {
+    refreshConnectors();
+  }, [refreshConnectors]);
+  const loginConnector = useCallback(
+    async (id: string) => {
+      try {
+        await connectorLogin(id);
+        await refreshConnectors();
+        return null;
+      } catch (e) {
+        await refreshConnectors();
+        return e instanceof Error ? e.message : String(e);
+      }
+    },
+    [refreshConnectors]
+  );
+  const logoutConnector = useCallback(
+    async (id: string) => {
+      await connectorLogout(id).catch(() => undefined);
+      await refreshConnectors();
+    },
+    [refreshConnectors]
+  );
+  const toggleConnector = useCallback(
+    (id: string) => {
+      const off = settings.connectorsOff.includes(id) ? settings.connectorsOff.filter((x) => x !== id) : [...settings.connectorsOff, id];
+      updateSettings({ ...settings, connectorsOff: off });
+    },
+    [settings, updateSettings]
+  );
+
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

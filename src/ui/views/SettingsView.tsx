@@ -196,26 +196,6 @@ export default function SettingsView() {
         </div>
       </section>
 
-      <section className="mt-6 space-y-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-500">Connecteurs</h2>
-        {draft.connectors.length ? (
-          <ul className="space-y-1 text-xs">
-            {draft.connectors.map((c) => (
-              <li key={c.id} className="flex items-center gap-2">
-                <input type="checkbox" checked={c.enabled} onChange={(e) => setDraft({ ...draft, connectors: draft.connectors.map((x) => (x.id === c.id ? { ...x, enabled: e.target.checked } : x)) })} />
-                <span className="font-medium">{c.name}</span>
-                <span className="truncate text-ink-400">{c.kind.toUpperCase()} · {c.url}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-[11px] text-ink-500 dark:text-ink-400">
-            Bientôt : connecteurs API ou MCP vers vos outils (CRM, comptabilité, documentation), appelés par le modèle pendant la conversation et la
-            rédaction.
-          </p>
-        )}
-      </section>
-
       <section className="mt-6 space-y-4">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-500">Images libres de droits</h2>
         <p className="text-[11px] text-ink-500 dark:text-ink-400">

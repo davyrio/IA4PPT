@@ -150,6 +150,7 @@ export function saveConnector(input: ConnectorInput, admin: string): ConnectorDe
     dropConnector(id);
   }
   writeConnectors({ version: cfg.version + 1, updatedAt: new Date().toISOString(), updatedBy: admin, connectors: prev ? cfg.connectors.map((c) => (c.id === id ? next : c)) : [...cfg.connectors, next] });
+  forgetTools(id);
   return next;
 }
 
@@ -161,6 +162,7 @@ export function removeConnector(id: string, admin: string) {
   saveSecret(id, null);
   dropConnector(id);
   forgetSessions(c.url);
+  forgetTools(id);
 }
 
 /** Inscription de l'application auprès du serveur d'autorisation (enregistrement dynamique, RFC 7591). */
@@ -285,6 +287,7 @@ export async function finishLogin(q: URLSearchParams): Promise<{ connector: stri
 export function logout(c: ConnectorDef, sid: string) {
   dropToken(sid, c.id);
   forgetSessions(`${c.url}|${sid}`);
+  toolCache.delete(toolKey(c, sid));
 }
 
 /** Jeton d'accès valide de l'utilisateur (renouvelé s'il expire dans la minute). */
@@ -346,8 +349,26 @@ async function withAccess<T>(c: ConnectorDef, sid: string | undefined, fn: (head
 /** Outil autorisé : liste de l'admin, ou à défaut les outils annoncés en lecture seule. */
 export const toolAllowed = (c: ConnectorDef, t: McpTool) => (c.allowedTools ? c.allowedTools.includes(t.name) : t.annotations?.readOnlyHint === true);
 
-export async function tools(c: ConnectorDef, sid: string | undefined, all = false): Promise<(McpTool & { allowed: boolean })[]> {
-  const list = await withAccess(c, sid, (h, k) => listTools(c.url, h, k));
+/**
+ * Liste des outils gardée 5 minutes par connecteur et utilisateur : chaque appel d'outil vérifie
+ * l'autorisation sur cette liste sans la relire (les éditeurs limitent le nombre de requêtes).
+ */
+const TOOLS_TTL = 5 * 60_000;
+const toolCache = new Map<string, { at: number; list: McpTool[] }>();
+const toolKey = (c: ConnectorDef, sid: string | undefined) => `${c.id}|${c.url}|${c.auth.mode === 'oauth' ? (sid ?? '') : ''}`;
+export const forgetTools = (id: string) => {
+  for (const k of toolCache.keys()) if (k.startsWith(`${id}|`)) toolCache.delete(k);
+};
+
+export async function tools(c: ConnectorDef, sid: string | undefined, all = false, fresh = false): Promise<(McpTool & { allowed: boolean })[]> {
+  const key = toolKey(c, sid);
+  const hit = toolCache.get(key);
+  let list: McpTool[];
+  if (hit && !fresh && Date.now() - hit.at < TOOLS_TTL) list = hit.list;
+  else {
+    list = await withAccess(c, sid, (h, k) => listTools(c.url, h, k));
+    toolCache.set(key, { at: Date.now(), list });
+  }
   return list.map((t) => ({ ...t, allowed: toolAllowed(c, t) })).filter((t) => all || t.allowed);
 }
 
@@ -367,7 +388,7 @@ export async function testConnector(c: ConnectorDef, sid: string | undefined) {
     if (e instanceof McpAuthError) throw new HttpError(401, `Connexion à ${c.name} refusée : reconnectez-vous.`, { needsLogin: true });
     throw e;
   });
-  const list = await tools(c, sid, true);
+  const list = await tools(c, sid, true, true);
   return { server: info, tools: list };
 }
 
@@ -385,6 +406,8 @@ export function userConnectors(sid: string | undefined) {
         connected: c.auth.mode !== 'oauth' || !!t,
         connectedAt: t?.connectedAt,
         loginHost: c.auth.mode === 'oauth' && c.auth.authorizationEndpoint ? new URL(c.auth.authorizationEndpoint).host : undefined,
+        /** Consignes du serveur MCP (vocabulaire, choix des outils, limites), transmises à l'IA */
+        instructions: c.server?.instructions?.slice(0, 12_000),
       };
     });
 }

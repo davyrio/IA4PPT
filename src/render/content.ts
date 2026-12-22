@@ -1,4 +1,5 @@
 import { LLMClient, WebSource } from '../llm/client';
+import { ConnectorTools, toolOptions } from '../llm/client';
 import { Attachment } from '../llm/attachments';
 import { LLMSettings } from '../state/settings';
 import { patternLabel, PATTERNS } from '../planner/catalog';
@@ -43,6 +44,8 @@ export async function writeSlideContent(opts: {
   attachments?: Attachment[];
   signal?: AbortSignal;
   onSources?: (s: WebSource[]) => void;
+  /** Outils des connecteurs (données de l'utilisateur) et leurs consignes */
+  tools?: ConnectorTools;
 }): Promise<AnySpec> {
   const files = opts.attachments?.length && opts.attachments.reduce((n, a) => n + (a.dataUrl?.length ?? a.text?.length ?? 0), 0) <= FILES_PER_SLIDE_MAX ? opts.attachments : undefined;
   const { plan, slide } = opts;
@@ -64,12 +67,12 @@ export async function writeSlideContent(opts: {
   const client = new LLMClient(opts.settings);
   const spec = await client.structured(
     [
-      { role: 'system', content: SYSTEM },
+      { role: 'system', content: opts.tools?.prompt ? `${SYSTEM}\n\n${opts.tools.prompt}` : SYSTEM },
       { role: 'user', content: user, attachments: files },
     ],
     SPEC_SCHEMAS[pattern],
     `diapositive_${pattern}`,
-    { signal: opts.signal, webSearch: opts.settings.webSearch, onSources: opts.onSources }
+    { signal: opts.signal, webSearch: opts.settings.webSearch, onSources: opts.onSources, ...toolOptions(opts.tools) }
   );
   return normalise({ pattern, spec } as AnySpec);
 }

@@ -1,3 +1,4 @@
+import { sessionId } from '../connectors/client';
 /** Appels à l'API d'administration du serveur (jeton de session gardé pour l'onglet). */
 const TOKEN = 'inexia.admin.token';
 
@@ -202,17 +203,7 @@ export interface ConnectorInput {
 }
 
 /** Identifiant de session de l'admin pour ses propres connexions aux connecteurs (test). */
-export function adminSid(): string {
-  const k = 'inexia.admin.sid';
-  let v = localStorage.getItem(k);
-  if (!v || !/^[a-f0-9]{64}$/.test(v)) {
-    const b = new Uint8Array(32);
-    crypto.getRandomValues(b);
-    v = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
-    localStorage.setItem(k, v);
-  }
-  return v;
-}
+export const adminSid = sessionId;
 const asMe = () => ({ 'X-Inexia-Session': adminSid() });
 const cpath = (id: string, part = '') => `connectors/${encodeURIComponent(id)}${part ? `/${part}` : ''}`;
 

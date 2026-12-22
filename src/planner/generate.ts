@@ -1,4 +1,5 @@
 import { LLMClient, WebSource } from '../llm/client';
+import { toolDataOf } from '../connectors/tools';
 import { Attachment } from '../llm/attachments';
 import { LLMSettings } from '../state/settings';
 import { Message } from '../state/conversation';
@@ -15,7 +16,7 @@ export function transcriptOf(messages: Message[]): string {
   return messages
     .filter((m) => m.kind !== 'plan' && m.status !== 'error' && m.content.trim())
     .slice(-TRANSCRIPT_MESSAGES)
-    .map((m) => `${m.role === 'user' ? 'Utilisateur' : 'InexIA'} : ${m.content.replace(PLAN_MARKER, '').trim()}`)
+    .map((m) => `${m.role === 'user' ? 'Utilisateur' : 'InexIA'} : ${m.content.replace(PLAN_MARKER, '').trim()}${toolDataOf(m.tools)}`)
     .join('\n\n');
 }
 

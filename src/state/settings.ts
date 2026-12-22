@@ -1,5 +1,3 @@
-import type { ConnectorConfig } from '../connectors/registry';
-
 export interface LLMSettings {
   endpoint: string;
   apiKey: string;
@@ -15,8 +13,8 @@ export interface LLMSettings {
   directBuild: boolean;
   /** Visuels de la trame graphique (frises, pyramide, SWOT…) à la place des mises en page composées */
   visuals: boolean;
-  /** Connecteurs API ou MCP (préparation, voir connectors/registry) */
-  connectors: ConnectorConfig[];
+  /** Connecteurs (réglés dans l'administration) que l'utilisateur a mis de côté pour ses conversations */
+  connectorsOff: string[];
 }
 
 const STORAGE_KEY = 'llm_settings';
@@ -31,14 +29,17 @@ export const DEFAULT_SETTINGS: LLMSettings = {
   webSearch: false,
   directBuild: false,
   visuals: true,
-  connectors: [],
+  connectorsOff: [],
 };
 
 export function loadSettings(): LLMSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      // « connectors » : anciens connecteurs réglés sur le poste, remplacés par ceux de l'administration
+      const { connectors: _old, ...saved } = JSON.parse(raw);
+      void _old;
+      return { ...DEFAULT_SETTINGS, ...saved };
     }
   } catch {
     // réglages corrompus : on repart des valeurs par défaut

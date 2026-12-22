@@ -367,7 +367,7 @@ export function fillVisual(v: Visual, s: AnySpec, area: Rect): { xml: string; bo
   // Le groupe réduit les formes mais pas les corps de texte : on les réduit d'autant
   for (const el of Array.from(root.getElementsByTagName('*'))) {
     const sz = el.getAttribute('sz');
-    if (sz && el.namespaceURI === NS_A && /RPr$/.test(el.localName)) el.setAttribute('sz', String(Math.max(700, Math.round(Number(sz) * Math.min(1, scale)))));
+    if (sz && el.namespaceURI === NS_A && /^(rPr|defRPr|endParaRPr)$/.test(el.localName)) el.setAttribute('sz', String(Math.max(700, Math.round(Number(sz) * Math.min(1, scale)))));
   }
 
   // Jetons remplacés, forme par forme ; réduction du corps si le texte est long, la même pour

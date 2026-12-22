@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Check, Loader2, Minimize2, PenLine, RotateCcw, Shapes, Square, Undo2, X } from 'lucide-react';
+import { AlertCircle, Check, Loader2, MessageSquarePlus, Minimize2, PenLine, RotateCcw, Shapes, Square, Undo2, X } from 'lucide-react';
+import { visualChoices } from '../edit/slides';
+import { thumbUrl } from '../state/library';
 import { useStore } from '../state/store';
 import { availablePatterns, patternLabel, PatternId } from '../planner/catalog';
 import PatternThumb from './PatternThumb';
@@ -10,8 +12,17 @@ import PatternThumb from './PatternThumb';
  */
 export default function SlideBar() {
   const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide } = useStore();
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
+  const [choices, setChoices] = useState<{ id: string; label: string }[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  // Visuels qui conviennent au contenu : lus à l'ouverture du choix
+  useEffect(() => {
+    if (picking !== 'visual' || !selected || template.status !== 'ready') return;
+    setChoices(null);
+    visualChoices(selected, template.profile)
+      .then(setChoices)
+      .catch(() => setChoices([]));
+  }, [picking, selected, template]);
   // Menu des modèles : fermé au clic en dehors et par Échap
   useEffect(() => {
     if (!picking) return;
@@ -84,12 +95,12 @@ export default function SlideBar() {
             <button className={btn} disabled={busy} onClick={() => slideAction({ type: 'regenerate' })} title="Rédiger à nouveau le contenu de cette diapositive">
               <RotateCcw className="h-3 w-3" /> Refaire
             </button>
-            <button className={btn} disabled={busy} onClick={() => setPicking(!picking)} title="Présenter ce contenu avec un autre modèle" aria-expanded={picking}>
+            <button className={btn} disabled={busy} onClick={() => setPicking(picking === 'pattern' ? false : 'pattern')} title="Présenter ce contenu avec un autre modèle" aria-expanded={picking === 'pattern'}>
               <Shapes className="h-3 w-3" /> Modèle
             </button>
             {s.spec && (
-              <button className={btn} disabled={busy} onClick={() => slideAction({ type: 'visual' })} title="Autre visuel de la trame graphique pour le même contenu">
-                <Shapes className="h-3 w-3" /> Autre visuel
+              <button className={btn} disabled={busy} onClick={() => setPicking(picking === 'visual' ? false : 'visual')} title="Choisir le visuel de la trame graphique pour le même contenu" aria-expanded={picking === 'visual'}>
+                <Shapes className="h-3 w-3" /> Visuel
               </button>
             )}
           </>
@@ -100,8 +111,51 @@ export default function SlideBar() {
         <button className={btn} disabled={busy || (s.inexia && !s.spec)} onClick={() => slideAction({ type: 'reword' })} title="Reformuler les textes, plus clairs et plus percutants">
           <PenLine className="h-3 w-3" /> Reformuler
         </button>
+        <button
+          className={btn}
+          disabled={busy || (s.inexia && !s.spec)}
+          onClick={() => window.dispatchEvent(new CustomEvent('inexia:compose', { detail: `@diapo${s.index} ` }))}
+          title="Écrire une demande de modification de cette diapositive (« @diapo… » dans la zone de saisie)"
+        >
+          <MessageSquarePlus className="h-3 w-3" /> Modifier…
+        </button>
       </div>
-      {picking && (
+      {picking === 'visual' && (
+        <div className="absolute bottom-full left-0 z-20 mb-1 max-h-80 w-[19rem] max-w-full overflow-y-auto rounded-xl border border-ink-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-900">
+          <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400">Visuel de cette diapositive</p>
+          {!choices && (
+            <p className="flex items-center gap-1.5 px-1 py-2 text-[11px] text-ink-500">
+              <Loader2 className="h-3 w-3 animate-spin" /> Recherche des visuels qui conviennent…
+            </p>
+          )}
+          {choices && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {[{ id: 'none', label: 'Sans visuel (mise en page InexIA)' }, ...choices].map((v) => {
+                const current = v.id === 'none' ? !s.visual : s.visual === v.id;
+                return (
+                  <button
+                    key={v.id}
+                    title={v.label}
+                    disabled={current}
+                    className={`flex flex-col items-center gap-0.5 rounded-lg border p-1 text-[10px] leading-tight text-ink-600 hover:bg-ink-50 dark:text-ink-300 dark:hover:bg-ink-800 ${current ? 'border-brand-500' : 'border-ink-100 dark:border-ink-800'}`}
+                    onClick={() => {
+                      setPicking(false);
+                      slideAction({ type: 'visual', visual: v.id });
+                    }}
+                  >
+                    <span className="flex h-14 w-full items-center justify-center rounded bg-white">
+                      {v.id === 'none' ? <PatternThumb id={s.pattern as PatternId} className="h-10 w-20" /> : <img src={thumbUrl(v.id)} alt="" className="max-h-14 max-w-full object-contain" />}
+                    </span>
+                    <span className="w-full truncate text-center">{current ? `${v.label} (actuel)` : v.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {choices?.length === 0 && <p className="px-1 pt-1.5 text-[10.5px] text-ink-500">Aucun visuel de la trame ne convient à ce contenu (nombre d'éléments, longueur des textes). « Raccourcir » ou « Modèle » peuvent en ouvrir.</p>}
+        </div>
+      )}
+      {picking === 'pattern' && (
         <div className="absolute bottom-full left-0 z-20 mb-1 max-h-72 w-[17.5rem] max-w-full overflow-y-auto rounded-xl border border-ink-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-900">
           <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400">Présenter ce contenu en</p>
           <div className="grid grid-cols-3 gap-1">

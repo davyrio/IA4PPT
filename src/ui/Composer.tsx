@@ -6,6 +6,7 @@ import { useStore } from '../state/store';
 import { ACCEPT, Attachment, MAX_TOTAL_BYTES, readAttachment } from '../llm/attachments';
 import { connectorSummaries } from '../connectors/registry';
 import AttachmentChip from './AttachmentChip';
+import { slideTitles } from '../edit/slides';
 
 interface Pending {
   key: string;
@@ -24,6 +25,39 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const inDocument = template.status === 'ready' && template.source === 'document';
+  // Mention « @diapoN » : liste des diapositives quand le texte se termine par « @… » sans numéro
+  const mentionOpen = inDocument && /(^|\s)@(?:d(?:i(?:a(?:p(?:o(?:s(?:i(?:t(?:i(?:v(?:e)?)?)?)?)?)?)?)?)?)?|s(?:l(?:i(?:d(?:e)?)?)?)?)?$/i.test(text);
+  const [slides, setSlides] = useState<{ index: number; title: string }[] | null>(null);
+  useEffect(() => {
+    if (!mentionOpen) return;
+    slideTitles()
+      .then(setSlides)
+      .catch(() => setSlides([]));
+  }, [mentionOpen]);
+  const mention = (n: number) => {
+    const t = text.replace(/@\w*$/, `@diapo${n} `);
+    setText(t);
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(t.length, t.length);
+    });
+  };
+
+  // « Modifier… » dans la barre de diapositive : la mention est posée dans la zone de saisie
+  useEffect(() => {
+    const onCompose = (e: Event) => {
+      const t = String((e as CustomEvent).detail ?? '');
+      setText((cur) => (cur.trim() ? `${t}${cur.replace(/^@\S+\s*/, '')}` : t));
+      requestAnimationFrame(() => {
+        const el = ref.current;
+        el?.focus();
+        el?.setSelectionRange(el.value.length, el.value.length);
+      });
+    };
+    window.addEventListener('inexia:compose', onCompose);
+    return () => window.removeEventListener('inexia:compose', onCompose);
+  }, []);
 
   // Suggestion choisie dans l'écran d'accueil
   useEffect(() => {
@@ -87,6 +121,10 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionOpen && e.key === 'Escape') {
+      setText((t) => t.replace(/@\w*$/, ''));
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       submit();
@@ -121,6 +159,25 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
           dragging ? 'border-brand-500 ring-2 ring-brand-500/20' : 'border-ink-200 focus-within:border-ink-300 dark:border-ink-700'
         }`}
       >
+        {mentionOpen && (
+          <div className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-full overflow-y-auto rounded-xl border border-ink-200 bg-white p-1 text-[12px] shadow-lg dark:border-ink-700 dark:bg-ink-900">
+            <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400">Modifier la diapositive…</p>
+            {!slides && <p className="px-2 py-1.5 text-ink-500">Lecture des diapositives…</p>}
+            {slides?.map((s) => (
+              <button
+                key={s.index}
+                className="flex w-full items-baseline gap-2 rounded-lg px-2 py-1 text-left hover:bg-ink-50 dark:hover:bg-ink-800"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  mention(s.index);
+                }}
+              >
+                <span className="w-6 shrink-0 text-right tabular-nums text-ink-400">{s.index}</span>
+                <span className="truncate text-ink-800 dark:text-ink-100">{s.title || 'Sans titre'}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {files.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-2.5 pt-2.5">
             {files.map((f) => (
@@ -135,7 +192,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
           onKeyDown={onKey}
           onPaste={onPaste}
           rows={1}
-          placeholder={dragging ? 'Déposez vos fichiers ici' : 'Décrivez la présentation à créer…'}
+          placeholder={dragging ? 'Déposez vos fichiers ici' : inDocument ? 'Décrivez la présentation à créer… (@ pour modifier une diapositive)' : 'Décrivez la présentation à créer…'}
           className="block w-full resize-none bg-transparent px-3.5 pt-3 text-sm leading-relaxed text-ink-900 placeholder:text-ink-400 focus:outline-none dark:text-ink-100"
         />
         <div className="flex items-center gap-1 px-2 pb-2 pt-1">

@@ -3,7 +3,7 @@ import { LLMClient } from '../llm/client';
 import type { Attachment } from '../llm/attachments';
 import { LLMSettings, hasImageKeys } from '../state/settings';
 import { TemplateProfile } from '../template/profile';
-import { PatternId, patternLabel } from '../planner/catalog';
+import { availablePatterns, PatternId, patternLabel, PATTERNS } from '../planner/catalog';
 import { PlanDoc, PlanSlide } from '../planner/plan';
 import { contentItem } from '../render/deck';
 import { writeSlideContent } from '../render/content';
@@ -112,10 +112,54 @@ export function watchSelection(onChange: () => void): () => void {
   };
 }
 
-export type SlideAction = { type: 'regenerate' } | { type: 'pattern'; pattern: PatternId } | { type: 'visual' } | { type: 'shorten' } | { type: 'reword' };
+export type SlideAction =
+  | { type: 'regenerate' }
+  | { type: 'pattern'; pattern: PatternId }
+  /** visual : identifiant choisi ; « none » : dessin par le code ; absent : visuel suivant */
+  | { type: 'visual'; visual?: string }
+  | { type: 'shorten' }
+  | { type: 'reword' }
+  /** Modification demandée par l'utilisateur (« @diapo5 … ») */
+  | { type: 'instruct'; text: string };
 
 export const actionLabel = (a: SlideAction) =>
-  a.type === 'regenerate' ? 'Diapositive refaite' : a.type === 'pattern' ? `Modèle « ${patternLabel(a.pattern)} » appliqué` : a.type === 'visual' ? 'Autre visuel appliqué' : a.type === 'shorten' ? 'Textes raccourcis' : 'Textes reformulés';
+  a.type === 'regenerate'
+    ? 'Diapositive refaite'
+    : a.type === 'pattern'
+      ? `Modèle « ${patternLabel(a.pattern)} » appliqué`
+      : a.type === 'visual'
+        ? a.visual === 'none'
+          ? 'Dessin sans visuel de la trame'
+          : 'Visuel appliqué'
+        : a.type === 'shorten'
+          ? 'Textes raccourcis'
+          : a.type === 'reword'
+            ? 'Textes reformulés'
+            : 'Modification appliquée';
+
+export const actionRunning = (a: SlideAction) =>
+  a.type === 'regenerate' ? 'Rédaction de la diapositive…' : a.type === 'pattern' ? 'Changement de modèle…' : a.type === 'visual' ? 'Changement de visuel…' : a.type === 'shorten' ? 'Raccourcissement des textes…' : a.type === 'reword' ? 'Reformulation des textes…' : 'Modification de la diapositive…';
+
+/** Modèle demandé dans une consigne (« en frise », « sous forme de tableau »), s'il diffère. */
+export function patternAsked(text: string, profile: TemplateProfile, current?: PatternId): PatternId | undefined {
+  const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const t = norm(text);
+  const ok = new Set(availablePatterns(profile).map((p) => p.id));
+  for (const p of PATTERNS) {
+    if (!ok.has(p.id) || p.id === current) continue;
+    const l = norm(p.label).replace(/^(matrice|liste a) /, '').replace(/s$/, '');
+    if (new RegExp(`\\b(en|sous forme d[e']|transforme[rz]? en|passe[rz]? en|format) (une? |des )?${l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}s?\\b`).test(t)) return p.id;
+  }
+  return undefined;
+}
+
+/** Visuels de la trame qui conviennent au contenu de la diapositive (pour le choix en vignettes). */
+export async function visualChoices(sel: SelectedSlide, profile: TemplateProfile): Promise<{ id: string; label: string }[]> {
+  if (!sel.spec) return [];
+  const lib = await loadVisuals().catch(() => undefined);
+  if (!lib) return [];
+  return visualsFor(lib, sel.spec, reserve(profile.contentArea, takeawayOf(sel.spec))).map((v) => ({ id: v.id, label: v.label }));
+}
 
 export interface ActionContext {
   settings: LLMSettings;
@@ -196,6 +240,34 @@ const REWRITE = {
     'Reformule chaque texte pour qu\'il soit plus clair et plus percutant (style de consultant : phrases courtes, verbes d\'action), sans changer le sens, les chiffres ni le nombre d\'éléments, et sans l\'allonger.',
 };
 
+/** Contenu modifié selon la demande de l'utilisateur : même modèle ; titre et message modifiables. */
+async function instructSpec(sel: SelectedSlide, meta: SlideMeta, text: string, ctx: ActionContext): Promise<{ spec: AnySpec; title: string; message: string }> {
+  const spec = sel.spec!;
+  const schema = z.object({ title: z.string(), message: z.string(), content: SPEC_SCHEMAS[spec.pattern] });
+  const out = await new LLMClient(ctx.settings).structured(
+    [
+      {
+        role: 'system',
+        content: `Tu modifies une diapositive In Extenso, en français, selon la demande de l'utilisateur. Applique exactement la demande ; garde tel quel ce qu'elle ne vise pas (textes, chiffres, nombre d'éléments), sauf le titre et le message s'ils deviennent faux : corrige-les alors au plus juste (par exemple « Quatre » devient « Cinq »), sinon renvoie-les à l'identique. N'invente pas de chiffres : s'il en manque, écris « à compléter ». title : titre court (sans numéro de partie) ; message : phrase à retenir. Format du contenu : ${SPEC_GUIDES[spec.pattern]}`,
+      },
+      {
+        role: 'user',
+        content: [
+          ctx.brief ? `Contexte (extraits de la conversation) :\n${ctx.brief.slice(-2500)}` : '',
+          `Diapositive actuelle (JSON) :\n${JSON.stringify({ title: meta.title, message: meta.message, content: spec.spec })}`,
+          `Demande : ${text}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      },
+    ],
+    schema,
+    `modif_${spec.pattern}`,
+    { signal: ctx.signal }
+  );
+  return { spec: normalise({ pattern: spec.pattern, spec: out.content } as AnySpec), title: out.title.trim() || meta.title, message: out.message.trim() };
+}
+
 /** Contenu raccourci ou reformulé, même modèle. */
 async function rewriteSpec(spec: AnySpec, how: 'shorten' | 'reword', ctx: ActionContext): Promise<AnySpec> {
   const client = new LLMClient(ctx.settings);
@@ -213,11 +285,13 @@ async function rewriteSpec(spec: AnySpec, how: 'shorten' | 'reword', ctx: Action
 
 /** Refait une diapositive InexIA (même place, mêmes étiquettes de série). */
 async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContext): Promise<ActionResult> {
-  const meta = sel.meta ?? { title: sel.title.replace(/^\d{1,2}\s*[—–-]\s*/, ''), message: sel.message, content: '', heading: sel.title, accent: ctx.profile.palette.accents[0]?.hex ?? '#C00000' };
-  const pattern = action.type === 'pattern' ? action.pattern : sel.pattern!;
+  let meta = sel.meta ?? { title: sel.title.replace(/^\d{1,2}\s*[—–-]\s*/, ''), message: sel.message, content: '', heading: sel.title, accent: ctx.profile.palette.accents[0]?.hex ?? '#C00000' };
+  // Consigne qui demande un autre modèle (« en frise ») : rédaction dans ce modèle, consigne comprise
+  const asked = action.type === 'instruct' ? patternAsked(action.text, ctx.profile, sel.pattern) : undefined;
+  const pattern = action.type === 'pattern' ? action.pattern : (asked ?? sel.pattern!);
   // Le contenu actuel sert de matière : un changement de modèle ou une nouvelle rédaction garde le sujet
   const current = sel.spec ? specText(sel.spec).replace(/\n/g, ' ; ') : '';
-  const content = [meta.content, current && `Contenu actuel de la diapositive, à reprendre (faits, chiffres, mentions « à compléter ») : ${current}`].filter(Boolean).join('\n');
+  const content = [meta.content, current && `Contenu actuel de la diapositive, à reprendre (faits, chiffres, mentions « à compléter ») : ${current}`, action.type === 'instruct' && `Modification demandée par l'utilisateur : ${action.text}`].filter(Boolean).join('\n');
   const planSlide: PlanSlide = { id: sel.planSlideId ?? `edit-${sel.id}`, title: meta.title, message: meta.message, pattern, content };
   const plan = ctx.plan && ctx.plan.sections.some((s) => s.slides.some((x) => x.id === planSlide.id)) ? ctx.plan : soloPlan(planSlide);
   const planWithSlide: PlanDoc = { ...plan, sections: plan.sections.map((s) => ({ ...s, slides: s.slides.map((x) => (x.id === planSlide.id ? planSlide : x)) })) };
@@ -230,6 +304,14 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
   } else if (action.type === 'visual') {
     if (!sel.spec) throw new Error('contenu d\'origine introuvable sur la diapositive');
     spec = sel.spec;
+  } else if (action.type === 'instruct' && !asked && sel.spec) {
+    const r = await instructSpec(sel, meta, action.text, ctx);
+    spec = r.spec;
+    // Titre changé : le titre affiché (avec numéro de partie) suit
+    const heading = meta.heading.includes(meta.title) ? meta.heading.replace(meta.title, r.title) : r.title;
+    meta = { ...meta, title: r.title, message: r.message, heading };
+    planSlide.title = r.title;
+    planSlide.message = r.message;
   } else {
     spec = await writeSlideContent({ settings: ctx.settings, plan: planWithSlide, slide: planSlide, brief: ctx.brief, attachments: ctx.attachments, signal: ctx.signal });
   }
@@ -242,7 +324,11 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
     if (lib) {
       const area = reserve(ctx.profile.contentArea, takeawayOf(spec));
       const options = visualsFor(lib, spec, area);
-      if (action.type === 'visual') {
+      if (action.type === 'visual' && action.visual === 'none') visual = undefined;
+      else if (action.type === 'visual' && action.visual) {
+        visual = options.find((v) => v.id === action.visual);
+        if (!visual) throw new Error('ce visuel ne convient pas à ce contenu (nombre d\'éléments ou textes trop longs)');
+      } else if (action.type === 'visual') {
         if (!options.length) throw new Error('aucun visuel de la trame ne convient à ce contenu (nombre d\'éléments ou textes trop longs)');
         const at = options.findIndex((v) => v.id === sel.visual);
         visual = at < 0 ? options[0] : options[(at + 1) % options.length];
@@ -250,7 +336,7 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
       } else visual = options.find((v) => v.id === sel.visual) ?? pickVisual(lib, spec, area);
     }
   }
-  if (action.type === 'visual' && !visual) throw new Error('visuels de la trame désactivés dans les Réglages');
+  if (action.type === 'visual' && action.visual !== 'none' && !visual) throw new Error('visuels de la trame désactivés dans les Réglages');
 
   if (ctx.signal?.aborted) throw new DOMException('Arrêté', 'AbortError');
   const undo = { base64: await snapshot(sel.id), index: sel.index };
@@ -310,8 +396,8 @@ async function editableTexts(slideId: string): Promise<{ id: string; text: strin
   });
 }
 
-/** Raccourcit ou reformule les textes d'une diapositive qui n'a pas été créée par InexIA. */
-async function retouchTexts(sel: SelectedSlide, how: 'shorten' | 'reword', ctx: ActionContext): Promise<ActionResult> {
+/** Raccourcit, reformule ou modifie selon une consigne les textes d'une diapositive qui n'a pas été créée par InexIA. */
+async function retouchTexts(sel: SelectedSlide, how: string, ctx: ActionContext): Promise<ActionResult> {
   const items = await editableTexts(sel.id);
   if (!items.length) throw new Error('aucun texte à retoucher sur cette diapositive');
   const schema = z.object({ texts: z.array(z.object({ id: z.string(), text: z.string() })) });
@@ -319,7 +405,7 @@ async function retouchTexts(sel: SelectedSlide, how: 'shorten' | 'reword', ctx: 
     [
       {
         role: 'system',
-        content: `Tu retouches les textes d'une diapositive In Extenso, en français. ${REWRITE[how]} Garde les retours à la ligne (un paragraphe par ligne) et le même nombre de lignes quand c'est une liste. Le titre reste court. Renvoie chaque texte avec son identifiant.`,
+        content: `Tu retouches les textes d'une diapositive In Extenso, en français. ${how} Garde les retours à la ligne (un paragraphe par ligne) et le même nombre de lignes quand c'est une liste. Le titre reste court. Renvoie chaque texte avec son identifiant.`,
       },
       { role: 'user', content: `Textes de la diapositive :\n${JSON.stringify(items)}` },
     ],
@@ -343,6 +429,47 @@ async function retouchTexts(sel: SelectedSlide, how: 'shorten' | 'reword', ctx: 
 /** Applique une action à la diapositive sélectionnée. */
 export async function runSlideAction(sel: SelectedSlide, action: SlideAction, ctx: ActionContext): Promise<ActionResult> {
   if (sel.inexia) return remake(sel, action, ctx);
-  if (action.type === 'shorten' || action.type === 'reword') return retouchTexts(sel, action.type, ctx);
+  if (action.type === 'shorten' || action.type === 'reword') return retouchTexts(sel, REWRITE[action.type], ctx);
+  if (action.type === 'instruct')
+    return retouchTexts(sel, `Applique exactement la demande de l'utilisateur et laisse tel quel ce qu'elle ne vise pas : « ${action.text} ». Un texte inchangé est renvoyé à l'identique.`, ctx);
   throw new Error('cette diapositive n\'a pas été créée par InexIA : seules les retouches de texte sont possibles');
+}
+
+/** Sélectionne la diapositive n (1 = première) dans PowerPoint et la lit. */
+export async function selectSlideAt(n: number): Promise<SelectedSlide | undefined> {
+  const ok = await PowerPoint.run(async (ctx) => {
+    const all = ctx.presentation.slides.load('items/id');
+    await ctx.sync();
+    const s = all.items[n - 1];
+    if (!s) return false;
+    ctx.presentation.setSelectedSlides([s.id]);
+    await ctx.sync();
+    return true;
+  });
+  return ok ? readSelectedSlide() : undefined;
+}
+
+/** Numéros et titres des diapositives (pour la mention « @diapo »). */
+export async function slideTitles(): Promise<{ index: number; title: string }[]> {
+  return PowerPoint.run(async (ctx) => {
+    const all = ctx.presentation.slides.load('items/id');
+    await ctx.sync();
+    const shapes = all.items.map((s) => s.shapes.load('items/type,items/name'));
+    await ctx.sync();
+    const phs = shapes.map((c) => c.items.map((s) => (s.type === PowerPoint.ShapeType.placeholder ? s.placeholderFormat.load('type') : null)));
+    await ctx.sync();
+    const ranges = shapes.map((c, i) => {
+      const t = c.items.find((_, j) => phs[i][j] && /^(title|centerTitle)$/i.test(String(phs[i][j]!.type)));
+      return t ? t.textFrame.textRange.load('text') : null;
+    });
+    await ctx.sync();
+    return all.items.map((_, i) => ({ index: i + 1, title: ranges[i]?.text.replace(/\s+/g, ' ').trim() ?? '' }));
+  });
+}
+
+/** Mention « @diapo5 » (ou « @slide5 », « @d5 ») dans un message : numéro et demande sans la mention. */
+export function slideMention(text: string): { index: number; request: string } | undefined {
+  const m = /@(?:diapo(?:sitive)?|slide|d)\s?(\d{1,3})\b/i.exec(text);
+  if (!m) return undefined;
+  return { index: Number(m[1]), request: (text.slice(0, m.index) + text.slice(m.index + m[0].length)).replace(/\s+([,;:.])/g, '$1').replace(/^\s*[:,-]\s*/, '').replace(/\s{2,}/g, ' ').trim() };
 }

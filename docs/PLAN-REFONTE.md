@@ -484,9 +484,17 @@ Tout est en commits locaux sur `Refonte` (non poussés), testé dans « Baromèt
 
 Barre au-dessus de la zone de saisie, mise à jour quand la sélection change dans PowerPoint :
 **Refaire** (nouvelle rédaction), **Modèle** (autre modèle, en reprenant le contenu actuel),
-**Autre visuel** (visuel suivant de la trame, sans appel au modèle), **Raccourcir**,
-**Reformuler**, puis **Annuler** (la diapositive d'origine est remise à sa place). Sur une
-diapositive qui n'a pas été créée par InexIA, Raccourcir et Reformuler agissent texte par texte.
+**Visuel** (vignettes des visuels de la trame qui conviennent au contenu, ou « Sans visuel » ;
+sans appel au modèle), **Raccourcir**, **Reformuler**, **Modifier…**, puis **Annuler** (la
+diapositive d'origine est remise à sa place). Sur une diapositive qui n'a pas été créée par
+InexIA, Raccourcir, Reformuler et Modifier agissent texte par texte.
+
+**Modifier une diapositive par une demande** : « @diapo5 ajoute une carte sur la paie » dans la
+zone de saisie (taper « @ » ouvre la liste des diapositives ; « @slide5 » et « @d5 » marchent
+aussi ; « Modifier… » pose la mention). La demande ne repasse pas par le plan : le contenu actuel
+est modifié dans le même modèle (titre et message corrigés seulement s'ils deviennent faux) ; une
+demande de modèle (« en frise », « sous forme de tableau ») refait la diapositive dans ce modèle.
+La conversation garde la demande et le résultat ; Régénérer refait la modification.
 Durées mesurées : changement de visuel < 1 s, raccourcir/reformuler ≈ 3 s, refaire ou changer de
 modèle ≈ 6 s.
 

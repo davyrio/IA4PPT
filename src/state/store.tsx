@@ -21,7 +21,7 @@ import { buildPresentation, BuildProgress, deleteSlides, existingSlides, goToSli
 import { croppedBase64, Photo, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
-import { actionLabel, readSelectedSlide, runSlideAction, SelectedSlide, SlideAction, undoAction, watchSelection } from '../edit/slides';
+import { actionLabel, actionRunning, readSelectedSlide, runSlideAction, SelectedSlide, selectSlideAt, slideMention, SlideAction, undoAction, watchSelection } from '../edit/slides';
 import { checkPresentation, fixFonts } from '../edit/check';
 
 /** Dernier plan de la conversation (celui qui est modifiable). */
@@ -116,7 +116,7 @@ interface Store {
   selected: SelectedSlide | null;
   /** Action en cours ou dernier résultat sur la diapositive sélectionnée */
   slideTask: SlideTask | null;
-  slideAction: (action: SlideAction) => Promise<void>;
+  slideAction: (action: SlideAction, target?: SelectedSlide) => Promise<boolean>;
   undoSlideAction: () => Promise<void>;
   dismissSlideTask: () => void;
   /** Vérifie la conformité de la présentation (carte dans la conversation) */
@@ -207,6 +207,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
   const [slideTask, setSlideTask] = useState<SlideTask | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const slideEditRef = useRef<((index: number, request: string, content: string) => Promise<void>) | null>(null);
 
   const refreshTemplate = useCallback((reanalyse = false) => {
     setTemplate({ status: 'loading' });
@@ -467,6 +468,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const files = attachments?.length ? attachments : undefined;
       const content = text.trim() || (files ? 'Voici les fichiers joints.' : '');
       if (!content || busy) return;
+      // « @diapo5 … » : modification de cette diapositive, sans repasser par le plan
+      const mention = slideMention(content);
+      if (mention && slideEditRef.current) {
+        await slideEditRef.current(mention.index, mention.request, content);
+        return;
+      }
       files?.forEach(rememberAttachment);
       if (!configured) {
         setView('settings');
@@ -485,6 +492,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (msgs[msgs.length - 1]?.kind === 'plan') return runPlan(msgs.slice(0, -1));
     const lastUser = msgs.map((m) => m.role).lastIndexOf('user');
     if (lastUser < 0) return;
+    // Demande « @diapo » : la modification est refaite
+    const mention = slideMention(msgs[lastUser].content);
+    if (mention && slideEditRef.current) {
+      setConversation((c) => ({ ...c, messages: c.messages.slice(0, lastUser) }));
+      return slideEditRef.current(mention.index, mention.request, msgs[lastUser].content);
+    }
     await respond(msgs.slice(0, lastUser + 1));
   }, [busy, conversation.messages, respond, runPlan]);
 
@@ -538,14 +551,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return watchSelection(refreshSelection);
   }, [inDocument, refreshSelection]);
 
+  const current = selected;
   const slideAction = useCallback(
-    async (action: SlideAction) => {
-      if (!selected || busy || template.status !== 'ready' || !configured) return;
+    async (action: SlideAction, target?: SelectedSlide) => {
+      const selected = target ?? current;
+      if (!selected || busy || template.status !== 'ready' || !configured) return false;
       const controller = new AbortController();
       abortRef.current = controller;
       setBusy(true);
-      const running = action.type === 'regenerate' ? 'Rédaction de la diapositive…' : action.type === 'pattern' ? 'Changement de modèle…' : action.type === 'visual' ? 'Changement de visuel…' : action.type === 'shorten' ? 'Raccourcissement des textes…' : 'Reformulation des textes…';
-      setSlideTask({ running: true, label: running, slideId: selected.id });
+      setSlideTask({ running: true, label: actionRunning(action), slideId: selected.id });
+      let ok = false;
       try {
         const host = conversation.messages.find((m) => m.plan?.sections.some((s) => s.slides.some((x) => x.id === selected.planSlideId)));
         const r = await runSlideAction(selected, action, {
@@ -557,6 +572,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           signal: controller.signal,
         });
         setSlideTask({ running: false, label: actionLabel(action), slideId: r.slideId, undo: r.undo, note: r.note });
+        ok = true;
       } catch (e) {
         const stopped = controller.signal.aborted;
         setSlideTask({ running: false, label: stopped ? 'Action arrêtée' : 'Action impossible', error: stopped ? undefined : e instanceof Error ? e.message : String(e) });
@@ -565,9 +581,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setBusy(false);
         refreshSelection();
       }
+      return ok;
     },
-    [selected, busy, template, configured, conversation.messages, settings, refreshSelection]
+    [current, busy, template, configured, conversation.messages, settings, refreshSelection]
   );
+
+  // Modification d'une diapositive demandée dans la conversation (« @diapo5 … »)
+  const editSlideFromChat = useCallback(
+    async (index: number, request: string, content: string) => {
+      const note = (text: string, error?: boolean): Message => ({ id: newId(), role: 'assistant', content: error ? '' : text, error: error ? text : undefined, createdAt: new Date().toISOString(), status: error ? 'error' : 'done' });
+      const userMsg: Message = { id: newId(), role: 'user', content, createdAt: new Date().toISOString(), status: 'done' };
+      const add = (...m: Message[]) => setConversation((c) => ({ ...c, messages: [...c.messages, ...m] }));
+      if (!inDocument) return add(userMsg, note('La modification d\'une diapositive se fait dans PowerPoint, avec la présentation ouverte.', true));
+      if (!request) return add(userMsg, note(`Que faut-il changer sur la diapositive ${index} ? Écrivez la demande après la mention, par exemple « @diapo${index} ajoute un chiffre sur le coût ».`, true));
+      const target = await selectSlideAt(index).catch(() => undefined);
+      if (!target) return add(userMsg, note(`La présentation n'a pas de diapositive ${index}.`, true));
+      add(userMsg);
+      const ok = await slideAction({ type: 'instruct', text: request }, target);
+      add(note(ok ? `Diapositive ${index} modifiée (bouton « Annuler » sous la conversation pour revenir en arrière).` : `La diapositive ${index} n'a pas pu être modifiée : voir le message sous la conversation.`, !ok));
+    },
+    [inDocument, slideAction]
+  );
+  useEffect(() => {
+    slideEditRef.current = editSlideFromChat;
+  }, [editSlideFromChat]);
 
   const undoSlideAction = useCallback(async () => {
     if (!slideTask?.undo || !slideTask.slideId || busy) return;

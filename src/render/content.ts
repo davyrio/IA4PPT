@@ -2,6 +2,7 @@ import { LLMClient, WebSource } from '../llm/client';
 import { Attachment } from '../llm/attachments';
 import { LLMSettings } from '../state/settings';
 import { patternLabel, PATTERNS } from '../planner/catalog';
+import { libraryVisual } from '../state/library';
 import { PlanDoc, PlanSlide, sectionNumbers } from '../planner/plan';
 import { AnySpec, normalise, SPEC_GUIDES, SPEC_SCHEMAS } from './specs';
 
@@ -47,12 +48,14 @@ export async function writeSlideContent(opts: {
   const { plan, slide } = opts;
   const pattern = slide.pattern;
   const def = PATTERNS.find((p) => p.id === pattern);
+  const chosen = libraryVisual(slide.visual);
   const user = [
     `Présentation : « ${plan.title} »${plan.subtitle ? ` — ${plan.subtitle}` : ''}`,
     opts.brief ? `Demande de l'utilisateur (extraits) :\n${opts.brief}` : '',
     `Plan (→ = diapositive à rédiger) :\n${outline(plan, slide)}`,
     `Diapositive à rédiger :\n- Titre : ${slide.title}\n- Message : ${slide.message}\n- Contenu prévu : ${slide.content || '(non précisé)'}`,
     `Modèle « ${patternLabel(pattern)} » (${def?.when ?? ''}).\nFormat : ${SPEC_GUIDES[pattern]}`,
+    chosen?.fits[pattern]?.length ? `Visuel choisi par l'utilisateur : « ${chosen.label} ». Produis exactement ${chosen.fits[pattern].join(' ou ')} éléments, aux textes courts.` : '',
   ]
     .filter(Boolean)
     .join('\n\n');

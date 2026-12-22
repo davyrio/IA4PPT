@@ -25,7 +25,8 @@ import PhotoPicker from './PhotoPicker';
 import Sources from './Sources';
 import { hasImageKeys } from '../state/settings';
 import { latestPlanId, useStore } from '../state/store';
-import { availablePatterns, patternLabel, PATTERNS, PatternId } from '../planner/catalog';
+import { availablePatterns } from '../planner/catalog';
+import LayoutPicker from './LayoutPicker';
 import { countSlides, emptySection, emptySlide, PlanDoc, planToText, sectionNumbers } from '../planner/plan';
 
 /** Zone de texte qui s'ajuste à son contenu, éditable sur place. */
@@ -253,7 +254,7 @@ function PendingPlan() {
 }
 
 export default function PlanCard({ message, isLast }: { message: Message; isLast: boolean }) {
-  const { updatePlan, retry, busy, conversation, template, building, buildBlocker, createSlides, builtSlides, stop, settings } = useStore();
+  const { updatePlan, retry, busy, conversation, template, building, buildBlocker, createSlides, builtSlides, stop, settings, library } = useStore();
   // Plan replié : par défaut en création directe (les diapositives sont créées sans attendre)
   const [folded, setFolded] = useState(() => !!settings.directBuild);
   const [confirm, setConfirm] = useState<number | null>(null);
@@ -414,21 +415,22 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
                         </div>
                         <AutoText label="Message" value={x.message} readOnly={!editable} placeholder="Phrase à retenir" onChange={(v) => edit((p) => void (p.sections[si].slides[xi].message = v))} className="text-xs text-ink-600 dark:text-ink-300" />
                         <div className="mt-1 flex items-center gap-2">
-                          <select
-                            aria-label="Mise en page"
-                            value={x.pattern}
+                          <LayoutPicker
+                            pattern={x.pattern}
+                            visual={x.visual}
+                            patterns={patterns}
+                            library={library}
+                            visualsOn={settings.visuals !== false}
                             disabled={!editable}
-                            onChange={(e) => edit((p) => void (p.sections[si].slides[xi].pattern = e.target.value as PatternId))}
-                            title={PATTERNS.find((pt) => pt.id === x.pattern)?.when}
-                            className="rounded-full border border-ink-200 bg-white py-0 pl-2 pr-6 text-[10.5px] text-ink-600 focus:outline-none focus:ring-1 focus:ring-brand-500 disabled:opacity-100 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-300"
-                          >
-                            {patterns.map((pt) => (
-                              <option key={pt.id} value={pt.id}>
-                                {pt.label}
-                              </option>
-                            ))}
-                            {!patterns.some((pt) => pt.id === x.pattern) && <option value={x.pattern}>{patternLabel(x.pattern)}</option>}
-                          </select>
+                            onChange={(pattern, visual) =>
+                              edit((p) => {
+                                const s = p.sections[si].slides[xi];
+                                s.pattern = pattern;
+                                if (visual) s.visual = visual;
+                                else delete s.visual;
+                              })
+                            }
+                          />
                           <button className="text-[10.5px] text-ink-400 hover:text-ink-600 hover:underline" onClick={() => setDetails((d) => ({ ...d, [x.id]: !d[x.id] }))}>
                             {details[x.id] ? 'Masquer le contenu' : 'Contenu prévu'}
                           </button>

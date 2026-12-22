@@ -56,3 +56,12 @@ export interface ModelsConfig {
 }
 export const getModels = () => call<{ config: ModelsConfig; available: ProxyModel[]; error?: string }>('models');
 export const putModels = (v: { allowed: { id: string; label?: string }[]; default?: string }) => call<{ config: ModelsConfig }>('models', { method: 'PUT', body: JSON.stringify(v) });
+
+export interface AdminLibrary {
+  version: number;
+  patterns: { id: string; label: string; when: string; needs?: string[]; enabled?: boolean }[];
+  visuals: { id: string; label: string; fits: Record<string, number[]>; count: number; source: number; enabled: boolean; thumb: boolean }[];
+}
+export const getLibrary = () => call<AdminLibrary>('library');
+export const putLibrary = (v: { patterns: { id: string; label: string; when: string; enabled: boolean }[]; visuals: { id: string; label: string; enabled: boolean }[] }) =>
+  call<AdminLibrary>('library', { method: 'PUT', body: JSON.stringify(v) });

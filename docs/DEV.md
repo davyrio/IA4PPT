@@ -104,6 +104,24 @@ L'API (`server/api.ts`) est servie à la même adresse que le volet : par le ser
 | `POST /api/admin/login` | — | `{user, password}` → jeton de session (8 h) |
 | `GET/PUT /api/admin/litellm` | admin | adresse du proxy, clé de l'application |
 | `GET/PUT /api/admin/models` | admin | modèles du proxy (prix, capacités) et liste autorisée |
+| `GET /api/library` | public | modèles de diapositive (libellé, consigne, actif, ordre) et visuels sans formes |
+| `GET /api/library/visuals` | public | visuels actifs avec leurs formes (rendu) |
+| `GET /api/library/thumbs/<id>.png` | public | vignette d'un visuel |
+| `GET/PUT /api/admin/library` | admin | bibliothèque complète ; libellés, consignes, actifs, ordre |
+
+### Bibliothèque
+
+Valeurs livrées dans `server/seed/library/` (versionnées) : `catalog.yaml` (modèles de diapositive
+et visuels, libellés, consignes données à l'IA, actifs), `visuels.json` (formes des visuels, produit
+par `scripts/build_library.py`) et `thumbs/<id>.png` (vignettes recadrées dans les rendus de la trame).
+Un fichier du même nom dans `server-data/library/` remplace la valeur livrée : c'est là qu'écrit
+l'administration. Supprimer `server-data/library/catalog.yaml` revient aux valeurs livrées.
+
+Les identifiants des modèles sont liés au code de rendu (`src/render/compose.ts`) : le catalogue
+change leur libellé, leur consigne, leur ordre et les désactive, sans en créer. « Liste à puces »
+reste toujours actif (modèle de repli). Dans le plan, l'utilisateur choisit le modèle et, s'il y en a,
+un visuel de la trame (`visual` de la diapositive ; `none` : sans visuel) ; si le contenu rédigé n'a
+pas le bon nombre d'éléments pour ce visuel, le choix automatique reprend.
 
 ## Régénérer la bibliothèque de visuels
 
@@ -112,7 +130,7 @@ source, modèles et nombres d'éléments acceptés, formes à retirer, jetons de
 modification de la trame ou du manifeste :
 
 ```sh
-python scripts/build_library.py "<trame>.pptx" public/library/visuels.json
+python scripts/build_library.py "<trame>.pptx" server/seed/library/visuels.json
 ```
 
 `scripts/library_analyse.py "<trame>.pptx" <numéro>` liste les zones de texte d'une diapositive

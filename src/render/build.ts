@@ -7,7 +7,7 @@ import { buildDeck, Deck, DeckItem } from './deck';
 import { writeSlideContent } from './content';
 import { AnySpec } from './specs';
 import { compose, hasTodo, labelledParas, mix, reserve, Style, takeaway } from './compose';
-import { fillVisual, loadVisuals, pickVisual, placeVisual, takeawayOf, Visual, visualItems } from './visuals';
+import { fillVisual, loadVisuals, pickVisual, placeVisual, takeawayOf, Visual, visualFits, visualItems } from './visuals';
 import { addBox, addSlide, fitSize, KEEP_ZONES, mapZones, para, Para, setZone } from './office';
 import { croppedBase64, orientationOf, Photo, searchPhotos, trackUse } from '../images/search';
 import { placePhoto, PlacedPhoto } from '../images/insert';
@@ -318,10 +318,17 @@ export async function buildPresentation(opts: {
     let r: RenderedSlide;
     try {
       let visual: Visual | undefined;
-      if (library && spec && item.kind === 'content') {
-        const turn = turns.get(spec.pattern) ?? 0;
-        visual = pickVisual(library, spec, reserve(profile.contentArea, takeawayOf(spec)), turn);
-        if (visual) turns.set(spec.pattern, turn + 1);
+      if (library && spec && item.kind === 'content' && item.slide.visual !== 'none') {
+        const area = reserve(profile.contentArea, takeawayOf(spec));
+        // Visuel choisi dans le plan, s'il sait présenter le contenu rédigé ; sinon choix automatique
+        const chosen = library.find((v) => v.id === item.slide.visual);
+        const items = visualItems(spec);
+        if (chosen && items && visualFits(chosen, spec.pattern, items, area)) visual = chosen;
+        else {
+          const turn = turns.get(spec.pattern) ?? 0;
+          visual = pickVisual(library, spec, area, turn);
+          if (visual) turns.set(spec.pattern, turn + 1);
+        }
       }
       r = await renderItem(item, deck, profile, spec, fallback, buildId, visual);
     } catch (e) {

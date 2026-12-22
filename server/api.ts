@@ -2,18 +2,26 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import crypto from 'node:crypto';
 import { readModels, readSecrets, writeModels, writeSecrets } from './store.ts';
 import type { ModelsConfig } from './store.ts';
+import fs from 'node:fs';
+import { activeVisuals, librarySummary, readCatalog, thumbFile, writeCatalog } from './library.ts';
+import type { Catalog, CatalogPattern } from './library.ts';
 
 /**
  * API du serveur InexIA PowerPoint (/api/…), montée dans le serveur de dev ou dans server/main.ts.
  *
  * Public :
  *   GET  /api/config                 configuration publiée pour le volet (modèles autorisés)
+ *   GET  /api/library                bibliothèque active (modèles de diapositive, visuels sans formes)
+ *   GET  /api/library/visuals        visuels actifs avec leurs formes (rendu)
+ *   GET  /api/library/thumbs/<id>.png  vignette d'un visuel
  * Admin (jeton « Bearer » obtenu par /api/admin/login) :
  *   POST /api/admin/login            { user, password } → { token }
  *   GET  /api/admin/litellm          adresse du proxy, clé de l'application renseignée ou non
  *   PUT  /api/admin/litellm          { endpoint?, appKey? }
  *   GET  /api/admin/models           modèles vus par la clé de l'application + configuration
  *   PUT  /api/admin/models           { allowed: [{id,label?}], default? }
+ *   GET  /api/admin/library          toute la bibliothèque (actifs et inactifs)
+ *   PUT  /api/admin/library          { patterns, visuals } : libellés, consignes, actifs
  */
 
 type Req = IncomingMessage & { url?: string };
@@ -134,6 +142,17 @@ async function route(req: Req, res: ServerResponse, url: URL) {
 
   if (p === '/api/config' && m === 'GET') return json(res, 200, publicConfig());
 
+  if (p === '/api/library' && m === 'GET') return json(res, 200, librarySummary());
+  if (p === '/api/library/visuals' && m === 'GET') return json(res, 200, { visuals: activeVisuals() });
+  const thumb = /^\/api\/library\/thumbs\/([\w-]+)\.png$/.exec(p);
+  if (thumb && m === 'GET') {
+    const f = thumbFile(thumb[1]);
+    if (!f) return json(res, 404, { error: 'Vignette introuvable' });
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return fs.createReadStream(f).pipe(res);
+  }
+
   if (p === '/api/admin/login' && m === 'POST') {
     const { user = '', password = '' } = await readBody<{ user?: string; password?: string }>(req);
     const c = adminCredentials();
@@ -184,6 +203,23 @@ async function route(req: Req, res: ServerResponse, url: URL) {
         };
         writeModels(next);
         return json(res, 200, { config: next });
+      }
+    }
+
+    if (p === '/api/admin/library') {
+      if (m === 'GET') return json(res, 200, librarySummary(true));
+      if (m === 'PUT') {
+        const b = await readBody<Partial<Catalog>>(req);
+        const prev = readCatalog();
+        const known = new Map(prev.patterns.map((x) => [x.id, x]));
+        // Modèles : seuls libellé, consigne, actif et ordre changent (les identifiants sont liés au code)
+        const patterns: CatalogPattern[] = (b.patterns ?? prev.patterns)
+          .filter((x) => known.has(x.id))
+          .map((x) => ({ ...known.get(x.id)!, label: String(x.label || known.get(x.id)!.label).trim(), when: String(x.when || known.get(x.id)!.when).trim(), enabled: x.id === 'bullets' || x.enabled !== false }));
+        for (const x of prev.patterns) if (!patterns.some((y) => y.id === x.id)) patterns.push(x);
+        const visuals = (b.visuals ?? prev.visuals).filter((x) => x && /^[\w-]+$/.test(x.id)).map((x) => ({ id: x.id, label: String(x.label ?? '').trim(), enabled: x.enabled !== false }));
+        writeCatalog({ version: prev.version + 1, updatedAt: new Date().toISOString(), updatedBy: adminCredentials().user, patterns, visuals });
+        return json(res, 200, librarySummary(true));
       }
     }
   }

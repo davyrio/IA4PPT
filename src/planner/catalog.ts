@@ -25,6 +25,8 @@ export interface Pattern {
   when: string;
   /** Rôles du masque nécessaires ; absent : composé sur le cadre, toujours disponible */
   needs?: RoleId[];
+  /** Désactivé par l'administrateur (bibliothèque du serveur) */
+  enabled?: boolean;
 }
 
 export const PATTERNS: Pattern[] = [
@@ -47,7 +49,22 @@ export const PATTERNS: Pattern[] = [
 
 export const patternLabel = (id: PatternId) => PATTERNS.find((p) => p.id === id)?.label ?? id;
 
+/**
+ * Catalogue publié par le serveur (libellés, consignes, actifs, ordre) appliqué aux modèles du code.
+ * Un identifiant inconnu du code est ignoré ; « Liste à puces » reste toujours disponible (repli).
+ */
+export function applyCatalog(entries: { id: string; label?: string; when?: string; enabled?: boolean }[]) {
+  const order = new Map(entries.map((e, i) => [e.id, i]));
+  for (const p of PATTERNS) {
+    const e = entries.find((x) => x.id === p.id);
+    if (e?.label) p.label = e.label;
+    if (e?.when) p.when = e.when;
+    p.enabled = p.id === 'bullets' || (e ? e.enabled !== false : true);
+  }
+  PATTERNS.sort((a, b) => (order.get(a.id) ?? 99) - (order.get(b.id) ?? 99));
+}
+
 /** Modèles utilisables avec ce masque (tous les modèles composés, et ceux dont le masque a la disposition). */
 export function availablePatterns(profile?: TemplateProfile): Pattern[] {
-  return PATTERNS.filter((p) => !p.needs || !profile || p.needs.some((r) => profile.layouts.some((l) => l.role === r)));
+  return PATTERNS.filter((p) => p.enabled !== false && (!p.needs || !profile || p.needs.some((r) => profile.layouts.some((l) => l.role === r))));
 }

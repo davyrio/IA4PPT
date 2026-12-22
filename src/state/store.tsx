@@ -6,6 +6,7 @@ import { Conversation, Message, emptyConversation, loadConversation, newId, resu
 import { isCurrentDocument, listHistory, loadFromHistory, refreshDocumentUrl } from './history';
 import { Budget, fetchBudget, onUsage } from '../llm/usage';
 import { eligibleModels, fetchServerConfig, ServerConfig } from './serverConfig';
+import { fetchLibrary, LibrarySummary } from './library';
 import type { LLMModel } from '../llm/client';
 import { loadTemplate, TemplateState } from '../office/templateLoader';
 import { finalize } from '../template/classify';
@@ -103,6 +104,8 @@ interface Store {
   replacePhoto: (messageId: string, index: number, photo: Photo) => Promise<void>;
   /** Configuration publiée par le serveur (modèles autorisés) ; null s'il est injoignable */
   serverConfig: ServerConfig | null | undefined;
+  /** Bibliothèque publiée par le serveur (modèles de diapositive, visuels) ; null s'il est injoignable */
+  library: LibrarySummary | null | undefined;
   /** Modèles proposés : ceux de la clé ∩ ceux autorisés (null tant que la liste n'est pas lue) */
   models: LLMModel[] | null;
   /** Aucun modèle utilisable : message court, l'envoi est bloqué */
@@ -150,11 +153,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [selected, setSelected] = useState<SelectedSlide | null>(null);
   const [budget, setBudget] = useState<Budget | null | undefined>(undefined);
   const [serverConfig, setServerConfig] = useState<ServerConfig | null | undefined>(undefined);
+  const [library, setLibrary] = useState<LibrarySummary | null | undefined>(undefined);
   const [userModels, setUserModels] = useState<LLMModel[] | null>(null);
 
   // Configuration du serveur (modèles autorisés) : au démarrage puis toutes les 5 minutes
   useEffect(() => {
-    const load = () => fetchServerConfig().then(setServerConfig);
+    const load = () => {
+      fetchServerConfig().then(setServerConfig);
+      fetchLibrary().then(setLibrary);
+    };
     load();
     const every = window.setInterval(load, 5 * 60000);
     return () => window.clearInterval(every);
@@ -610,8 +617,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

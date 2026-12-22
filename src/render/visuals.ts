@@ -5,7 +5,7 @@ import { AnySpec } from './specs';
 /**
  * Visuels de la trame graphique In Extenso (frises, pyramide, SWOT, cartes à pictogrammes…).
  *
- * La bibliothèque (public/library/visuels.json, produite par scripts/build_library.py) contient,
+ * La bibliothèque (server/seed/library/visuels.json, produite par scripts/build_library.py) contient,
  * pour chaque visuel, ses formes regroupées en un seul groupe, avec des jetons « {{i.champ}} » à la
  * place des textes d'exemple. Pour poser un visuel, on exporte la diapositive déjà créée (titre,
  * message, disposition du masque du document), on y ajoute le groupe rempli, puis on la réinsère :
@@ -51,7 +51,7 @@ const MIN_SHRINK = 0.72;
 let library: Promise<Visual[]> | undefined;
 
 export function loadVisuals(): Promise<Visual[]> {
-  library ??= fetch(`${import.meta.env.BASE_URL}library/visuels.json`)
+  library ??= fetch(`${import.meta.env.BASE_URL}api/library/visuals`, { cache: 'no-store' })
     .then((r) => {
       if (!r.ok) throw new Error(`bibliothèque de visuels introuvable (${r.status})`);
       return r.json();

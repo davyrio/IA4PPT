@@ -1,0 +1,149 @@
+import { PatternId } from '../planner/catalog';
+
+/**
+ * Vignette schématique d'un modèle de diapositive (64 × 36), indépendante de la charte :
+ * blocs neutres, accent de la marque, traits pour le texte.
+ */
+const N = 'fill-ink-200 dark:fill-ink-700';
+const A = 'fill-brand-500';
+const T = 'fill-ink-300 dark:fill-ink-600';
+
+type R = [number, number, number, number];
+const box = (r: R, c = N, rx = 1.5) => <rect x={r[0]} y={r[1]} width={r[2]} height={r[3]} rx={rx} className={c} />;
+const line = (x: number, y: number, w: number) => <rect x={x} y={y} width={w} height={1.6} rx={0.8} className={T} />;
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+function shapes(id: PatternId) {
+  switch (id) {
+    case 'cards':
+      return range(3).map((i) => (
+        <g key={i}>
+          {box([4 + i * 19.3, 6, 17, 24])}
+          {box([7 + i * 19.3, 9, 6, 2.4], A, 1)}
+          {line(7 + i * 19.3, 15, 11)}
+          {line(7 + i * 19.3, 19, 9)}
+        </g>
+      ));
+    case 'kpis':
+      return range(3).map((i) => (
+        <g key={i}>
+          <text x={12 + i * 20} y={20} textAnchor="middle" fontSize={11} fontWeight={700} className={A}>
+            {['42', '7', '%'][i]}
+          </text>
+          {line(5 + i * 20, 25, 14)}
+        </g>
+      ));
+    case 'process':
+      return range(4).map((i) => (
+        <g key={i}>
+          <circle cx={9 + i * 15.3} cy={12} r={4} className={i === 0 ? A : N} />
+          {i < 3 && <rect x={13 + i * 15.3} y={11.4} width={7.3} height={1.2} className={T} />}
+          {line(4 + i * 15.3, 20, 10)}
+          {line(4 + i * 15.3, 24, 8)}
+        </g>
+      ));
+    case 'timeline':
+      return (
+        <>
+          <rect x={4} y={17.4} width={56} height={1.2} className={T} />
+          {range(4).map((i) => (
+            <g key={i}>
+              <circle cx={10 + i * 15} cy={18} r={2.4} className={A} />
+              {line(5 + i * 15, i % 2 ? 23 : 10, 10)}
+            </g>
+          ))}
+        </>
+      );
+    case 'comparison':
+      return (
+        <>
+          {box([4, 5, 27, 26])}
+          {box([33, 5, 27, 26])}
+          {box([4, 5, 27, 4], A, 1.5)}
+          {box([33, 5, 27, 4], T, 1.5)}
+          {range(3).map((i) => (
+            <g key={i}>
+              {line(7, 13 + i * 5, 20)}
+              {line(36, 13 + i * 5, 20)}
+            </g>
+          ))}
+        </>
+      );
+    case 'table':
+      return (
+        <>
+          {box([4, 5, 56, 5], A, 1)}
+          {range(4).map((i) => <g key={i}>{box([4, 11.5 + i * 5.2, 56, 4.4], i % 2 ? N : 'fill-ink-100 dark:fill-ink-800', 0.8)}</g>)}
+        </>
+      );
+    case 'rows':
+      return range(4).map((i) => (
+        <g key={i}>
+          {box([4, 4.5 + i * 7, 14, 5.5], A, 1)}
+          {box([20, 4.5 + i * 7, 40, 5.5], N, 1)}
+        </g>
+      ));
+    case 'swot':
+      return range(4).map((i) => <g key={i}>{box([4 + (i % 2) * 28.5, 4 + Math.floor(i / 2) * 14.5, 27, 13.5], i === 0 ? A : N)}</g>);
+    case 'pyramid':
+      return range(4).map((i) => <polygon key={i} points={`${32 - (i + 1) * 6.5},${8 + i * 6.5 + 5.5} ${32 + (i + 1) * 6.5},${8 + i * 6.5 + 5.5} ${32 + i * 6.5 + 1},${8 + i * 6.5} ${32 - i * 6.5 - 1},${8 + i * 6.5}`} className={i === 0 ? A : N} />);
+    case 'funnel':
+      return range(5).map((i) => <g key={i}>{box([8 + i * 4.5, 4 + i * 5.8, 48 - i * 9, 4.8], i === 4 ? A : N, 1)}</g>);
+    case 'columns':
+      return range(3).map((i) => (
+        <g key={i}>
+          {box([4 + i * 19.3, 6, 17, 3], A, 1)}
+          {line(4 + i * 19.3, 13, 15)}
+          {line(4 + i * 19.3, 17.5, 13)}
+          {line(4 + i * 19.3, 22, 15)}
+        </g>
+      ));
+    case 'imageText':
+      return (
+        <>
+          {box([4, 5, 26, 26], N)}
+          <polygon points="7,28 15,17 21,24 24,21 28,28" className={T} />
+          {line(34, 9, 22)}
+          {line(34, 14, 24)}
+          {line(34, 19, 20)}
+          {line(34, 24, 23)}
+        </>
+      );
+    case 'gallery':
+      return range(3).map((i) => (
+        <g key={i}>
+          {box([4 + i * 19.3, 5, 17, 17])}
+          <polygon points={`${6 + i * 19.3},20 ${11 + i * 19.3},13 ${15 + i * 19.3},18 ${19 + i * 19.3},20`} className={T} />
+          {line(5 + i * 19.3, 26, 13)}
+        </g>
+      ));
+    case 'quote':
+      return (
+        <>
+          <text x={6} y={20} fontSize={22} fontWeight={700} className={A}>
+            “
+          </text>
+          {line(18, 11, 40)}
+          {line(18, 16, 36)}
+          {line(18, 21, 30)}
+          {box([18, 26, 12, 2], A, 1)}
+        </>
+      );
+    case 'bullets':
+    default:
+      return range(4).map((i) => (
+        <g key={i}>
+          <circle cx={8} cy={8.8 + i * 6.2} r={1.5} className={A} />
+          {line(12, 8 + i * 6.2, [44, 38, 42, 30][i])}
+        </g>
+      ));
+  }
+}
+
+export default function PatternThumb({ id, className = '' }: { id: PatternId; className?: string }) {
+  return (
+    <svg viewBox="0 0 64 36" className={className} aria-hidden="true">
+      {shapes(id)}
+    </svg>
+  );
+}

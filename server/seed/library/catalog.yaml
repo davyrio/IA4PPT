@@ -1,0 +1,134 @@
+# Bibliothèque InexIA PowerPoint : modèles de diapositive et visuels de la trame.
+# patterns : modèles que l'IA peut choisir dans un plan (libellé, quand l'utiliser, actif ou non).
+#   Les identifiants sont liés au code de rendu : on ne peut pas en ajouter ici.
+# visuals : visuels de la trame (server-data/library/visuels.json), actifs ou non, libellé affiché.
+version: 0
+patterns:
+  - id: cards
+    label: Cartes
+    when: "3 à 5 éléments de même nature : enjeux, chantiers, recommandations, constats"
+    enabled: true
+  - id: kpis
+    label: Chiffres clés
+    when: 2 à 4 chiffres marquants, chacun avec une courte légende
+    enabled: true
+  - id: process
+    label: Étapes
+    when: démarche, méthode ou parcours en 3 à 5 étapes successives
+    enabled: true
+  - id: timeline
+    label: Frise
+    when: calendrier, jalons, feuille de route par années ou trimestres
+    enabled: true
+  - id: comparison
+    label: Comparaison
+    when: avant / après, options, forces / faiblesses, en 2 ou 3 colonnes
+    enabled: true
+  - id: table
+    label: Tableau
+    when: "données détaillées : budget, répartition, matrice de critères"
+    enabled: true
+  - id: rows
+    label: Lignes
+    when: synthèse ou constats en 3 à 5 lignes « libellé | explication » ; idéal pour la synthèse d'ouverture
+    enabled: true
+  - id: swot
+    label: Matrice SWOT
+    when: forces, faiblesses, opportunités et menaces d'une organisation ou d'un projet (exactement 4 cases)
+    enabled: true
+  - id: pyramid
+    label: Pyramide
+    when: 4 niveaux hiérarchisés, du sommet (le plus stratégique ou le plus rare) à la base (le socle)
+    enabled: true
+  - id: funnel
+    label: Entonnoir
+    when: "5 étapes successives qui filtrent ou convertissent : parcours client, sélection, recrutement"
+    enabled: true
+  - id: columns
+    label: Colonnes
+    when: 2 ou 3 thèmes parallèles, chacun titré avec 2 à 4 points
+    enabled: true
+  - id: imageText
+    label: Texte et image
+    when: "idée portée par une illustration : contexte, vision, terrain, humain"
+    needs:
+      - imageLeft
+      - imageRight
+    enabled: true
+  - id: gallery
+    label: Images légendées
+    when: 3 exemples, sites ou cas illustrés chacun par une image
+    needs:
+      - gallery
+    enabled: true
+  - id: quote
+    label: Verbatim
+    when: citation marquante ou témoignage, avec un chiffre fort
+    needs:
+      - quote
+    enabled: true
+  - id: bullets
+    label: Liste à puces
+    when: explication courte en 3 à 5 points, quand aucun autre modèle ne convient
+    enabled: true
+visuals:
+  - id: kpi-venn
+    label: Trois cercles chiffrés
+    enabled: true
+  - id: kpi-hexagons
+    label: Trois hexagones chiffrés
+    enabled: true
+  - id: two-arrows
+    label: Deux flèches
+    enabled: true
+  - id: three-badges
+    label: Trois cartes à pictogramme
+    enabled: true
+  - id: three-options
+    label: Trois options
+    enabled: true
+  - id: three-arrows
+    label: Trois flèches numérotées
+    enabled: true
+  - id: three-steps
+    label: Trois étapes sur une ligne
+    enabled: true
+  - id: three-rows
+    label: Trois bandeaux numérotés
+    enabled: true
+  - id: swot
+    label: Matrice SWOT
+    enabled: true
+  - id: four-tabs
+    label: Quatre onglets numérotés
+    enabled: true
+  - id: four-columns
+    label: Quatre colonnes de couleur
+    enabled: true
+  - id: four-panels
+    label: Quatre panneaux titrés
+    enabled: true
+  - id: pyramid
+    label: Pyramide à quatre niveaux
+    enabled: true
+  - id: four-pins
+    label: Quatre jalons sur une frise
+    enabled: true
+  - id: four-chevrons
+    label: Quatre chevrons
+    enabled: true
+  - id: four-quadrants
+    label: Cercle en quatre quadrants
+    enabled: true
+  - id: six-cards
+    label: Six cartes numérotées
+    enabled: true
+  - id: funnel
+    label: Entonnoir en cinq étapes
+    enabled: true
+  - id: five-dates
+    label: Frise à cinq dates
+    enabled: true
+  - id: seven-dates
+    label: Frise à sept dates
+    enabled: true

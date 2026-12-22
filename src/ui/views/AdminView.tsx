@@ -1,6 +1,9 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Check, Globe, Image as ImageIcon, FileText, KeyRound, Loader2, LogOut, RefreshCw, ShieldCheck } from 'lucide-react';
-import { adminLogin, adminLogout, adminToken, AdminError, getLiteLLM, getModels, LiteLLMInfo, ModelsConfig, ProxyModel, putLiteLLM, putModels } from '../../admin/api';
+import { adminLogin, adminLogout, adminToken, AdminError, AdminLibrary, getLibrary, getLiteLLM, getModels, LiteLLMInfo, ModelsConfig, ProxyModel, putLibrary, putLiteLLM, putModels } from '../../admin/api';
+import { PatternId } from '../../planner/catalog';
+import { thumbUrl } from '../../state/library';
+import PatternThumb from '../PatternThumb';
 
 /** Administration (hors PowerPoint) : connexion, clé de l'application, modèles autorisés. */
 export default function AdminView() {
@@ -24,6 +27,7 @@ export default function AdminView() {
         </div>
         <AppKey onExpired={() => setLogged(false)} />
         <Models onExpired={() => setLogged(false)} />
+        <Library onExpired={() => setLogged(false)} />
       </div>
     </div>
   );
@@ -299,6 +303,133 @@ function Models({ onExpired }: { onExpired: () => void }) {
         </button>
         <button className="btn-primary px-3 py-1 text-xs" onClick={save} disabled={saving || !changed}>
           {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : saved ? <Check className="h-3 w-3" /> : null} Enregistrer
+        </button>
+      </div>
+    </Section>
+  );
+}
+
+type Lib = AdminLibrary;
+
+function Library({ onExpired }: { onExpired: () => void }) {
+  const [saved, setSaved] = useState<Lib | null>(null);
+  const [draft, setDraft] = useState<Lib | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const fail = useExpiry(onExpired);
+
+  useEffect(() => {
+    getLibrary()
+      .then((l) => {
+        setSaved(l);
+        setDraft(structuredClone(l));
+      })
+      .catch((e) => setError(fail(e)));
+  }, [fail]);
+
+  const changed = !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
+  const setPattern = (i: number, v: Partial<Lib['patterns'][number]>) => setDraft((d) => d && { ...d, patterns: d.patterns.map((p, j) => (j === i ? { ...p, ...v } : p)) });
+  const setVisual = (i: number, v: Partial<Lib['visuals'][number]>) => setDraft((d) => d && { ...d, visuals: d.visuals.map((p, j) => (j === i ? { ...p, ...v } : p)) });
+  const move = (i: number, by: number) =>
+    setDraft((d) => {
+      if (!d || i + by < 0 || i + by >= d.patterns.length) return d;
+      const patterns = [...d.patterns];
+      [patterns[i], patterns[i + by]] = [patterns[i + by], patterns[i]];
+      return { ...d, patterns };
+    });
+
+  const save = async () => {
+    if (!draft) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const l = await putLibrary({
+        patterns: draft.patterns.map((p) => ({ id: p.id, label: p.label, when: p.when, enabled: p.enabled !== false })),
+        visuals: draft.visuals.map((v) => ({ id: v.id, label: v.label, enabled: v.enabled })),
+      });
+      setSaved(l);
+      setDraft(structuredClone(l));
+      setDone(true);
+      setTimeout(() => setDone(false), 1500);
+    } catch (e) {
+      setError(fail(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Bibliothèque" hint="Modèles que l'IA peut choisir dans un plan, et visuels de la trame. Les utilisateurs voient les changements à leur prochaine ouverture du volet (ou sous 5 minutes).">
+      {!draft && !error && (
+        <p className="flex items-center gap-2 text-xs text-ink-500">
+          <Loader2 className="h-3 w-3 animate-spin" /> Lecture de la bibliothèque…
+        </p>
+      )}
+      {draft && (
+        <>
+          <h4 className="mb-1 text-[11px] font-semibold text-ink-600 dark:text-ink-300">Modèles de diapositive</h4>
+          <p className="mb-2 text-[11px] text-ink-400">La consigne dit à l'IA quand choisir le modèle. « Liste à puces » reste toujours actif : c'est le modèle de repli.</p>
+          <ul className="divide-y divide-ink-100 dark:divide-ink-800">
+            {draft.patterns.map((p, i) => {
+              const on = p.enabled !== false;
+              const locked = p.id === 'bullets';
+              return (
+                <li key={p.id} className={`flex items-start gap-3 py-2 ${on ? '' : 'opacity-50'}`}>
+                  <input type="checkbox" className="mt-2" checked={on} disabled={locked} onChange={() => setPattern(i, { enabled: !on })} aria-label={`Activer ${p.label}`} />
+                  <PatternThumb id={p.id as PatternId} className="mt-0.5 h-9 w-16 shrink-0 rounded border border-ink-100 bg-white dark:border-ink-800 dark:bg-ink-900" />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <input className="field py-0.5 text-xs font-medium" value={p.label} onChange={(e) => setPattern(i, { label: e.target.value })} aria-label="Libellé" />
+                      <code className="shrink-0 text-[10px] text-ink-400">{p.id}</code>
+                      {p.needs && <span className="shrink-0 text-[10px] text-ink-400" title="Nécessite une disposition du masque">masque</span>}
+                    </div>
+                    <textarea className="field min-h-[2.2rem] py-1 text-[11px]" rows={2} value={p.when} onChange={(e) => setPattern(i, { when: e.target.value })} aria-label="Quand l'utiliser" />
+                  </div>
+                  <span className="flex shrink-0 flex-col">
+                    <button className="icon-btn h-5 w-5 text-[10px]" title="Monter" disabled={i === 0} onClick={() => move(i, -1)}>
+                      ↑
+                    </button>
+                    <button className="icon-btn h-5 w-5 text-[10px]" title="Descendre" disabled={i === draft.patterns.length - 1} onClick={() => move(i, 1)}>
+                      ↓
+                    </button>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+
+          <h4 className="mb-1 mt-4 text-[11px] font-semibold text-ink-600 dark:text-ink-300">Visuels de la trame ({draft.visuals.filter((v) => v.enabled).length} actifs sur {draft.visuals.length})</h4>
+          <p className="mb-2 text-[11px] text-ink-400">Un visuel inactif n'est plus proposé ni utilisé automatiquement.</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {draft.visuals.map((v, i) => (
+              <div key={v.id} className={`rounded-lg border p-1.5 ${v.enabled ? 'border-ink-200 dark:border-ink-700' : 'border-dashed border-ink-200 opacity-50 dark:border-ink-700'}`}>
+                <div className="flex h-20 items-center justify-center rounded bg-white">{v.thumb && <img src={thumbUrl(v.id)} alt="" loading="lazy" className="max-h-20 max-w-full object-contain" />}</div>
+                <div className="mt-1 flex items-center gap-1.5">
+                  <input type="checkbox" checked={v.enabled} onChange={() => setVisual(i, { enabled: !v.enabled })} aria-label={`Activer ${v.label}`} />
+                  <input className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 text-[11px] hover:border-ink-200 focus:border-brand-500 focus:outline-none dark:hover:border-ink-700" value={v.label} onChange={(e) => setVisual(i, { label: e.target.value })} aria-label="Libellé" />
+                </div>
+                <p className="px-1 text-[10px] text-ink-400">
+                  {Object.entries(v.fits)
+                    .map(([k, n]) => `${k} ${n.join('/')}`)
+                    .join(' · ')}{' '}
+                  · trame p. {v.source}
+                </p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      <div className="mt-3 flex items-center gap-2 text-[11px] text-ink-500">
+        {saved && <span>{saved.version ? `Version ${saved.version}` : 'Valeurs livrées'}</span>}
+        {error && <span className="text-brand-700">{error}</span>}
+        {changed && (
+          <button className="ml-auto text-[11px] text-ink-500 hover:underline" onClick={() => saved && setDraft(structuredClone(saved))}>
+            Annuler les modifications
+          </button>
+        )}
+        <button className={`btn-primary px-3 py-1 text-xs ${changed ? '' : 'ml-auto'}`} onClick={save} disabled={busy || !changed}>
+          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : done ? <Check className="h-3 w-3" /> : null} Enregistrer
         </button>
       </div>
     </Section>

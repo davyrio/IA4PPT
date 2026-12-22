@@ -1,11 +1,11 @@
-"""Construit la bibliothèque de visuels (public/library/visuels.json) à partir de la trame graphique.
+"""Construit la bibliothèque de visuels (server/seed/library/visuels.json) à partir de la trame graphique.
 
 Chaque visuel est une diapositive de la trame dont on garde les formes (sans le titre ni les
 espaces réservés), regroupées dans un groupe unique que l'application place dans la zone de
 contenu du cadre. Les textes d'exemple sont remplacés par des jetons « {{i.champ}} » que
 l'application remplit (i : numéro d'élément ; champ : value, title, text, heading).
 
-Usage : python scripts/build_library.py "<trame>.pptx" [public/library/visuels.json]
+Usage : python scripts/build_library.py "<trame>.pptx" [server/seed/library/visuels.json]
 """
 import copy
 import json
@@ -356,4 +356,4 @@ def build(trame, dest):
 
 
 if __name__ == '__main__':
-    build(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else 'public/library/visuels.json')
+    build(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else 'server/seed/library/visuels.json')

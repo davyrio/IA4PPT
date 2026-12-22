@@ -9,6 +9,8 @@ export interface PlanSlide {
   /** Phrase à retenir, affichée sous le titre */
   message: string;
   pattern: PatternId;
+  /** Visuel de la trame choisi par l'utilisateur ; « none » : sans visuel ; absent : automatique */
+  visual?: string;
   /** Ce que la diapositive contiendra (points, chiffres, étapes) */
   content: string;
 }

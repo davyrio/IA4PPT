@@ -20,8 +20,13 @@ export default function DocOrigin() {
       <div className="min-w-0 flex-1">
         <p>
           Cette conversation vient de <span className="font-medium">{url ? `« ${name} »` : 'un autre document'}</span>
-          {url ? '.' : ', jamais enregistré : il ne peut pas être rouvert. Vous pouvez continuer ici.'}
+          .
         </p>
+        {!url && (
+          <p className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300">
+            Son emplacement n'est pas connu (le fichier a été enregistré après la conversation, ou jamais). Ouvrez-le depuis PowerPoint : sa conversation y reviendra d'elle-même. Vous pouvez aussi continuer ici.
+          </p>
+        )}
         {url && (
           <div className="mt-1 flex flex-wrap gap-1.5">
             {canOpenDocument(url) ? (

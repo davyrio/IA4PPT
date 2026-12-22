@@ -3,7 +3,7 @@ import { LLMClient, ChatMessage } from '../llm/client';
 import { Attachment, recallAttachment, rememberAttachment } from '../llm/attachments';
 import { LLMSettings, loadSettings, saveSettings, isConfigured } from './settings';
 import { Conversation, Message, emptyConversation, loadConversation, newId, resumed, saveConversation } from './conversation';
-import { HistoryEntry, isCurrentDocument, listHistory, loadFromHistory } from './history';
+import { HistoryEntry, isCurrentDocument, listHistory, loadFromHistory, refreshDocumentUrl } from './history';
 import { Budget, fetchBudget, onUsage } from '../llm/usage';
 import { loadTemplate, TemplateState } from '../office/templateLoader';
 import { finalize } from '../template/classify';
@@ -459,6 +459,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setConversation(emptyConversation());
   }, []);
 
+  // Adresse du fichier : lue au démarrage puis toutes les 20 s (elle apparaît à l'enregistrement)
+  useEffect(() => {
+    refreshDocumentUrl();
+    const every = window.setInterval(refreshDocumentUrl, 20000);
+    return () => window.clearInterval(every);
+  }, []);
   const [origin, setOrigin] = useState<HistoryEntry | null>(null);
   const dismissOrigin = useCallback(() => setOrigin(null), []);
   const openConversation = useCallback(

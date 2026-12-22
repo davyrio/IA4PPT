@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ExternalLink, FileText, MessageSquare, Trash2 } from 'lucide-react';
 import { useStore } from '../../state/store';
-import { canOpenDocument, documentIdentity, HistoryEntry, listHistory, openDocument, removeFromHistory } from '../../state/history';
+import { canOpenDocument, documentIdentity, HistoryEntry, listHistory, openDocument, refreshDocumentUrl, removeFromHistory } from '../../state/history';
 
 function when(iso: string) {
   const d = new Date(iso);
@@ -16,6 +16,10 @@ function when(iso: string) {
 export default function HistoryView() {
   const { conversation, openConversation, busy } = useStore();
   const [items, setItems] = useState<HistoryEntry[]>(listHistory);
+  // Document enregistré depuis : son adresse est rattachée à ses conversations
+  useEffect(() => {
+    refreshDocumentUrl().then(() => setItems(listHistory()));
+  }, []);
   const doc = documentIdentity();
   const mine = (e: HistoryEntry) => e.id === conversation.id || (doc.docId && e.docId === doc.docId) || (doc.docUrl && e.docUrl === doc.docUrl);
   const here = items.filter(mine);

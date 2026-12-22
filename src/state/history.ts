@@ -46,6 +46,40 @@ export function removeFromHistory(id: string) {
   localStorage.setItem(INDEX, JSON.stringify(listHistory().filter((e) => e.id !== id)));
 }
 
+/** Adresse du fichier lue à jour (Office.context.document.url ne change pas après un enregistrement) */
+let liveUrl: string | undefined;
+
+/**
+ * Relit l'adresse du fichier ouvert ; si elle a changé (document enregistré depuis l'ouverture
+ * du volet), les conversations de ce document dans l'historique la reçoivent.
+ */
+export async function refreshDocumentUrl(): Promise<void> {
+  if (typeof Office === 'undefined' || !Office.context?.document?.getFilePropertiesAsync) return;
+  const url = await new Promise<string>((resolve) =>
+    Office.context.document.getFilePropertiesAsync((r) => resolve(r.status === Office.AsyncResultStatus.Succeeded ? (r.value?.url ?? '') : ''))
+  );
+  if (!url || url === liveUrl) return;
+  liveUrl = url;
+  const doc = documentIdentity();
+  if (!doc.docId) return;
+  const index = listHistory();
+  let changed = false;
+  for (const e of index) {
+    if (e.docId === doc.docId && e.docUrl !== doc.docUrl) {
+      e.docUrl = doc.docUrl;
+      e.docName = doc.docName;
+      changed = true;
+    }
+  }
+  if (changed) {
+    try {
+      localStorage.setItem(INDEX, JSON.stringify(index));
+    } catch {
+      /* stockage plein */
+    }
+  }
+}
+
 /** Identité du document ouvert : identifiant gardé dans le document, chemin du fichier. */
 export function documentIdentity(): { docId?: string; docUrl?: string; docName?: string } {
   let docId: string | undefined;
@@ -57,7 +91,7 @@ export function documentIdentity(): { docId?: string; docUrl?: string; docName?:
         docId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
         setDocSetting(DOC_ID, docId);
       }
-      docUrl = Office.context.document.url || undefined;
+      docUrl = liveUrl || Office.context.document.url || undefined;
     }
   } catch {
     /* hors d'Office */

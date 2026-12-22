@@ -517,7 +517,7 @@ volet : plus d'annulation après un rechargement. Composant : `src/ui/ChangeUndo
 
 **Retouches à la main** : PowerPoint ne signale pas les modifications de contenu, seulement les
 changements de sélection. Chaque diapositive InexIA porte l'empreinte de ses textes (étiquette
-`INEXIA_PRINT`, sans numéro, pied de page ni date), notée après chaque passage d'InexIA (création,
+`INEXIA_PRINT`, textes des groupes et tableaux compris, sans numéro, pied de page ni date), notée après chaque passage d'InexIA (création,
 modification, image, annulation). Elle est comparée quand on quitte une diapositive, quand on
 revient dans le volet, et pour toutes les diapositives à l'ouverture du volet (retouches faites volet
 fermé). Une retouche met à jour le plan (titre, message) et affiche « Diapositive N retouchée à la

@@ -444,29 +444,46 @@ async function editableTexts(slideId: string): Promise<{ id: string; text: strin
 export async function slideFingerprint(slideId: string): Promise<string | null> {
   try {
     return await PowerPoint.run(async (ctx) => {
-      const shapes = ctx.presentation.slides.getItem(slideId).shapes.load('items/id,items/type');
-      await ctx.sync();
-      const phs = shapes.items.map((s) => (s.type === PowerPoint.ShapeType.placeholder ? s.placeholderFormat.load('type,containedType') : null));
-      await ctx.sync();
-      // Numéro, pied de page et date changent sans retouche (diapositives déplacées) : ignorés
-      const kept = shapes.items.filter((_, i) => !/footer|slideNumber|date/i.test(String(phs[i]?.type ?? '')));
-      const textual = new Set<string>([PowerPoint.ShapeType.geometricShape, PowerPoint.ShapeType.textBox, PowerPoint.ShapeType.placeholder]);
-      const frames = kept.map((s) => {
-        const ph = phs[shapes.items.indexOf(s)];
-        return textual.has(s.type) && !ph?.containedType ? s.textFrame.load('hasText') : null;
-      });
-      await ctx.sync();
-      const ranges = kept.map((s, i) => (frames[i]?.hasText ? s.textFrame.textRange.load('text') : null));
-      await ctx.sync();
-      const text = ranges.map((r) => r?.text ?? '').join('\u0001');
+      const textual = new Set<string>([PowerPoint.ShapeType.geometricShape, PowerPoint.ShapeType.textBox, PowerPoint.ShapeType.placeholder, PowerPoint.ShapeType.freeform]);
+      const parts: string[] = [];
+      let count = 0;
+      // Formes d'un niveau, puis celles des groupes (visuels de la bibliothèque) et des tableaux
+      const walk = async (shapes: PowerPoint.ShapeCollection | PowerPoint.ShapeScopedCollection, depth: number) => {
+        shapes.load('items/id,items/type');
+        await ctx.sync();
+        const phs = shapes.items.map((s) => (s.type === PowerPoint.ShapeType.placeholder ? s.placeholderFormat.load('type,containedType') : null));
+        await ctx.sync();
+        // Numéro, pied de page et date changent sans retouche (diapositives déplacées) : ignorés
+        const kept = shapes.items.filter((_, i) => !/footer|slideNumber|date/i.test(String(phs[i]?.type ?? '')));
+        count += kept.length;
+        const frames = kept.map((s) => (textual.has(s.type) && !phs[shapes.items.indexOf(s)]?.containedType ? s.textFrame.load('hasText') : null));
+        const tables = kept.map((s) => (s.type === PowerPoint.ShapeType.table ? s.getTable().load('values') : null));
+        await ctx.sync().catch(() => undefined);
+        const ranges = kept.map((s, i) => (frames[i]?.hasText ? s.textFrame.textRange.load('text') : null));
+        await ctx.sync();
+        for (const [i, s] of kept.entries()) {
+          parts.push(ranges[i]?.text ?? '');
+          try {
+            if (tables[i]) parts.push(JSON.stringify(tables[i]!.values));
+          } catch {
+            // tableau illisible avec cette version d'Office
+          }
+          if (s.type === PowerPoint.ShapeType.group && depth < 4) await walk(s.group.shapes, depth + 1);
+        }
+      };
+      await walk(ctx.presentation.slides.getItem(slideId).shapes, 0);
+      const text = parts.join('\u0001');
       let h = 0;
       for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
-      return `${kept.length}:${text.length}:${h}`;
+      return `${PRINT_VERSION}${count}:${text.length}:${h}`;
     });
   } catch {
     return null;
   }
 }
+
+/** Version du calcul d'empreinte : une empreinte d'une autre version est recalculée, pas comparée. */
+const PRINT_VERSION = 'v2:';
 
 /** Étiquette de la diapositive : son empreinte au dernier passage d'InexIA (création, modification). */
 const PRINT_TAG = 'INEXIA_PRINT';
@@ -499,7 +516,7 @@ export async function manuallyEdited(slideId: string): Promise<boolean | undefin
   if (!saved?.content) return false;
   const now = await slideFingerprint(slideId);
   if (!now) return false;
-  if (!saved.print) {
+  if (!saved.print || !saved.print.startsWith(PRINT_VERSION)) {
     await stampSlides([slideId]);
     return undefined;
   }

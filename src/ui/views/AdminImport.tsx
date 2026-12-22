@@ -29,6 +29,7 @@ export function ImportVisuals({ lib, onLibrary, fail }: { lib: Lib; onLibrary: (
   const [slide, setSlide] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [asking, setAsking] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(() => {
@@ -80,7 +81,7 @@ export function ImportVisuals({ lib, onLibrary, fail }: { lib: Lib; onLibrary: (
   };
 
   const remove = async (m: ImportMeta) => {
-    if (!window.confirm(`Supprimer l'import « ${m.name} » ? Les visuels déjà ajoutés à la bibliothèque sont conservés.`)) return;
+    setAsking(null);
     await deleteImport(m.id).catch((e) => setError(fail(e)));
     if (current?.id === m.id) {
       setCurrent(null);
@@ -122,9 +123,21 @@ export function ImportVisuals({ lib, onLibrary, fail }: { lib: Lib; onLibrary: (
                 {m.status === 'rendering' ? `aperçus ${m.rendered}/${m.total ?? '…'}` : m.status === 'no-preview' ? 'sans aperçus' : m.status === 'error' ? 'aperçus en échec' : `${m.total} diapositives`} ·{' '}
                 {new Date(m.uploadedAt).toLocaleDateString('fr-FR')}
               </span>
-              <button className="icon-btn h-5 w-5" title="Supprimer l'import" onClick={() => remove(m)}>
-                <Trash2 className="h-3 w-3" />
-              </button>
+              {asking === m.id ? (
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <span className="text-ink-500">Supprimer l'import (les visuels ajoutés restent) ?</span>
+                  <button className="rounded bg-red-600 px-1.5 py-0.5 font-medium text-white hover:bg-red-700" onClick={() => remove(m)}>
+                    Supprimer
+                  </button>
+                  <button className="rounded px-1.5 py-0.5 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800" onClick={() => setAsking(null)}>
+                    Annuler
+                  </button>
+                </span>
+              ) : (
+                <button className="icon-btn h-5 w-5" title="Supprimer l'import" onClick={() => setAsking(m.id)}>
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              )}
             </li>
           ))}
         </ul>

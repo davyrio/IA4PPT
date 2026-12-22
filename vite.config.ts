@@ -2,6 +2,7 @@ import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
+import { apiHandler } from './server/api.ts';
 
 /**
  * Outils de développement uniquement (serveur de dev, jamais dans le build) :
@@ -137,9 +138,22 @@ function devBridge(): Plugin {
   };
 }
 
+/** API du serveur (modèles autorisés, administration…), servie à la même adresse que le volet. */
+function inexiaApi(): Plugin {
+  return {
+    name: 'inexia-api',
+    configureServer(server) {
+      server.middlewares.use(apiHandler());
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(apiHandler());
+    },
+  };
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), devDiagnostics(), devBridge()],
+  plugins: [react(), inexiaApi(), devDiagnostics(), devBridge()],
   server: {
     port: 3000,
     strictPort: true,

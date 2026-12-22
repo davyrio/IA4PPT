@@ -5,6 +5,8 @@ import { LLMSettings, loadSettings, saveSettings, isConfigured } from './setting
 import { Conversation, Message, emptyConversation, loadConversation, newId, resumed, saveConversation } from './conversation';
 import { isCurrentDocument, listHistory, loadFromHistory, refreshDocumentUrl } from './history';
 import { Budget, fetchBudget, onUsage } from '../llm/usage';
+import { eligibleModels, fetchServerConfig, ServerConfig } from './serverConfig';
+import type { LLMModel } from '../llm/client';
 import { loadTemplate, TemplateState } from '../office/templateLoader';
 import { finalize } from '../template/classify';
 import { saveProfile } from '../template/cache';
@@ -60,7 +62,7 @@ function toChatMessages(history: Message[]): ChatMessage[] {
     }));
 }
 
-export type View = 'chat' | 'settings' | 'diagnostics' | 'charter' | 'history';
+export type View = 'chat' | 'settings' | 'diagnostics' | 'charter' | 'history' | 'admin';
 
 interface Store {
   view: View;
@@ -99,6 +101,12 @@ interface Store {
   goToSlide: (slideId: string) => Promise<boolean>;
   /** Remplace la photo d'une zone d'image créée */
   replacePhoto: (messageId: string, index: number, photo: Photo) => Promise<void>;
+  /** Configuration publiée par le serveur (modèles autorisés) ; null s'il est injoignable */
+  serverConfig: ServerConfig | null | undefined;
+  /** Modèles proposés : ceux de la clé ∩ ceux autorisés (null tant que la liste n'est pas lue) */
+  models: LLMModel[] | null;
+  /** Aucun modèle utilisable : message court, l'envoi est bloqué */
+  modelBlocker: string | null;
   /** Budget de la clé LiteLLM (null : pas de plafond ; undefined : inconnu) */
   budget: Budget | null | undefined;
   /** Diapositive sélectionnée dans PowerPoint (actions du Lot 2) */
@@ -131,7 +139,7 @@ const CONTEXT_MESSAGES = 30;
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<LLMSettings>(loadSettings);
   const configured = isConfigured(settings);
-  const [view, setView] = useState<View>(() => (isConfigured(loadSettings()) ? 'chat' : 'settings'));
+  const [view, setView] = useState<View>(() => (location.hash === '#admin' ? 'admin' : isConfigured(loadSettings()) ? 'chat' : 'settings'));
   const [conversation, setConversation] = useState<Conversation>(loadConversation);
   const [busy, setBusy] = useState(false);
   const [template, setTemplate] = useState<TemplateState>({ status: 'loading' });
@@ -141,6 +149,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [pendingBuild, setPendingBuild] = useState<string | null>(null);
   const [selected, setSelected] = useState<SelectedSlide | null>(null);
   const [budget, setBudget] = useState<Budget | null | undefined>(undefined);
+  const [serverConfig, setServerConfig] = useState<ServerConfig | null | undefined>(undefined);
+  const [userModels, setUserModels] = useState<LLMModel[] | null>(null);
+
+  // Configuration du serveur (modèles autorisés) : au démarrage puis toutes les 5 minutes
+  useEffect(() => {
+    const load = () => fetchServerConfig().then(setServerConfig);
+    load();
+    const every = window.setInterval(load, 5 * 60000);
+    return () => window.clearInterval(every);
+  }, []);
+  // Modèles de la clé de l'utilisateur
+  useEffect(() => {
+    if (!isConfigured(settings)) return setUserModels(null);
+    LLMClient.listModels(settings.endpoint, settings.apiKey)
+      .then(setUserModels)
+      .catch(() => setUserModels(null));
+  }, [settings.endpoint, settings.apiKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const models = useMemo(() => (userModels && serverConfig !== undefined ? eligibleModels(userModels, serverConfig) : null), [userModels, serverConfig]);
+  const modelBlocker = models && !models.length ? "Aucun modèle de votre clé n'est autorisé pour PowerPoint. Demandez à l'administrateur InexIA d'en ouvrir un." : null;
+  // Modèle choisi devenu non autorisé : bascule sur le modèle par défaut (ou le premier autorisé)
+  useEffect(() => {
+    if (!models?.length || models.some((m) => m.id === settings.model)) return;
+    const preferred = serverConfig?.models.default && models.some((m) => m.id === serverConfig.models.default) ? serverConfig.models.default : models[0].id;
+    updateSettings({ ...settings, model: preferred });
+  }, [models]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Budget de la clé : au démarrage, après chaque appel (regroupés) et toutes les 5 minutes
   const budgetTimer = useRef<number>();
@@ -577,8 +610,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

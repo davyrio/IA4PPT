@@ -81,6 +81,30 @@ Le canal n'existe que sur le serveur de dev (`apply: 'serve'`) et dans le volet 
 développement : il est absent de la version livrée. Attention, le script agit sur la présentation
 ouverte.
 
+## Serveur et administration
+
+L'API (`server/api.ts`) est servie à la même adresse que le volet : par le serveur de dev
+(`npm run dev`), ou par le serveur autonome (`npm run build` puis `npm run server`, port `PORT`,
+3000 par défaut, HTTPS avec `.cert/` si présent).
+
+- Administration : ouvrir `https://localhost:3000/#admin` dans un navigateur (le bouton bouclier
+  de l'en-tête n'apparaît pas dans PowerPoint). Identifiant provisoire `admin` / `admin`.
+- Données : dossier `server-data/` (ou `INEXIA_DATA`), hors git.
+  - `secrets.yaml` : clé LiteLLM de l'application (`litellm.endpoint`, `litellm.appKey`) et
+    compte admin (`admin.user`, `admin.password`). Jamais renvoyés au volet.
+  - `config/models.yaml` : modèles autorisés (modifiable à la main ou depuis l'admin) ;
+    chaque enregistrement garde la version précédente dans `history/`.
+- Côté volet : modèles proposés = modèles de la clé de l'utilisateur ∩ modèles autorisés
+  (aucun autorisé = pas de filtre ; serveur injoignable = pas de filtre). Si le croisement est
+  vide, l'envoi est bloqué avec un message qui renvoie vers l'administrateur.
+
+| Route | Accès | Rôle |
+|---|---|---|
+| `GET /api/config` | public | modèles autorisés, noms affichés, modèle par défaut |
+| `POST /api/admin/login` | — | `{user, password}` → jeton de session (8 h) |
+| `GET/PUT /api/admin/litellm` | admin | adresse du proxy, clé de l'application |
+| `GET/PUT /api/admin/models` | admin | modèles du proxy (prix, capacités) et liste autorisée |
+
 ## Régénérer la bibliothèque de visuels
 
 Les visuels de la trame graphique sont décrits dans `scripts/build_library.py` (diapositive

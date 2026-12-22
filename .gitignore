@@ -31,3 +31,6 @@ diag/
 
 # Réglages locaux Claude Code
 .claude/
+
+# Données du serveur (configuration publiée, historique, secrets : clé LiteLLM, mot de passe)
+server-data/

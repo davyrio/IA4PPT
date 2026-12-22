@@ -1,4 +1,4 @@
-import { ArrowLeft, History, Settings2, Stethoscope, SquarePen } from 'lucide-react';
+import { ArrowLeft, History, Settings2, ShieldCheck, Stethoscope, SquarePen } from 'lucide-react';
 import { useStore } from '../state/store';
 import TemplateChip from './TemplateChip';
 
@@ -14,7 +14,10 @@ export function Logo({ size = 22 }: { size?: number }) {
   );
 }
 
-const TITLES = { settings: 'Réglages', diagnostics: 'Diagnostic', charter: 'Charte du document', history: 'Conversations' } as const;
+const TITLES = { settings: 'Réglages', diagnostics: 'Diagnostic', charter: 'Charte du document', history: 'Conversations', admin: 'Administration' } as const;
+
+/** L'administration ne s'ouvre que hors de PowerPoint (navigateur). */
+const inPowerPoint = () => typeof Office !== 'undefined' && Office.context?.host === Office.HostType.PowerPoint;
 
 export default function Header() {
   const { view, setView, newConversation, conversation, busy } = useStore();
@@ -47,6 +50,11 @@ export default function Header() {
         >
           <SquarePen className="h-4 w-4" />
         </button>
+        {!inPowerPoint() && (
+          <button className="icon-btn" onClick={() => setView('admin')} title="Administration">
+            <ShieldCheck className="h-4 w-4" />
+          </button>
+        )}
         <button className="icon-btn" onClick={() => setView('diagnostics')} title="Diagnostic">
           <Stethoscope className="h-4 w-4" />
         </button>

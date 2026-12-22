@@ -15,7 +15,7 @@ interface Pending {
 }
 
 export default function Composer({ draft, onDraftConsumed }: { draft?: string; onDraftConsumed?: () => void }) {
-  const { send, stop, busy, settings, setView, updateSettings, checkDeck, template } = useStore();
+  const { send, stop, busy, settings, setView, updateSettings, checkDeck, template, modelBlocker } = useStore();
   const canCheck = template.status === 'ready' && template.source === 'document' && !busy;
   const [text, setText] = useState('');
   const [files, setFiles] = useState<Pending[]>([]);
@@ -76,7 +76,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
 
   const reading = files.some((f) => !f.attachment && !f.error);
   const ready = files.filter((f) => f.attachment).map((f) => f.attachment!);
-  const canSend = !busy && !reading && (text.trim() || ready.length > 0);
+  const canSend = !busy && !reading && !modelBlocker && (text.trim() || ready.length > 0);
 
   const submit = () => {
     if (!canSend) return;
@@ -229,6 +229,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
           )}
         </div>
       </div>
+      {modelBlocker && <p className="mt-1.5 rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700 dark:bg-red-500/10 dark:text-red-300">{modelBlocker}</p>}
       <UsageLine />
     </div>
   );

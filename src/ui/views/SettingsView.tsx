@@ -1,3 +1,4 @@
+import { eligibleModels, fetchServerConfig } from '../../state/serverConfig';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { CheckCircle2, Eye, EyeOff, Loader2, RefreshCw, XCircle, Zap } from 'lucide-react';
@@ -31,9 +32,13 @@ export default function SettingsView() {
     setLoadingModels(true);
     setModelsError('');
     try {
-      const list = await LLMClient.listModels(draft.endpoint, draft.apiKey);
+      // Modèles de la clé ∩ modèles autorisés par l'administrateur
+      const cfg = await fetchServerConfig();
+      const list = eligibleModels(await LLMClient.listModels(draft.endpoint, draft.apiKey), cfg);
       setModels(list);
-      if (!list.some((m) => m.id === draft.model)) setDraft((d) => ({ ...d, model: list[0]?.id ?? '' }));
+      if (!list.length) setModelsError("Aucun des modèles de cette clé n'est autorisé pour PowerPoint : demandez à l'administrateur InexIA.");
+      const preferred = cfg?.models.default && list.some((m) => m.id === cfg.models.default) ? cfg.models.default : list[0]?.id;
+      if (!list.some((m) => m.id === draft.model)) setDraft((d) => ({ ...d, model: preferred ?? '' }));
     } catch (e) {
       setModels([]);
       setModelsError((e as Error).message);

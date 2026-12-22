@@ -3,6 +3,8 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   Bookmark,
   Check,
   CheckCircle2,
@@ -251,7 +253,9 @@ function PendingPlan() {
 }
 
 export default function PlanCard({ message, isLast }: { message: Message; isLast: boolean }) {
-  const { updatePlan, retry, busy, conversation, template, building, buildBlocker, createSlides, builtSlides, stop } = useStore();
+  const { updatePlan, retry, busy, conversation, template, building, buildBlocker, createSlides, builtSlides, stop, settings } = useStore();
+  // Plan replié : par défaut en création directe (les diapositives sont créées sans attendre)
+  const [folded, setFolded] = useState(() => !!settings.directBuild);
   const [confirm, setConfirm] = useState<number | null>(null);
   const [undo, setUndo] = useState<{ plan: PlanDoc; label: string } | null>(null);
   const [details, setDetails] = useState<Record<string, boolean>>({});
@@ -314,9 +318,12 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
 
   return (
     <div className="overflow-hidden rounded-xl border border-ink-200 dark:border-ink-700">
-      <div className="flex items-center gap-2 border-b border-ink-100 bg-ink-50 px-3 py-2 dark:border-ink-800 dark:bg-ink-900">
-        <ListTree className="h-3.5 w-3.5 text-brand-500" />
-        <span className="text-xs font-semibold">Plan proposé</span>
+      <div className={`flex items-center gap-2 bg-ink-50 px-3 py-2 dark:bg-ink-900 ${folded ? '' : 'border-b border-ink-100 dark:border-ink-800'}`}>
+        <button className="-ml-1 flex min-w-0 items-center gap-1.5 rounded text-left hover:text-brand-600" onClick={() => setFolded(!folded)} aria-expanded={!folded} title={folded ? 'Afficher le plan' : 'Replier le plan'}>
+          {folded ? <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-400" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-400" />}
+          <ListTree className="h-3.5 w-3.5 shrink-0 text-brand-500" />
+          <span className="text-xs font-semibold">Plan proposé</span>
+        </button>
         <span className="text-[11px] text-ink-400">v{plan.revision}</span>
         <span className="ml-auto text-[11px] text-ink-500" title={`${content} diapositives de contenu, plus couverture, sommaire, intercalaires et fin`}>
           {total} diapositives
@@ -328,6 +335,12 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
         )}
       </div>
 
+      {folded ? (
+        <button className="block w-full px-3 py-2 text-left hover:bg-ink-50 dark:hover:bg-ink-900" onClick={() => setFolded(false)} title="Afficher le plan">
+          <p className="truncate text-[13px] font-semibold text-ink-900 dark:text-ink-50">{plan.title}</p>
+          <p className="truncate text-[11px] text-ink-500">{plan.sections.map((sec) => sec.title).join(' · ')}</p>
+        </button>
+      ) : (
       <div className="space-y-3 px-3 py-3">
         <div>
           <AutoText label="Titre de la présentation" value={plan.title} readOnly={!editable} onChange={(v) => edit((p) => void (p.title = v))} className="text-sm font-semibold" />
@@ -452,6 +465,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
           </p>
         )}
       </div>
+      )}
 
       {editable && (
         <div className="flex flex-wrap items-center gap-2 border-t border-ink-100 px-3 py-2 dark:border-ink-800">

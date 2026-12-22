@@ -96,7 +96,8 @@ function lines(text: string, wPt: number, size: number): number {
   }, 0);
 }
 
-const TEXT_TYPES = new Set<string>([PowerPoint.ShapeType.geometricShape, PowerPoint.ShapeType.textBox, PowerPoint.ShapeType.placeholder]);
+// Valeurs de PowerPoint.ShapeType, écrites en clair : le module se charge aussi hors de PowerPoint
+const TEXT_TYPES = new Set<string>(['GeometricShape', 'TextBox', 'Placeholder']);
 const FOOTERISH = /footer|slideNumber|date|header/i;
 
 export async function checkPresentation(profile: TemplateProfile, onProgress?: (done: number, total: number) => void): Promise<CheckReport> {

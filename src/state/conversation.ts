@@ -4,6 +4,7 @@ import type { PlanDoc } from '../planner/plan';
 import { Attachment, attachmentStub } from '../llm/attachments';
 import type { WebSource } from '../llm/client';
 import type { CheckReport } from '../edit/check';
+import { conversationForDocument, saveToHistory } from './history';
 
 export type MessageStatus = 'done' | 'streaming' | 'error' | 'stopped';
 
@@ -74,8 +75,12 @@ export function emptyConversation(): Conversation {
 }
 
 export function loadConversation(): Conversation {
-  const saved = getDocSetting<Conversation>(KEY);
-  if (!saved || !Array.isArray(saved.messages)) return emptyConversation();
+  const inDoc = getDocSetting<Conversation>(KEY);
+  const docSaved = inDoc && Array.isArray(inDoc.messages) ? inDoc : undefined;
+  // Copie locale du même document, plus récente si le fichier n'a pas été enregistré depuis
+  const local = conversationForDocument();
+  const saved = !docSaved ? local : local && local.id === docSaved.id && local.updatedAt > docSaved.updatedAt ? local : docSaved;
+  if (!saved) return emptyConversation();
   // Une réponse interrompue par la fermeture du volet n'est plus « en cours »
   return {
     ...saved,
@@ -89,4 +94,10 @@ export function saveConversation(c: Conversation): void {
     .slice(-MAX_MESSAGES)
     .map((m) => (m.attachments?.length ? { ...m, attachments: m.attachments.map(attachmentStub) } : m));
   setDocSetting(KEY, { ...c, messages });
+  saveToHistory({ ...c, messages });
+}
+
+/** Conversation reprise depuis l'historique : les réponses interrompues ne sont plus « en cours ». */
+export function resumed(c: Conversation): Conversation {
+  return { ...c, messages: c.messages.map((m) => (m.status === 'streaming' ? { ...m, status: 'stopped' as const } : m)) };
 }

@@ -2,7 +2,8 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 import { LLMClient, ChatMessage } from '../llm/client';
 import { Attachment, recallAttachment, rememberAttachment } from '../llm/attachments';
 import { LLMSettings, loadSettings, saveSettings, isConfigured } from './settings';
-import { Conversation, Message, emptyConversation, loadConversation, newId, saveConversation } from './conversation';
+import { Conversation, Message, emptyConversation, loadConversation, newId, resumed, saveConversation } from './conversation';
+import { loadFromHistory } from './history';
 import { loadTemplate, TemplateState } from '../office/templateLoader';
 import { finalize } from '../template/classify';
 import { saveProfile } from '../template/cache';
@@ -58,7 +59,7 @@ function toChatMessages(history: Message[]): ChatMessage[] {
     }));
 }
 
-export type View = 'chat' | 'settings' | 'diagnostics' | 'charter';
+export type View = 'chat' | 'settings' | 'diagnostics' | 'charter' | 'history';
 
 interface Store {
   view: View;
@@ -72,6 +73,8 @@ interface Store {
   stop: () => void;
   retry: () => Promise<void>;
   newConversation: () => void;
+  /** Reprend une conversation de l'historique (la conversation en cours y reste) */
+  openConversation: (id: string) => void;
   template: TemplateState;
   /** Relit le masque ; `reanalyse` ignore le cache (les corrections manuelles sont gardées) */
   refreshTemplate: (reanalyse?: boolean) => void;
@@ -424,6 +427,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setConversation(emptyConversation());
   }, []);
 
+  const openConversation = useCallback(
+    (id: string) => {
+      if (busy) return;
+      const c = loadFromHistory(id);
+      if (!c) return;
+      if (conversation.messages.length) saveConversation(conversation);
+      setConversation(resumed(c));
+      setView('chat');
+    },
+    [busy, conversation]
+  );
+
   // Diapositive sélectionnée : suivie dans PowerPoint uniquement
   const inDocument = template.status === 'ready' && template.source === 'document';
   const refreshSelection = useCallback(() => {
@@ -516,8 +531,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

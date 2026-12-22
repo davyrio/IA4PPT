@@ -4,6 +4,7 @@ import ChatView from './ui/ChatView';
 import SettingsView from './ui/views/SettingsView';
 import DiagnosticsView from './ui/views/DiagnosticsView';
 import CharterView from './ui/views/CharterView';
+import HistoryView from './ui/views/HistoryView';
 
 function Shell() {
   const { view } = useStore();
@@ -14,6 +15,7 @@ function Shell() {
       {view === 'settings' && <SettingsView />}
       {view === 'diagnostics' && <DiagnosticsView />}
       {view === 'charter' && <CharterView />}
+      {view === 'history' && <HistoryView />}
     </div>
   );
 }

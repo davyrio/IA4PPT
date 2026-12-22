@@ -1,4 +1,4 @@
-import { ArrowLeft, Settings2, Stethoscope, SquarePen } from 'lucide-react';
+import { ArrowLeft, History, Settings2, Stethoscope, SquarePen } from 'lucide-react';
 import { useStore } from '../state/store';
 import TemplateChip from './TemplateChip';
 
@@ -14,7 +14,7 @@ export function Logo({ size = 22 }: { size?: number }) {
   );
 }
 
-const TITLES = { settings: 'Réglages', diagnostics: 'Diagnostic', charter: 'Charte du document' } as const;
+const TITLES = { settings: 'Réglages', diagnostics: 'Diagnostic', charter: 'Charte du document', history: 'Conversations' } as const;
 
 export default function Header() {
   const { view, setView, newConversation, conversation, busy } = useStore();
@@ -36,6 +36,9 @@ export default function Header() {
       <span className="text-sm font-semibold tracking-tight">InexIA</span>
       <TemplateChip />
       <div className="ml-auto flex items-center">
+        <button className="icon-btn" onClick={() => setView('history')} title="Conversations précédentes">
+          <History className="h-4 w-4" />
+        </button>
         <button
           className="icon-btn"
           onClick={newConversation}

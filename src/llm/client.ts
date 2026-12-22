@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RawUsage, recordUsage } from './usage';
 import { LLMSettings } from '../state/settings';
 import { Attachment } from './attachments';
 import { connectorTools } from '../connectors/registry';
@@ -237,7 +238,11 @@ export class LLMClient {
       if (extra.schema) body.response_format = { type: 'json_schema', json_schema: { name: extra.schema.name, strict: true, schema: extra.schema.schema } };
       if (opts.maxTokens !== undefined) body.max_tokens = opts.maxTokens;
     }
-    if (extra.stream) body.stream = true;
+    if (extra.stream) {
+      body.stream = true;
+      // Jetons consommés renvoyés en fin de flux (coût de la présentation)
+      if (api === 'chat') body.stream_options = { include_usage: true };
+    }
     if (opts.temperature !== undefined) body.temperature = opts.temperature;
     return body;
   }
@@ -301,6 +306,7 @@ export class LLMClient {
       api = sent.api;
       body = sent.body;
       const { text, sources, data } = await LLMClient.read(sent.api, sent.res);
+      recordUsage(this.settings, this.model, (data as { usage?: RawUsage })?.usage);
       if (!text) throw new LLMError('Réponse du LLM sans contenu');
       if (sources.length) opts.onSources?.(sources);
       log({ at: new Date().toISOString(), kind: 'chat', api, model: this.model, ms: Math.round(performance.now() - t), ok: true, request: body, response: data });
@@ -358,7 +364,10 @@ export class LLMClient {
               push();
               opts.onStatus?.('writing');
             } else if (type?.startsWith('response.web_search_call')) opts.onStatus?.('searching');
-            else if (type === 'response.completed') sources = responsesSources(((ev.response as { output?: ResponsesOutput[] })?.output ?? []) as ResponsesOutput[]);
+            else if (type === 'response.completed') {
+              sources = responsesSources(((ev.response as { output?: ResponsesOutput[] })?.output ?? []) as ResponsesOutput[]);
+              recordUsage(this.settings, this.model, (ev.response as { usage?: RawUsage })?.usage);
+            }
             else if (type === 'response.failed' || type === 'error') {
               const err = (ev.response as { error?: { message?: string } })?.error?.message ?? (ev as { message?: string }).message ?? 'Réponse interrompue par le modèle';
               throw new LLMError(err);
@@ -371,6 +380,7 @@ export class LLMClient {
               push();
             }
             if (delta) sources = dedupe([...sources, ...chatSources(delta)]);
+            if (ev.usage) recordUsage(this.settings, this.model, ev.usage as RawUsage);
           }
         }
       }
@@ -412,6 +422,7 @@ export class LLMClient {
         api = sent.api;
         body = sent.body;
         const read = await LLMClient.read(sent.api, sent.res);
+        recordUsage(this.settings, this.model, (read.data as { usage?: RawUsage })?.usage);
         raw = read.text;
         allSources.push(...read.sources);
         const parsed = schema.parse(JSON.parse(extractJson(raw)));

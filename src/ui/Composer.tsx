@@ -1,3 +1,5 @@
+import ModelPicker from './ModelPicker';
+import UsageLine from './UsageLine';
 import { ClipboardEvent, DragEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Check, ChevronRight, Globe, Paperclip, Plug, Plus, Square, Zap, ShieldCheck } from 'lucide-react';
 import { useStore } from '../state/store';
@@ -13,7 +15,7 @@ interface Pending {
 }
 
 export default function Composer({ draft, onDraftConsumed }: { draft?: string; onDraftConsumed?: () => void }) {
-  const { send, stop, busy, settings, configured, setView, updateSettings, checkDeck, template } = useStore();
+  const { send, stop, busy, settings, setView, updateSettings, checkDeck, template } = useStore();
   const canCheck = template.status === 'ready' && template.source === 'document' && !busy;
   const [text, setText] = useState('');
   const [files, setFiles] = useState<Pending[]>([]);
@@ -210,13 +212,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
               <Zap className="h-3 w-3" /> Direct
             </button>
           )}
-          <button
-            onClick={() => setView('settings')}
-            className="ml-auto max-w-[45%] truncate rounded-md px-1.5 py-1 text-[11px] text-ink-500 hover:bg-ink-100 dark:text-ink-400 dark:hover:bg-ink-800"
-            title="Changer de modèle"
-          >
-            {configured ? settings.model : 'Configurer le modèle'}
-          </button>
+          <ModelPicker />
           {busy ? (
             <button onClick={stop} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-900 text-white dark:bg-ink-100 dark:text-ink-900" title="Arrêter">
               <Square className="h-3 w-3 fill-current" />
@@ -233,7 +229,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
           )}
         </div>
       </div>
-      <p className="mt-1.5 text-center text-[10px] text-ink-400">InexIA peut se tromper. Relisez les contenus avant diffusion.</p>
+      <UsageLine />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { Attachment, recallAttachment, rememberAttachment } from '../llm/attachm
 import { LLMSettings, loadSettings, saveSettings, isConfigured } from './settings';
 import { Conversation, Message, emptyConversation, loadConversation, newId, resumed, saveConversation } from './conversation';
 import { loadFromHistory } from './history';
+import { Budget, fetchBudget, onUsage } from '../llm/usage';
 import { loadTemplate, TemplateState } from '../office/templateLoader';
 import { finalize } from '../template/classify';
 import { saveProfile } from '../template/cache';
@@ -98,6 +99,8 @@ interface Store {
   goToSlide: (slideId: string) => Promise<boolean>;
   /** Remplace la photo d'une zone d'image créée */
   replacePhoto: (messageId: string, index: number, photo: Photo) => Promise<void>;
+  /** Budget de la clé LiteLLM (null : pas de plafond ; undefined : inconnu) */
+  budget: Budget | null | undefined;
   /** Diapositive sélectionnée dans PowerPoint (actions du Lot 2) */
   selected: SelectedSlide | null;
   /** Action en cours ou dernier résultat sur la diapositive sélectionnée */
@@ -137,6 +140,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   /** Création directe : plan à créer dès qu'il est prêt */
   const [pendingBuild, setPendingBuild] = useState<string | null>(null);
   const [selected, setSelected] = useState<SelectedSlide | null>(null);
+  const [budget, setBudget] = useState<Budget | null | undefined>(undefined);
+
+  // Budget de la clé : au démarrage, après chaque appel (regroupés) et toutes les 5 minutes
+  const budgetTimer = useRef<number>();
+  const refreshBudget = useCallback(() => {
+    if (!isConfigured(settings)) return setBudget(undefined);
+    fetchBudget(settings)
+      .then(setBudget)
+      .catch(() => setBudget(undefined));
+  }, [settings]);
+  useEffect(() => {
+    refreshBudget();
+    const every = window.setInterval(refreshBudget, 5 * 60000);
+    return () => window.clearInterval(every);
+  }, [refreshBudget]);
+  // Coût de chaque appel ajouté à la conversation en cours
+  useEffect(
+    () =>
+      onUsage((cost) => {
+        setConversation((c) => ({ ...c, cost: (c.cost ?? 0) + cost }));
+        window.clearTimeout(budgetTimer.current);
+        budgetTimer.current = window.setTimeout(refreshBudget, 4000);
+      }),
+    [refreshBudget]
+  );
   const [slideTask, setSlideTask] = useState<SlideTask | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -531,8 +559,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

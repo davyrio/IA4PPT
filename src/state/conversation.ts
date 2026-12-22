@@ -61,6 +61,8 @@ export interface Conversation {
   createdAt: string;
   updatedAt: string;
   messages: Message[];
+  /** Coût estimé des appels au modèle pour cette conversation (dollars) */
+  cost?: number;
 }
 
 const KEY = 'inexia.conversation';

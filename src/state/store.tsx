@@ -3,7 +3,7 @@ import { LLMClient, ChatMessage } from '../llm/client';
 import { Attachment, recallAttachment, rememberAttachment } from '../llm/attachments';
 import { LLMSettings, loadSettings, saveSettings, isConfigured } from './settings';
 import { Conversation, Message, emptyConversation, loadConversation, newId, resumed, saveConversation } from './conversation';
-import { loadFromHistory } from './history';
+import { HistoryEntry, isCurrentDocument, listHistory, loadFromHistory } from './history';
 import { Budget, fetchBudget, onUsage } from '../llm/usage';
 import { loadTemplate, TemplateState } from '../office/templateLoader';
 import { finalize } from '../template/classify';
@@ -76,6 +76,9 @@ interface Store {
   newConversation: () => void;
   /** Reprend une conversation de l'historique (la conversation en cours y reste) */
   openConversation: (id: string) => void;
+  /** Conversation reprise d'un autre document : de quel document elle vient */
+  origin: HistoryEntry | null;
+  dismissOrigin: () => void;
   template: TemplateState;
   /** Relit le masque ; `reanalyse` ignore le cache (les corrections manuelles sont gardées) */
   refreshTemplate: (reanalyse?: boolean) => void;
@@ -452,16 +455,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const newConversation = useCallback(() => {
     abortRef.current?.abort();
+    setOrigin(null);
     setConversation(emptyConversation());
   }, []);
 
+  const [origin, setOrigin] = useState<HistoryEntry | null>(null);
+  const dismissOrigin = useCallback(() => setOrigin(null), []);
   const openConversation = useCallback(
     (id: string) => {
       if (busy) return;
       const c = loadFromHistory(id);
       if (!c) return;
+      // Repérer le document d'origine avant d'enregistrer la conversation ici
+      const entry = listHistory().find((e) => e.id === id);
+      const elsewhere = entry && (entry.docId || entry.docUrl) && !isCurrentDocument(entry) ? entry : null;
+      setOrigin(elsewhere);
       if (conversation.messages.length) saveConversation(conversation);
-      setConversation(resumed(c));
+      // Conversation d'un autre document : on en reprend une copie, l'originale reste liée à son fichier
+      setConversation(elsewhere ? { ...resumed(c), id: newId() } : resumed(c));
       setView('chat');
     },
     [busy, conversation]
@@ -559,8 +570,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, origin, dismissOrigin, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, origin, dismissOrigin, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -4,6 +4,7 @@ import { useStore } from '../state/store';
 import MessageItem from './MessageItem';
 import Composer from './Composer';
 import SlideBar from './SlideBar';
+import DocOrigin from './DocOrigin';
 import { Logo } from './Header';
 
 const SUGGESTIONS = [
@@ -80,6 +81,7 @@ export default function ChatView() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <DocOrigin />
       <div ref={scrollRef} onScroll={onScroll} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {messages.length === 0 ? (
           <EmptyState onPick={setDraft} />

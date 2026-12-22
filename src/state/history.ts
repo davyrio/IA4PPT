@@ -62,7 +62,13 @@ export function documentIdentity(): { docId?: string; docUrl?: string; docName?:
   } catch {
     /* hors d'Office */
   }
-  const docName = docUrl?.split(/[\\/]/).pop()?.replace(/\.pptx?$/i, '');
+  const last = docUrl?.split(/[\\/]/).pop()?.split('?')[0];
+  let docName = last?.replace(/\.pptx?$/i, '');
+  try {
+    if (docName) docName = decodeURIComponent(docName);
+  } catch {
+    /* nom laissé tel quel */
+  }
   return { docId, docUrl, docName };
 }
 
@@ -99,4 +105,24 @@ export function saveToHistory(c: Conversation, doc = documentIdentity()) {
 export function conversationForDocument(doc = documentIdentity()): Conversation | undefined {
   const hit = listHistory().find((e) => (doc.docId && e.docId === doc.docId) || (doc.docUrl && e.docUrl === doc.docUrl));
   return hit ? loadFromHistory(hit.id) : undefined;
+}
+
+/** Le document d'origine peut-il être ouvert depuis le volet ? (fichier en ligne uniquement) */
+export function canOpenDocument(url?: string): url is string {
+  return !!url && /^https:\/\//i.test(url);
+}
+
+/**
+ * Ouvre le document d'une conversation. Le volet ne peut pas ouvrir un fichier local : seul un
+ * fichier OneDrive ou SharePoint (https) s'ouvre, dans le navigateur, qui propose ensuite
+ * « Ouvrir dans l'application de bureau ».
+ */
+export function openDocument(url: string) {
+  if (typeof Office !== 'undefined' && Office.context?.ui?.openBrowserWindow) Office.context.ui.openBrowserWindow(url);
+  else window.open(url, '_blank', 'noopener');
+}
+
+/** Cette entrée concerne-t-elle le document ouvert ? */
+export function isCurrentDocument(e: Pick<HistoryEntry, 'docId' | 'docUrl'>, doc = documentIdentity()): boolean {
+  return !!((doc.docId && e.docId === doc.docId) || (doc.docUrl && e.docUrl === doc.docUrl));
 }

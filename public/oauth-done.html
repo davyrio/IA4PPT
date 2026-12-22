@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>InexIA · Connexion</title>
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 14px/1.5 'Segoe UI', system-ui, sans-serif; color: #1f2937; background: #f7f7f8; }
+      .card { max-width: 360px; padding: 28px 32px; border-radius: 16px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08); text-align: center; }
+      .icon { width: 44px; height: 44px; margin: 0 auto 12px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; color: #fff; }
+      .ok { background: #059669; } .ko { background: #ef483e; }
+      h1 { margin: 0 0 6px; font-size: 16px; }
+      p { margin: 0; color: #6b7280; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div id="icon" class="icon ok">✓</div>
+      <h1 id="title">Connexion réussie</h1>
+      <p id="text">Vous pouvez fermer cette fenêtre et revenir à InexIA.</p>
+    </div>
+    <script>
+      // Fin de la connexion à un connecteur : prévient le volet (dialogue Office) ou la fenêtre
+      // d'origine (navigateur), puis se ferme.
+      var q = new URLSearchParams(location.search);
+      var msg = { type: 'inexia-oauth', status: q.get('status') || 'error', connector: q.get('connector') || '', message: q.get('message') || '' };
+      if (msg.status !== 'ok') {
+        document.getElementById('icon').className = 'icon ko';
+        document.getElementById('icon').textContent = '!';
+        document.getElementById('title').textContent = 'Connexion impossible';
+        document.getElementById('text').textContent = msg.message || 'La connexion a échoué. Relancez-la depuis InexIA.';
+      }
+      var sent = false;
+      function notify() {
+        if (sent) return;
+        try {
+          if (window.Office && Office.context && Office.context.ui && Office.context.ui.messageParent) {
+            Office.context.ui.messageParent(JSON.stringify(msg));
+            sent = true;
+            return;
+          }
+        } catch (e) {}
+        if (window.opener) {
+          window.opener.postMessage(msg, location.origin);
+          sent = true;
+          if (msg.status === 'ok') setTimeout(function () { window.close(); }, 1200);
+        }
+      }
+      if (window.Office && Office.onReady) Office.onReady(notify).catch(notify);
+      setTimeout(notify, 1500);
+    </script>
+  </body>
+</html>

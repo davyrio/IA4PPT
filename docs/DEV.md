@@ -162,6 +162,34 @@ Les visuels livrés supprimés sont marqués `deleted` dans le catalogue (restau
 ajoutés sont effacés. Vérifier un nouveau visuel sur une vraie diapositive : la mesure de la place
 reste une estimation (zone étroite de la trame, texte qui déborde sur un décor).
 
+## Connecteurs MCP
+
+Code : `server/mcp.ts` (client MCP « Streamable HTTP », découverte de l'authentification),
+`server/connectors.ts` (connecteurs, inscription, connexion OAuth, relais), `server/vault.ts`
+(coffre des jetons). Routes : en-tête de `server/api.ts`.
+
+- **Déclaration (admin)** : l'URL du serveur MCP suffit. La découverte essaie `initialize` sans
+  jeton : réponse 200 → mode `none` ; 401 → en-tête `WWW-Authenticate` (`resource_metadata`) →
+  métadonnées de la ressource protégée (RFC 9728) → serveur d'autorisation (RFC 8414 ou OpenID)
+  → mode `oauth` ; sans serveur d'autorisation → mode `header` (clé fixe du service, saisie par
+  l'admin). Config sans secret dans `config/connectors.yaml` ; client OAuth et clés dans
+  `secrets.yaml`.
+- **Inscription de l'application** : enregistrement dynamique (RFC 7591) avec l'adresse de retour
+  `<origine>/api/oauth/callback` (origine de la requête, ou `INEXIA_PUBLIC_URL` en hébergement).
+  Refaite automatiquement à la connexion si l'origine change. Sans enregistrement dynamique,
+  l'admin saisit l'identifiant client fourni par l'éditeur.
+- **Connexion de l'utilisateur** : OAuth 2.1 avec PKCE S256 et paramètre `resource`. Le volet
+  envoie un identifiant de session opaque (`X-Inexia-Session`, 64 caractères hexadécimaux tirés au
+  hasard, gardés sur le poste) ; les jetons restent sur le serveur, chiffrés (AES-256-GCM, clé
+  `vaultKey` de `secrets.yaml`) dans `vault.json`, et sont renouvelés une minute avant expiration.
+  La fenêtre de connexion finit sur `public/oauth-done.html`, qui prévient le volet
+  (`messageParent` dans Office, `postMessage` dans un navigateur).
+- **Relais** : seules les URL déclarées sont appelées ; seuls les outils autorisés le sont
+  (liste de l'admin, ou à défaut les outils annotés `readOnlyHint`). Résultats tronqués à
+  60 000 caractères.
+- Vérifié avec le MCP Fulll (`https://api.inexweb.fr/fulll-mcp/mcp`) : découverte, inscription,
+  connexion, 49 outils en lecture seule, appel, renouvellement du jeton.
+
 ## Graphiques et Gantt
 
 - **Graphique** (`chart`) : graphique natif PowerPoint (courbes, colonnes ou barres, 1 à 3 séries),

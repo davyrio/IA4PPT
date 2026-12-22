@@ -39,6 +39,20 @@ export function writeYaml(rel: string, value: unknown, header?: string) {
 export interface Secrets {
   litellm?: { endpoint?: string; appKey?: string };
   admin?: { user?: string; password?: string };
+  /** Clé de chiffrement du coffre des jetons des utilisateurs (base64, créée au premier usage) */
+  vaultKey?: string;
+  /** Connecteurs : client OAuth inscrit, ou en-tête partagé (clé d'API du service) */
+  connectors?: Record<string, ConnectorSecret>;
+}
+
+export interface ConnectorSecret {
+  clientId?: string;
+  clientSecret?: string;
+  /** Adresse de retour déclarée à l'inscription du client OAuth */
+  redirectUri?: string;
+  /** Inscription automatique (enregistrement dynamique) ou client saisi par l'admin */
+  registered?: 'dynamic' | 'manual';
+  header?: { name: string; value: string };
 }
 
 export const readSecrets = () => readYaml<Secrets>('secrets.yaml', {});
@@ -57,3 +71,47 @@ export interface ModelsConfig {
 export const readModels = () => readYaml<ModelsConfig>('config/models.yaml', { version: 0, allowed: [] });
 export const writeModels = (m: ModelsConfig) =>
   writeYaml('config/models.yaml', m, "Modèles autorisés pour InexIA PowerPoint. Côté utilisateur : modèles de sa clé LiteLLM ∩ cette liste.\nListe vide : aucun filtre.");
+
+/** Connecteurs déclarés par l'admin (config/connectors.yaml), sans secret. */
+export interface ConnectorAuth {
+  /** none : aucune ; oauth : connexion de chaque utilisateur ; header : clé fixe du service */
+  mode: 'none' | 'oauth' | 'header';
+  resource?: string;
+  resourceName?: string;
+  authorizationServer?: string;
+  authorizationEndpoint?: string;
+  tokenEndpoint?: string;
+  registrationEndpoint?: string;
+  scopes?: string[];
+  /** Méthodes d'authentification du client acceptées par le serveur de jetons */
+  tokenAuthMethods?: string[];
+  /** En-tête attendu en mode header (Authorization par défaut) */
+  headerName?: string;
+}
+
+export interface ConnectorDef {
+  id: string;
+  name: string;
+  url: string;
+  /** Description donnée à l'IA : quand utiliser ce connecteur */
+  description: string;
+  enabled: boolean;
+  auth: ConnectorAuth;
+  /** Outils autorisés ; absent : tous ceux en lecture seule */
+  allowedTools?: string[];
+  /** Nom et version annoncés par le serveur MCP */
+  /** Nom, version et consignes d'usage annoncés par le serveur MCP (consignes transmises à l'IA) */
+  server?: { name?: string; version?: string; protocol?: string; instructions?: string };
+  discoveredAt?: string;
+}
+
+export interface ConnectorsConfig {
+  version: number;
+  updatedAt?: string;
+  updatedBy?: string;
+  connectors: ConnectorDef[];
+}
+
+export const readConnectors = () => readYaml<ConnectorsConfig>('config/connectors.yaml', { version: 0, connectors: [] });
+export const writeConnectors = (c: ConnectorsConfig) =>
+  writeYaml('config/connectors.yaml', c, "Connecteurs MCP d'InexIA PowerPoint (sans secret : clients OAuth et clés dans secrets.yaml).");

@@ -8,6 +8,11 @@ import type { StoredVisual } from './library.ts';
 import { createImport, importSource, listImports, readImport, removeImport, slidePreview } from './imports.ts';
 import { analyseSlide } from './analyse.ts';
 import type { Catalog, CatalogPattern } from './library.ts';
+import { readConnectors } from './store.ts';
+import { adminView, authorizeUrlFor, call, checkUrl, findConnector, finishLogin, HttpError, logout, redirectUriFor, registerClient, removeConnector, saveConnector, startLogin, testConnector, tools, userConnectors } from './connectors.ts';
+import type { ConnectorInput } from './connectors.ts';
+import { discover } from './mcp.ts';
+import { connectedCounts, SID } from './vault.ts';
 
 /**
  * API du serveur InexIA PowerPoint (/api/…), montée dans le serveur de dev ou dans server/main.ts.
@@ -25,6 +30,23 @@ import type { Catalog, CatalogPattern } from './library.ts';
  *   PUT  /api/admin/models           { allowed: [{id,label?}], default? }
  *   GET  /api/admin/library          toute la bibliothèque (actifs et inactifs)
  *   PUT  /api/admin/library          { patterns, visuals } : libellés, consignes, actifs
+ *   (imports de PPTX, analyse, visuels ajoutés : voir docs/DEV.md)
+ *
+ * Connecteurs MCP — volet (identifiant de session du volet dans l'en-tête X-Inexia-Session) :
+ *   GET  /api/connectors                     connecteurs activés et état de connexion
+ *   POST /api/connectors/<id>/login          → { url } à ouvrir dans la fenêtre de connexion
+ *   POST /api/connectors/<id>/logout
+ *   GET  /api/connectors/<id>/tools          outils autorisés
+ *   POST /api/connectors/<id>/call           { name, arguments } → résultat
+ *   GET  /api/oauth/start?state=…            → page de connexion de l'éditeur
+ *   GET  /api/oauth/callback                 retour de l'éditeur → /oauth-done.html
+ * Connecteurs MCP — admin :
+ *   GET    /api/admin/connectors             connecteurs, adresse de retour, utilisateurs connectés
+ *   POST   /api/admin/connectors/discover    { url } → mode d'authentification découvert
+ *   POST   /api/admin/connectors             création ; PUT /api/admin/connectors/<id> : mise à jour
+ *   DELETE /api/admin/connectors/<id>
+ *   POST   /api/admin/connectors/<id>/register   inscription automatique du client OAuth
+ *   POST   /api/admin/connectors/<id>/login | logout | test   avec le compte de l'admin
  */
 
 type Req = IncomingMessage & { url?: string };
@@ -38,6 +60,13 @@ function json(res: ServerResponse, status: number, body: unknown) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(body));
+}
+
+function redirect(res: ServerResponse, location: string) {
+  res.statusCode = 302;
+  res.setHeader('Location', location);
+  res.setHeader('Cache-Control', 'no-store');
+  res.end();
 }
 
 function readRaw(req: Req, limit: number): Promise<Buffer> {
@@ -173,6 +202,45 @@ async function route(req: Req, res: ServerResponse, url: URL) {
     return fs.createReadStream(f).pipe(res);
   }
 
+  // Connecteurs : volet
+  const sidHeader = String(req.headers['x-inexia-session'] ?? '');
+  const sid = SID.test(sidHeader) ? sidHeader : undefined;
+  if (p === '/api/connectors' && m === 'GET') return json(res, 200, { connectors: userConnectors(sid) });
+  const uc = /^\/api\/connectors\/([\w-]+)\/(login|logout|tools|call)$/.exec(p);
+  if (uc) {
+    const c = findConnector(uc[1]);
+    if (!c.enabled) throw new HttpError(404, 'Connecteur désactivé.');
+    if (uc[2] === 'login' && m === 'POST') {
+      if (!sid) throw new HttpError(400, 'Identifiant de session du volet manquant.');
+      return json(res, 200, await startLogin(c, sid, req));
+    }
+    if (uc[2] === 'logout' && m === 'POST') {
+      if (sid) logout(c, sid);
+      return json(res, 200, { ok: true });
+    }
+    if (uc[2] === 'tools' && m === 'GET') return json(res, 200, { tools: (await tools(c, sid)).map(({ name, title, description, inputSchema, annotations }) => ({ name, title: title ?? annotations?.title, description, inputSchema })) });
+    if (uc[2] === 'call' && m === 'POST') {
+      const b = await readBody<{ name?: string; arguments?: Record<string, unknown> }>(req);
+      if (!b.name) throw new HttpError(400, 'Outil manquant.');
+      return json(res, 200, await call(c, sid, b.name, b.arguments ?? {}));
+    }
+  }
+  if (p === '/api/oauth/start' && m === 'GET') {
+    try {
+      return redirect(res, authorizeUrlFor(url.searchParams.get('state') ?? ''));
+    } catch (e) {
+      return redirect(res, `/oauth-done.html?status=error&message=${encodeURIComponent(e instanceof Error ? e.message : String(e))}`);
+    }
+  }
+  if (p === '/api/oauth/callback' && m === 'GET') {
+    try {
+      const r = await finishLogin(url.searchParams);
+      return redirect(res, `/oauth-done.html?status=ok&connector=${encodeURIComponent(r.connector)}`);
+    } catch (e) {
+      return redirect(res, `/oauth-done.html?status=error&message=${encodeURIComponent(e instanceof Error ? e.message : String(e))}`);
+    }
+  }
+
   if (p === '/api/admin/login' && m === 'POST') {
     const { user = '', password = '' } = await readBody<{ user?: string; password?: string }>(req);
     const c = adminCredentials();
@@ -247,6 +315,38 @@ async function route(req: Req, res: ServerResponse, url: URL) {
       }
     }
 
+    // Connecteurs MCP
+    if (p === '/api/admin/connectors' && m === 'GET')
+      return json(res, 200, { ...readConnectors(), connectors: readConnectors().connectors.map((c) => adminView(c, req)), redirectUri: redirectUriFor(req), connected: connectedCounts() });
+    if (p === '/api/admin/connectors/discover' && m === 'POST') {
+      const b = await readBody<{ url?: string }>(req);
+      return json(res, 200, { url: checkUrl(b.url ?? ''), ...(await discover(checkUrl(b.url ?? ''))) });
+    }
+    if (p === '/api/admin/connectors' && m === 'POST') return json(res, 200, adminView(saveConnector({ ...(await readBody<ConnectorInput>(req)), id: undefined }, adminCredentials().user), req));
+    const ac = /^\/api\/admin\/connectors\/([\w-]+)(?:\/(register|login|logout|test))?$/.exec(p);
+    if (ac) {
+      const [, id, action] = ac;
+      if (!action && m === 'PUT') return json(res, 200, adminView(saveConnector({ ...(await readBody<ConnectorInput>(req)), id }, adminCredentials().user), req));
+      if (!action && m === 'DELETE') {
+        removeConnector(id, adminCredentials().user);
+        return json(res, 200, { ok: true });
+      }
+      const c = findConnector(id);
+      if (action === 'register' && m === 'POST') {
+        await registerClient(c, redirectUriFor(req));
+        return json(res, 200, adminView(findConnector(id), req));
+      }
+      if (action === 'login' && m === 'POST') {
+        if (!sid) throw new HttpError(400, 'Identifiant de session manquant.');
+        return json(res, 200, await startLogin(c, sid, req));
+      }
+      if (action === 'logout' && m === 'POST') {
+        if (sid) logout(c, sid);
+        return json(res, 200, { ok: true });
+      }
+      if (action === 'test' && m === 'POST') return json(res, 200, await testConnector(c, sid));
+    }
+
     // Import de PPTX : enregistrement, aperçus, source
     if (p === '/api/admin/imports' && m === 'GET') return json(res, 200, { imports: listImports() });
     if (p === '/api/admin/imports' && m === 'POST') {
@@ -308,6 +408,6 @@ export function apiHandler() {
   return (req: Req, res: ServerResponse, next: Next) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (!url.pathname.startsWith('/api/')) return next();
-    route(req, res, url).catch((e) => json(res, 500, { error: e instanceof Error ? e.message : String(e) }));
+    route(req, res, url).catch((e) => (e instanceof HttpError ? json(res, e.status, { error: e.message, ...e.extra }) : json(res, 500, { error: e instanceof Error ? e.message : String(e) })));
   };
 }

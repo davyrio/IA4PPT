@@ -3,7 +3,10 @@ import crypto from 'node:crypto';
 import { readModels, readSecrets, writeModels, writeSecrets } from './store.ts';
 import type { ModelsConfig } from './store.ts';
 import fs from 'node:fs';
-import { activeVisuals, librarySummary, readCatalog, thumbFile, writeCatalog } from './library.ts';
+import { activeVisuals, addVisual, deleteVisual, restoreVisual, librarySummary, readCatalog, thumbFile, visualIds, writeCatalog } from './library.ts';
+import type { StoredVisual } from './library.ts';
+import { createImport, importSource, listImports, readImport, removeImport, slidePreview } from './imports.ts';
+import { analyseSlide } from './analyse.ts';
 import type { Catalog, CatalogPattern } from './library.ts';
 
 /**
@@ -35,6 +38,22 @@ function json(res: ServerResponse, status: number, body: unknown) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(body));
+}
+
+function readRaw(req: Req, limit: number): Promise<Buffer> {
+  return new Promise((ok, ko) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > limit) {
+        ko(new Error('Fichier trop volumineux'));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => ok(Buffer.concat(chunks)));
+    req.on('error', ko);
+  });
 }
 
 function readBody<T>(req: Req, limit = 1_000_000): Promise<T> {
@@ -71,8 +90,9 @@ function adminCredentials() {
   return { user: s.user ?? 'admin', password: s.password ?? 'admin' };
 }
 
-function authorized(req: Req): boolean {
-  const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+function authorized(req: Req, url?: URL): boolean {
+  // Jeton dans l'adresse admis pour les images (aperçus affichés par <img>)
+  const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? url?.searchParams.get('t') ?? undefined;
   const exp = token ? sessions.get(token) : undefined;
   if (!token || !exp) return false;
   if (exp < Date.now()) {
@@ -163,7 +183,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
   }
 
   if (p.startsWith('/api/admin/')) {
-    if (!authorized(req)) return json(res, 401, { error: 'Session admin expirée : reconnectez-vous.' });
+    if (!authorized(req, m === 'GET' && /\/slides\/\d+\.png$/.test(p) ? url : undefined)) return json(res, 401, { error: 'Session admin expirée : reconnectez-vous.' });
 
     if (p === '/api/admin/litellm') {
       if (m === 'GET') {
@@ -217,10 +237,66 @@ async function route(req: Req, res: ServerResponse, url: URL) {
           .filter((x) => known.has(x.id))
           .map((x) => ({ ...known.get(x.id)!, label: String(x.label || known.get(x.id)!.label).trim(), when: String(x.when || known.get(x.id)!.when).trim(), enabled: x.id === 'bullets' || x.enabled !== false }));
         for (const x of prev.patterns) if (!patterns.some((y) => y.id === x.id)) patterns.push(x);
-        const visuals = (b.visuals ?? prev.visuals).filter((x) => x && /^[\w-]+$/.test(x.id)).map((x) => ({ id: x.id, label: String(x.label ?? '').trim(), enabled: x.enabled !== false }));
+        const visuals = [
+          ...(b.visuals ?? prev.visuals).filter((x) => x && /^[\w-]+$/.test(x.id) && !prev.visuals.some((p) => p.id === x.id && p.deleted)).map((x) => ({ id: x.id, label: String(x.label ?? '').trim(), enabled: x.enabled !== false })),
+          // Visuels livrés retirés : le restent
+          ...prev.visuals.filter((x) => x.deleted),
+        ];
         writeCatalog({ version: prev.version + 1, updatedAt: new Date().toISOString(), updatedBy: adminCredentials().user, patterns, visuals });
         return json(res, 200, librarySummary(true));
       }
+    }
+
+    // Import de PPTX : enregistrement, aperçus, source
+    if (p === '/api/admin/imports' && m === 'GET') return json(res, 200, { imports: listImports() });
+    if (p === '/api/admin/imports' && m === 'POST') {
+      const name = decodeURIComponent(String(req.headers['x-file-name'] ?? 'import.pptx'));
+      const data = await readRaw(req, 150 * 1024 * 1024);
+      return json(res, 200, createImport(name, data));
+    }
+    const imp = /^\/api\/admin\/imports\/([a-f0-9]{12})(?:\/(source\.pptx|slides\/(\d+)\.png))?$/.exec(p);
+    if (imp) {
+      const [, id, part, n] = imp;
+      if (!part && m === 'GET') return readImport(id) ? json(res, 200, readImport(id)) : json(res, 404, { error: 'Import introuvable' });
+      if (!part && m === 'DELETE') {
+        removeImport(id);
+        return json(res, 200, { ok: true });
+      }
+      const f = part === 'source.pptx' ? importSource(id) : slidePreview(id, Number(n));
+      if (m === 'GET' && f && fs.existsSync(f)) {
+        res.setHeader('Content-Type', part === 'source.pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'image/png');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        return fs.createReadStream(f).pipe(res);
+      }
+      return json(res, 404, { error: 'Fichier introuvable' });
+    }
+
+    // Analyse d'une diapositive par l'IA (clé de l'application)
+    if (p === '/api/admin/analyse' && m === 'POST') {
+      const b = await readBody<{ importId: string; slide: number; shapes: unknown[]; patterns: unknown[] }>(req, 4_000_000);
+      const img = slidePreview(b.importId, b.slide);
+      return json(res, 200, await analyseSlide({ image: img ? fs.readFileSync(img) : undefined, shapes: b.shapes, patterns: b.patterns }));
+    }
+
+    // Visuels construits dans l'administration
+    if (p === '/api/admin/library/visuals' && m === 'POST') {
+      const b = await readBody<{ visual: StoredVisual; thumb?: string; replace?: boolean }>(req, 20_000_000);
+      const v = b.visual;
+      if (!v || !/^[a-z0-9][a-z0-9-]{1,40}$/.test(v.id)) return json(res, 400, { error: 'Identifiant de visuel invalide (minuscules, chiffres, tirets).' });
+      if (typeof v.xml !== 'string' || !v.xml.startsWith('<p:grpSp') || !v.fits || !Array.isArray(v.boxes)) return json(res, 400, { error: 'Visuel incomplet.' });
+      if (!b.replace && visualIds().has(v.id)) return json(res, 409, { error: `L'identifiant « ${v.id} » existe déjà.` });
+      addVisual(v, b.thumb ? Buffer.from(b.thumb.replace(/^data:image\/png;base64,/, ''), 'base64') : undefined, adminCredentials().user);
+      return json(res, 200, librarySummary(true));
+    }
+    const restore = /^\/api\/admin\/library\/visuals\/([\w-]+)\/restore$/.exec(p);
+    if (restore && m === 'POST') {
+      restoreVisual(restore[1], adminCredentials().user);
+      return json(res, 200, librarySummary(true));
+    }
+    const del = /^\/api\/admin\/library\/visuals\/([\w-]+)$/.exec(p);
+    if (del && m === 'DELETE') {
+      const r = deleteVisual(del[1], adminCredentials().user);
+      return r.removed ? json(res, 200, librarySummary(true)) : json(res, 404, { error: 'Visuel introuvable' });
     }
   }
 

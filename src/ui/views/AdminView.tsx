@@ -1,9 +1,10 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { AlertCircle, Check, Globe, Image as ImageIcon, FileText, KeyRound, Loader2, LogOut, RefreshCw, ShieldCheck } from 'lucide-react';
-import { adminLogin, adminLogout, adminToken, AdminError, AdminLibrary, getLibrary, getLiteLLM, getModels, LiteLLMInfo, ModelsConfig, ProxyModel, putLibrary, putLiteLLM, putModels } from '../../admin/api';
+import { AlertCircle, Check, Globe, Trash2, Image as ImageIcon, FileText, KeyRound, Loader2, LogOut, RefreshCw, ShieldCheck } from 'lucide-react';
+import { adminLogin, adminLogout, adminToken, AdminError, AdminLibrary, deleteLibraryVisual, getLibrary, restoreLibraryVisual, getLiteLLM, getModels, LiteLLMInfo, ModelsConfig, ProxyModel, putLibrary, putLiteLLM, putModels } from '../../admin/api';
 import { PatternId } from '../../planner/catalog';
 import { thumbUrl } from '../../state/library';
 import PatternThumb from '../PatternThumb';
+import { DeleteVisualDialog, ImportVisuals } from './AdminImport';
 
 /** Administration (hors PowerPoint) : connexion, clé de l'application, modèles autorisés. */
 export default function AdminView() {
@@ -317,7 +318,36 @@ function Library({ onExpired }: { onExpired: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [deleting, setDeleting] = useState<{ v: Lib['visuals'][number]; busy: boolean } | null>(null);
   const fail = useExpiry(onExpired);
+
+  // Bibliothèque relue après un ajout ou une suppression : modifications en cours conservées
+  const merge = (l: Lib) => {
+    setDraft((d) => {
+      if (!d) return structuredClone(l);
+      const mine = new Map(d.visuals.map((v) => [v.id, v]));
+      return { ...l, patterns: d.patterns, visuals: l.visuals.map((v) => (mine.has(v.id) ? { ...v, label: mine.get(v.id)!.label, enabled: mine.get(v.id)!.enabled } : v)) };
+    });
+    setSaved(l);
+  };
+  const confirmDelete = async () => {
+    if (!deleting) return;
+    setDeleting({ ...deleting, busy: true });
+    try {
+      merge(await deleteLibraryVisual(deleting.v.id));
+      setDeleting(null);
+    } catch (e) {
+      setError(fail(e));
+      setDeleting(null);
+    }
+  };
+  const restore = async (id: string) => {
+    try {
+      merge(await restoreLibraryVisual(id));
+    } catch (e) {
+      setError(fail(e));
+    }
+  };
 
   useEffect(() => {
     getLibrary()
@@ -409,6 +439,9 @@ function Library({ onExpired }: { onExpired: () => void }) {
                 <div className="mt-1 flex items-center gap-1.5">
                   <input type="checkbox" checked={v.enabled} onChange={() => setVisual(i, { enabled: !v.enabled })} aria-label={`Activer ${v.label}`} />
                   <input className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 text-[11px] hover:border-ink-200 focus:border-brand-500 focus:outline-none dark:hover:border-ink-700" value={v.label} onChange={(e) => setVisual(i, { label: e.target.value })} aria-label="Libellé" />
+                  <button className="icon-btn h-5 w-5 shrink-0 text-ink-400 hover:text-red-600" title="Supprimer ce visuel…" onClick={() => setDeleting({ v, busy: false })}>
+                    <Trash2 className="h-3 w-3" />
+                  </button>
                 </div>
                 <p className="px-1 text-[10px] text-ink-400">
                   {Object.entries(v.fits).map(([k, n], j) => (
@@ -428,11 +461,27 @@ function Library({ onExpired }: { onExpired: () => void }) {
                       {n.join(' ou ')}
                     </span>
                   ))}{' '}
-                  · trame p. {v.source}
+                  · {typeof v.source === 'number' ? `trame p. ${v.source}` : v.source}
                 </p>
               </div>
             ))}
           </div>
+          {!!saved?.removed?.length && (
+            <p className="mt-2 text-[11px] text-ink-400">
+              Visuels livrés retirés :{' '}
+              {saved.removed.map((r, j) => (
+                <span key={r.id}>
+                  {j > 0 && ', '}
+                  {r.label}{' '}
+                  <button className="text-ink-500 underline hover:text-brand-600" onClick={() => restore(r.id)}>
+                    restaurer
+                  </button>
+                </span>
+              ))}
+            </p>
+          )}
+          <ImportVisuals lib={draft} onLibrary={merge} fail={fail} />
+          {deleting && <DeleteVisualDialog visual={deleting.v} lib={draft} busy={deleting.busy} onCancel={() => setDeleting(null)} onConfirm={confirmDelete} />}
         </>
       )}
       <div className="mt-3 flex items-center gap-2 text-[11px] text-ink-500">

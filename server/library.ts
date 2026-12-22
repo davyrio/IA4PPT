@@ -28,6 +28,8 @@ export interface CatalogVisual {
   id: string;
   label: string;
   enabled?: boolean;
+  /** Visuel livré retiré de la bibliothèque par l'admin */
+  deleted?: boolean;
 }
 export interface Catalog {
   version: number;
@@ -37,9 +39,10 @@ export interface Catalog {
   visuals: CatalogVisual[];
 }
 
-interface StoredVisual {
+export interface StoredVisual {
   id: string;
   label: string;
+  /** Page de la trame (nombre) ou « fichier, p. N » pour un visuel importé */
   source: number | string;
   fits: Record<string, number[]>;
   count: number;
@@ -69,16 +72,65 @@ export function writeCatalog(c: Catalog) {
   writeYaml('library/catalog.yaml', c, "Bibliothèque InexIA PowerPoint (modèles de diapositive, visuels de la trame).\nLes identifiants de modèles sont liés au code de rendu : on ne peut pas en ajouter ici.");
 }
 
-let cache: { file: string; mtime: number; visuals: StoredVisual[] } | undefined;
+const cache = new Map<string, { mtime: number; visuals: StoredVisual[] }>();
+const ADDED = path.join(DATA, 'visuels-ajouts.json');
 
-function storedVisuals(): StoredVisual[] {
-  const file = pick('visuels.json');
+function readVisualsFile(file: string): StoredVisual[] {
+  if (!fs.existsSync(file)) return [];
   const mtime = fs.statSync(file).mtimeMs;
-  if (cache?.file !== file || cache.mtime !== mtime) {
-    cache = { file, mtime, visuals: (JSON.parse(fs.readFileSync(file, 'utf8')) as { visuals: StoredVisual[] }).visuals };
-  }
-  return cache.visuals;
+  const c = cache.get(file);
+  if (c?.mtime === mtime) return c.visuals;
+  const visuals = (JSON.parse(fs.readFileSync(file, 'utf8')) as { visuals: StoredVisual[] }).visuals ?? [];
+  cache.set(file, { mtime, visuals });
+  return visuals;
 }
+
+/** Visuels livrés (sauf ceux retirés) et visuels ajoutés par l'administration. */
+function storedVisuals(): StoredVisual[] {
+  const removed = new Set(readCatalog().visuals.filter((v) => v.deleted).map((v) => v.id));
+  const added = readVisualsFile(ADDED);
+  return [...readVisualsFile(pick('visuels.json')).filter((v) => !added.some((a) => a.id === v.id)), ...added].filter((v) => !removed.has(v.id));
+}
+
+/** Ajoute (ou remplace) un visuel construit dans l'administration, avec sa vignette. */
+export function addVisual(v: StoredVisual, thumb: Buffer | undefined, user: string) {
+  const added = readVisualsFile(ADDED).filter((a) => a.id !== v.id);
+  fs.mkdirSync(DATA, { recursive: true });
+  fs.writeFileSync(ADDED, JSON.stringify({ version: 1, visuals: [...added, v] }));
+  if (thumb) {
+    fs.mkdirSync(path.join(DATA, 'thumbs'), { recursive: true });
+    fs.writeFileSync(path.join(DATA, 'thumbs', `${v.id}.png`), thumb);
+  }
+  const cat = readCatalog();
+  const visuals = [...cat.visuals.filter((x) => x.id !== v.id), { id: v.id, label: v.label, enabled: true }];
+  writeCatalog({ ...cat, version: cat.version + 1, updatedAt: new Date().toISOString(), updatedBy: user, visuals });
+}
+
+/** Retire un visuel : supprimé s'il a été ajouté, marqué retiré s'il est livré avec l'application. */
+export function deleteVisual(id: string, user: string) {
+  const added = readVisualsFile(ADDED);
+  const wasAdded = added.some((a) => a.id === id);
+  if (wasAdded) {
+    fs.writeFileSync(ADDED, JSON.stringify({ version: 1, visuals: added.filter((a) => a.id !== id) }));
+    fs.rmSync(path.join(DATA, 'thumbs', `${id}.png`), { force: true });
+  }
+  const cat = readCatalog();
+  const shipped = readVisualsFile(path.join(SEED, 'visuels.json')).some((v) => v.id === id);
+  const visuals = cat.visuals.filter((x) => x.id !== id);
+  if (shipped) visuals.push({ id, label: cat.visuals.find((x) => x.id === id)?.label ?? id, enabled: false, deleted: true });
+  writeCatalog({ ...cat, version: cat.version + 1, updatedAt: new Date().toISOString(), updatedBy: user, visuals });
+  return { removed: wasAdded || shipped };
+}
+
+/** Remet un visuel livré retiré, actif. */
+export function restoreVisual(id: string, user: string) {
+  const cat = readCatalog();
+  const visuals = cat.visuals.map((x) => (x.id === id ? { id, label: x.label, enabled: true } : x));
+  writeCatalog({ ...cat, version: cat.version + 1, updatedAt: new Date().toISOString(), updatedBy: user, visuals });
+}
+
+/** Identifiants déjà pris (visuels présents ou retirés). */
+export const visualIds = () => new Set([...readVisualsFile(path.join(SEED, 'visuels.json')), ...readVisualsFile(ADDED)].map((v) => v.id));
 
 /** Visuels actifs, libellés du catalogue appliqués (avec formes : pour le rendu). */
 export function activeVisuals() {
@@ -98,13 +150,15 @@ export function librarySummary(all = false) {
       label: byId.get(v.id)?.label || v.label,
       fits: v.fits,
       count: v.count,
-      source: Number(v.source),
+      source: v.source,
+      added: readVisualsFile(ADDED).some((a) => a.id === v.id),
       enabled: byId.get(v.id)?.enabled !== false,
       thumb: fs.existsSync(pick('thumbs', `${v.id}.png`)),
     }))
     .filter((v) => all || v.enabled);
   // Tous les modèles, avec leur état : le volet applique libellés, ordre et désactivations
-  return { version: cat.version, patterns: cat.patterns.map((p) => ({ ...p, enabled: p.enabled !== false })), visuals };
+  const removed = all ? cat.visuals.filter((v) => v.deleted).map((v) => ({ id: v.id, label: v.label })) : undefined;
+  return { version: cat.version, patterns: cat.patterns.map((p) => ({ ...p, enabled: p.enabled !== false })), visuals, removed };
 }
 
 /** Vignette d'un visuel (chemin), ou undefined. */

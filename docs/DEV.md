@@ -108,6 +108,13 @@ L'API (`server/api.ts`) est servie à la même adresse que le volet : par le ser
 | `GET /api/library/visuals` | public | visuels actifs avec leurs formes (rendu) |
 | `GET /api/library/thumbs/<id>.png` | public | vignette d'un visuel |
 | `GET/PUT /api/admin/library` | admin | bibliothèque complète ; libellés, consignes, actifs, ordre |
+| `GET/POST /api/admin/imports` | admin | PPTX importés ; envoi d'un PPTX (corps brut, en-tête `X-File-Name`) |
+| `GET/DELETE /api/admin/imports/<id>` | admin | état du rendu des aperçus ; suppression de l'import |
+| `GET /api/admin/imports/<id>/slides/<n>.png` | admin | aperçu d'une diapositive (jeton admis en `?t=`) |
+| `POST /api/admin/analyse` | admin | proposition de l'IA (clé de l'application) pour une diapositive |
+| `POST /api/admin/library/visuals` | admin | ajout d'un visuel construit (`replace` pour remplacer) |
+| `DELETE /api/admin/library/visuals/<id>` | admin | suppression (visuel livré : retiré, restaurable) |
+| `POST /api/admin/library/visuals/<id>/restore` | admin | remet un visuel livré retiré |
 
 ### Bibliothèque
 
@@ -122,6 +129,28 @@ change leur libellé, leur consigne, leur ordre et les désactive, sans en crée
 reste toujours actif (modèle de repli). Dans le plan, l'utilisateur choisit le modèle et, s'il y en a,
 un visuel de la trame (`visual` de la diapositive ; `none` : sans visuel) ; si le contenu rédigé n'a
 pas le bon nombre d'éléments pour ce visuel, le choix automatique reprend.
+
+### Ajouter des visuels depuis un PPTX
+
+Dans l'admin, « Bibliothèque › Ajouter des visuels depuis un PPTX » :
+
+1. **Import** : le PPTX est rangé dans `server-data/library/imports/<id>/` ; les aperçus sont
+   rendus par PowerPoint en arrière-plan (`server/render-slides.ps1`, automatisation COM, poste
+   Windows ; fichier ouvert en lecture seule, sans fenêtre). Sans PowerPoint, l'import reste
+   possible sans aperçus (choix par numéro).
+2. **Analyse** (facultative) : l'IA, avec la clé et le modèle par défaut de l'application, reçoit
+   l'aperçu et les zones de texte ; elle propose le modèle, le nombre d'éléments, un nom, le rôle de
+   chaque paragraphe (chiffre, titre, texte, titre + texte, date · titre, garder, effacer), les zones
+   à retirer et un diagnostic. L'admin corrige dans le tableau ; l'aperçu colore les zones par élément.
+3. **Construction** par le code (`src/admin/visualBuilder.ts`, portage de `build_library.py`) :
+   formes de la diapositive regroupées, textes remplacés par les jetons `{{i.champ}}`, polices
+   ramenées à celle du thème, images retirées (signalé), place disponible de chaque champ estimée
+   (texte d'exemple compris quand il déborde de sa forme). Vignette recadrée dans l'aperçu.
+4. **Ajout** : `server-data/library/visuels-ajouts.json` et `thumbs/<id>.png` ; actif aussitôt.
+
+Les visuels livrés supprimés sont marqués `deleted` dans le catalogue (restaurables) ; les visuels
+ajoutés sont effacés. Vérifier un nouveau visuel sur une vraie diapositive : la mesure de la place
+reste une estimation (zone étroite de la trame, texte qui déborde sur un décor).
 
 ## Graphiques et Gantt
 

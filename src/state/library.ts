@@ -7,7 +7,7 @@ export interface LibraryVisual {
   /** Modèles et nombres d'éléments que le visuel sait présenter */
   fits: Record<string, number[]>;
   count: number;
-  source: number;
+  source: number | string;
   enabled: boolean;
   thumb: boolean;
 }

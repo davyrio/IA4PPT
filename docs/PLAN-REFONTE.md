@@ -514,6 +514,16 @@ plan retrouve son état d'avant pour elle. Une diapositive retouchée depuis (em
 textes différente) ou supprimée est laissée telle quelle et signalée (« annulée en partie ») ;
 « Annuler quand même » la rétablit en perdant les retouches. Les copies restent en mémoire du
 volet : plus d'annulation après un rechargement. Composant : `src/ui/ChangeUndo.tsx`.
+
+**Retouches à la main** : PowerPoint ne signale pas les modifications de contenu, seulement les
+changements de sélection. Chaque diapositive InexIA porte l'empreinte de ses textes (étiquette
+`INEXIA_PRINT`, sans numéro, pied de page ni date), notée après chaque passage d'InexIA (création,
+modification, image, annulation). Elle est comparée quand on quitte une diapositive, quand on
+revient dans le volet, et pour toutes les diapositives à l'ouverture du volet (retouches faites volet
+fermé). Une retouche met à jour le plan (titre, message) et affiche « Diapositive N retouchée à la
+main » avec « Vérifier l'impact sur les autres diapositives », qui lance la même cascade que pour
+une modification « @diapoN » (annulable). Non détectés : déplacements, couleurs, données d'un
+graphique natif. Composant : `src/ui/ManualEdits.tsx`.
 Durées mesurées : changement de visuel < 1 s, raccourcir/reformuler ≈ 3 s, refaire ou changer de
 modèle ≈ 6 s.
 

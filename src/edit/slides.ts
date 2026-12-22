@@ -52,11 +52,20 @@ function parse<T>(s: string | undefined): T | undefined {
 
 /** Diapositive sélectionnée dans PowerPoint (la première si plusieurs). */
 export async function readSelectedSlide(): Promise<SelectedSlide | undefined> {
-  return PowerPoint.run(async (ctx) => {
+  const id = await PowerPoint.run(async (ctx) => {
     const sel = ctx.presentation.getSelectedSlides().load('items/id');
+    await ctx.sync();
+    return sel.items[0]?.id;
+  });
+  return id ? readSlide(id) : undefined;
+}
+
+/** Lit une diapositive (titre, message, étiquettes InexIA). */
+export async function readSlide(slideId: string): Promise<SelectedSlide | undefined> {
+  return PowerPoint.run(async (ctx) => {
     const all = ctx.presentation.slides.load('items/id');
     await ctx.sync();
-    const slide = sel.items[0];
+    const slide = all.items.find((s) => s.id === slideId);
     if (!slide) return undefined;
     const tags = slide.tags.load('items/key,items/value');
     const shapes = slide.shapes.load('items/id,items/type,items/name');
@@ -437,19 +446,83 @@ export async function slideFingerprint(slideId: string): Promise<string | null> 
     return await PowerPoint.run(async (ctx) => {
       const shapes = ctx.presentation.slides.getItem(slideId).shapes.load('items/id,items/type');
       await ctx.sync();
-      const textual = new Set<string>([PowerPoint.ShapeType.geometricShape, PowerPoint.ShapeType.textBox, PowerPoint.ShapeType.placeholder]);
-      const frames = shapes.items.map((s) => (textual.has(s.type) ? s.textFrame.load('hasText') : null));
+      const phs = shapes.items.map((s) => (s.type === PowerPoint.ShapeType.placeholder ? s.placeholderFormat.load('type,containedType') : null));
       await ctx.sync();
-      const ranges = shapes.items.map((s, i) => (frames[i]?.hasText ? s.textFrame.textRange.load('text') : null));
+      // Numéro, pied de page et date changent sans retouche (diapositives déplacées) : ignorés
+      const kept = shapes.items.filter((_, i) => !/footer|slideNumber|date/i.test(String(phs[i]?.type ?? '')));
+      const textual = new Set<string>([PowerPoint.ShapeType.geometricShape, PowerPoint.ShapeType.textBox, PowerPoint.ShapeType.placeholder]);
+      const frames = kept.map((s) => {
+        const ph = phs[shapes.items.indexOf(s)];
+        return textual.has(s.type) && !ph?.containedType ? s.textFrame.load('hasText') : null;
+      });
+      await ctx.sync();
+      const ranges = kept.map((s, i) => (frames[i]?.hasText ? s.textFrame.textRange.load('text') : null));
       await ctx.sync();
       const text = ranges.map((r) => r?.text ?? '').join('\u0001');
       let h = 0;
       for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
-      return `${shapes.items.length}:${text.length}:${h}`;
+      return `${kept.length}:${text.length}:${h}`;
     });
   } catch {
     return null;
   }
+}
+
+/** Étiquette de la diapositive : son empreinte au dernier passage d'InexIA (création, modification). */
+const PRINT_TAG = 'INEXIA_PRINT';
+
+/**
+ * Note l'empreinte actuelle des diapositives : toute différence ultérieure sera une retouche
+ * faite à la main. À appeler après chaque création ou modification par InexIA.
+ */
+export async function stampSlides(ids: string[]): Promise<void> {
+  for (const id of ids) {
+    const print = await slideFingerprint(id);
+    if (!print) continue;
+    await PowerPoint.run(async (ctx) => {
+      ctx.presentation.slides.getItem(id).tags.add(PRINT_TAG, print);
+      await ctx.sync();
+    }).catch(() => undefined);
+  }
+}
+
+/**
+ * Diapositive retouchée à la main depuis le dernier passage d'InexIA ? `undefined` si elle n'a pas
+ * d'empreinte (créée avant ce suivi) : l'empreinte actuelle est alors notée comme référence.
+ */
+export async function manuallyEdited(slideId: string): Promise<boolean | undefined> {
+  const saved = await PowerPoint.run(async (ctx) => {
+    const tags = ctx.presentation.slides.getItem(slideId).tags.load('items/key,items/value');
+    await ctx.sync();
+    return { print: tag(tags.items, PRINT_TAG), content: tag(tags.items, 'INEXIA_KIND') === 'content' && !!tag(tags.items, 'INEXIA_PLAN_SLIDE') };
+  }).catch(() => null);
+  if (!saved?.content) return false;
+  const now = await slideFingerprint(slideId);
+  if (!now) return false;
+  if (!saved.print) {
+    await stampSlides([slideId]);
+    return undefined;
+  }
+  return now !== saved.print;
+}
+
+/** Diapositives de contenu InexIA retouchées à la main (vérification à l'ouverture du volet). */
+export async function scanManualEdits(): Promise<string[]> {
+  const ids = await PowerPoint.run(async (ctx) => {
+    const slides = ctx.presentation.slides.load('items/id');
+    await ctx.sync();
+    const tags = slides.items.map((s) => s.tags.load('items/key,items/value'));
+    await ctx.sync();
+    return slides.items.filter((_, i) => tag(tags[i].items, 'INEXIA_KIND') === 'content' && tag(tags[i].items, 'INEXIA_PLAN_SLIDE')).map((s) => s.id);
+  });
+  const out: string[] = [];
+  for (const id of ids) if (await manuallyEdited(id)) out.push(id);
+  return out;
+}
+
+/** Textes de la diapositive, dans l'ordre (pour décrire une retouche au modèle). */
+export async function slideTexts(slideId: string): Promise<string[]> {
+  return (await editableTexts(slideId)).map((t) => t.text.trim());
 }
 
 /** Raccourcit, reformule ou modifie selon une consigne les textes d'une diapositive qui n'a pas été créée par InexIA. */

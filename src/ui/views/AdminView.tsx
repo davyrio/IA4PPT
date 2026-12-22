@@ -375,7 +375,7 @@ function Library({ onExpired }: { onExpired: () => void }) {
               const on = p.enabled !== false;
               const locked = p.id === 'bullets';
               return (
-                <li key={p.id} className={`flex items-start gap-3 py-2 ${on ? '' : 'opacity-50'}`}>
+                <li key={p.id} id={`modele-${p.id}`} className={`flex scroll-mt-16 items-start gap-3 py-2 ${on ? '' : 'opacity-50'}`}>
                   <input type="checkbox" className="mt-2" checked={on} disabled={locked} onChange={() => setPattern(i, { enabled: !on })} aria-label={`Activer ${p.label}`} />
                   <PatternThumb id={p.id as PatternId} className="mt-0.5 h-9 w-16 shrink-0 rounded border border-ink-100 bg-white dark:border-ink-800 dark:bg-ink-900" />
                   <div className="min-w-0 flex-1 space-y-1">
@@ -385,6 +385,7 @@ function Library({ onExpired }: { onExpired: () => void }) {
                       {p.needs && <span className="shrink-0 text-[10px] text-ink-400" title="Nécessite une disposition du masque">masque</span>}
                     </div>
                     <textarea className="field min-h-[2.2rem] py-1 text-[11px]" rows={2} value={p.when} onChange={(e) => setPattern(i, { when: e.target.value })} aria-label="Quand l'utiliser" />
+                    <AttachedVisuals pattern={p.id} visuals={draft.visuals} />
                   </div>
                   <span className="flex shrink-0 flex-col">
                     <button className="icon-btn h-5 w-5 text-[10px]" title="Monter" disabled={i === 0} onClick={() => move(i, -1)}>
@@ -410,9 +411,23 @@ function Library({ onExpired }: { onExpired: () => void }) {
                   <input className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 text-[11px] hover:border-ink-200 focus:border-brand-500 focus:outline-none dark:hover:border-ink-700" value={v.label} onChange={(e) => setVisual(i, { label: e.target.value })} aria-label="Libellé" />
                 </div>
                 <p className="px-1 text-[10px] text-ink-400">
-                  {Object.entries(v.fits)
-                    .map(([k, n]) => `${k} ${n.join('/')}`)
-                    .join(' · ')}{' '}
+                  {Object.entries(v.fits).map(([k, n], j) => (
+                    <span key={k}>
+                      {j > 0 && ' · '}
+                      <a
+                        href={`#modele-${k}`}
+                        className="text-ink-500 underline decoration-dotted underline-offset-2 hover:text-brand-600"
+                        title="Voir le modèle de diapositive"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          document.getElementById(`modele-${k}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }}
+                      >
+                        {draft.patterns.find((p) => p.id === k)?.label ?? k}
+                      </a>{' '}
+                      {n.join(' ou ')}
+                    </span>
+                  ))}{' '}
                   · trame p. {v.source}
                 </p>
               </div>
@@ -433,5 +448,27 @@ function Library({ onExpired }: { onExpired: () => void }) {
         </button>
       </div>
     </Section>
+  );
+}
+
+/** Aperçu des visuels de la trame qui savent présenter ce modèle (et pour combien d'éléments). */
+function AttachedVisuals({ pattern, visuals }: { pattern: string; visuals: Lib['visuals'] }) {
+  const list = visuals.filter((v) => v.fits[pattern]?.length);
+  if (!list.length) return <p className="text-[10.5px] text-ink-400">Aucun visuel de la trame : toujours dessiné par le code.</p>;
+  return (
+    <div className="flex flex-wrap items-end gap-1.5 pt-0.5">
+      <span className="w-full text-[10.5px] text-ink-400">
+        {(() => {
+          const n = list.filter((v) => v.enabled).length;
+          return `Visuels de la trame (${n} actif${n > 1 ? 's' : ''} sur ${list.length}) ; sinon dessiné par le code`;
+        })()}
+      </span>
+      {list.map((v) => (
+        <figure key={v.id} title={`${v.label}${v.enabled ? '' : ' (inactif)'}`} className={`w-20 ${v.enabled ? '' : 'opacity-40 grayscale'}`}>
+          <span className="flex h-11 items-center justify-center rounded border border-ink-100 bg-white dark:border-ink-800">{v.thumb && <img src={thumbUrl(v.id)} alt="" loading="lazy" className="max-h-10 max-w-[4.6rem] object-contain" />}</span>
+          <figcaption className="truncate text-center text-[9.5px] text-ink-500">{v.fits[pattern].join(' ou ')} élém.</figcaption>
+        </figure>
+      ))}
+    </div>
   );
 }

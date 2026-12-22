@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, Loader2, Minimize2, PenLine, RotateCcw, Shapes, Square, Undo2, X } from 'lucide-react';
 import { useStore } from '../state/store';
 import { availablePatterns, patternLabel, PatternId } from '../planner/catalog';
+import PatternThumb from './PatternThumb';
 
 /**
  * Barre au-dessus de la zone de saisie : actions sur la diapositive sélectionnée dans PowerPoint
@@ -10,6 +11,19 @@ import { availablePatterns, patternLabel, PatternId } from '../planner/catalog';
 export default function SlideBar() {
   const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide } = useStore();
   const [picking, setPicking] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  // Menu des modèles : fermé au clic en dehors et par Échap
+  useEffect(() => {
+    if (!picking) return;
+    const close = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setPicking(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setPicking(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [picking]);
   if (!configured || template.status !== 'ready' || template.source !== 'document') return null;
 
   if (slideTask) {
@@ -58,7 +72,7 @@ export default function SlideBar() {
   const btn = 'inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-ink-600 hover:bg-ink-100 disabled:opacity-40 dark:text-ink-300 dark:hover:bg-ink-800';
 
   return (
-    <div className="relative mx-3 mb-1 rounded-xl border border-ink-200 px-2.5 py-1.5 text-[12px] dark:border-ink-700">
+    <div ref={box} className="relative mx-3 mb-1 rounded-xl border border-ink-200 px-2.5 py-1.5 text-[12px] dark:border-ink-700">
       <p className="truncate text-ink-500" title={s.title}>
         Diapositive {s.index}/{s.count}
         {s.title ? ` · ${s.title}` : ''}
@@ -88,20 +102,24 @@ export default function SlideBar() {
         </button>
       </div>
       {picking && (
-        <div className="absolute bottom-full left-0 z-20 mb-1 max-h-64 w-60 overflow-y-auto rounded-xl border border-ink-200 bg-white p-1 shadow-lg dark:border-ink-700 dark:bg-ink-900">
-          {patterns.map((p) => (
-            <button
-              key={p.id}
-              className="block w-full rounded-lg px-2 py-1.5 text-left hover:bg-ink-100 dark:hover:bg-ink-800"
-              onClick={() => {
-                setPicking(false);
-                slideAction({ type: 'pattern', pattern: p.id as PatternId });
-              }}
-            >
-              <span className="text-[12px] font-medium text-ink-800 dark:text-ink-100">{p.label}</span>
-              <span className="block text-[10.5px] leading-snug text-ink-500">{p.when}</span>
-            </button>
-          ))}
+        <div className="absolute bottom-full left-0 z-20 mb-1 max-h-72 w-[17.5rem] max-w-full overflow-y-auto rounded-xl border border-ink-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-900">
+          <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400">Présenter ce contenu en</p>
+          <div className="grid grid-cols-3 gap-1">
+            {patterns.map((p) => (
+              <button
+                key={p.id}
+                title={p.when}
+                className="flex flex-col items-center gap-0.5 rounded-lg border border-transparent p-1 text-[10px] leading-tight text-ink-600 hover:bg-ink-50 dark:text-ink-300 dark:hover:bg-ink-800"
+                onClick={() => {
+                  setPicking(false);
+                  slideAction({ type: 'pattern', pattern: p.id as PatternId });
+                }}
+              >
+                <PatternThumb id={p.id as PatternId} className="h-8 w-14" />
+                <span className="w-full truncate text-center">{p.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

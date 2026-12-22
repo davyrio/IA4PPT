@@ -96,56 +96,62 @@ export function ImportVisuals({ lib, onLibrary, fail }: { lib: Lib; onLibrary: (
   const previews = current && current.status !== 'no-preview' && current.status !== 'error';
 
   return (
-    <div className="mt-5 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
-      <div className="flex items-center gap-2">
-        <h4 className="text-[11px] font-semibold text-ink-600 dark:text-ink-300">Ajouter des visuels depuis un PPTX</h4>
-        <input ref={input} type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
-        <button className="btn-primary ml-auto px-2.5 py-1 text-[11px]" onClick={() => input.current?.click()} disabled={uploading}>
-          {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileUp className="h-3 w-3" />} Importer un PPTX
-        </button>
-      </div>
-      <p className="mt-0.5 text-[11px] text-ink-400">
-        Choisissez une diapositive : l'IA propose le modèle et le rôle de chaque zone de texte, vous corrigez, puis le visuel est construit par le code (formes d'origine, textes remplacés par des champs).
-      </p>
-      {error && (
-        <p className="mt-2 flex items-start gap-1.5 text-[11px] text-brand-700">
-          <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> {error}
-        </p>
-      )}
-
-      {imports && imports.length > 0 && (
-        <ul className="mt-2 divide-y divide-ink-100 rounded-md border border-ink-100 text-[11px] dark:divide-ink-800 dark:border-ink-800">
-          {imports.map((m) => (
-            <li key={m.id} className={`flex items-center gap-2 px-2 py-1 ${current?.id === m.id ? 'bg-brand-50 dark:bg-ink-800' : ''}`}>
-              <button className="min-w-0 flex-1 truncate text-left font-medium hover:underline" onClick={() => open(m)} title="Ouvrir">
-                {m.name}
-              </button>
-              <span className="shrink-0 text-ink-400">
-                {m.status === 'rendering' ? `aperçus ${m.rendered}/${m.total ?? '…'}` : m.status === 'no-preview' ? 'sans aperçus' : m.status === 'error' ? 'aperçus en échec' : `${m.total} diapositives`} ·{' '}
-                {new Date(m.uploadedAt).toLocaleDateString('fr-FR')}
-              </span>
-              {asking === m.id ? (
-                <span className="flex shrink-0 items-center gap-1.5">
-                  <span className="text-ink-500">Supprimer l'import (les visuels ajoutés restent) ?</span>
-                  <button className="rounded bg-red-600 px-1.5 py-0.5 font-medium text-white hover:bg-red-700" onClick={() => remove(m)}>
-                    Supprimer
-                  </button>
-                  <button className="rounded px-1.5 py-0.5 text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800" onClick={() => setAsking(null)}>
-                    Annuler
-                  </button>
-                </span>
-              ) : (
-                <button className="icon-btn h-5 w-5" title="Supprimer l'import" onClick={() => setAsking(m.id)}>
-                  <Trash2 className="h-3 w-3" />
+    <div className="space-y-6">
+      <section className="rounded-2xl border border-ink-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:border-ink-800 dark:bg-ink-900">
+        <header className="flex items-start gap-3 border-b border-ink-100 px-5 py-4 dark:border-ink-800">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[15px] font-semibold">Fichiers importés</h2>
+            <p className="mt-0.5 text-[12.5px] text-ink-500">Les aperçus sont rendus par PowerPoint sur le serveur. Supprimer un import ne retire pas les visuels déjà ajoutés.</p>
+          </div>
+          <input ref={input} type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+          <button className="btn-primary px-3 py-1.5 text-[13px]" onClick={() => input.current?.click()} disabled={uploading}>
+            {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileUp className="h-3.5 w-3.5" />} Importer un PPTX
+          </button>
+        </header>
+        {error && (
+          <p className="mx-5 mt-4 flex items-start gap-2 rounded-lg bg-brand-50 px-3 py-2 text-[13px] text-brand-700 dark:bg-brand-700/10 dark:text-brand-100">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {error}
+          </p>
+        )}
+        {imports && imports.length === 0 && <p className="px-5 py-8 text-center text-[13px] text-ink-500">Aucun fichier importé. Importez un PPTX de la trame pour en tirer des visuels.</p>}
+        {imports && imports.length > 0 && (
+          <ul className="divide-y divide-ink-100 dark:divide-ink-800">
+            {imports.map((m) => (
+              <li key={m.id} className={`flex items-center gap-3 px-5 py-2.5 text-[13px] ${current?.id === m.id ? 'bg-ink-50 dark:bg-ink-800/60' : ''}`}>
+                <FileUp className="h-4 w-4 shrink-0 text-ink-400" />
+                <button className="min-w-0 flex-1 truncate text-left font-medium hover:underline" onClick={() => open(m)} title="Ouvrir">
+                  {m.name}
                 </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+                <span className="shrink-0 text-[12.5px] text-ink-500">
+                  {m.status === 'rendering' ? `aperçus ${m.rendered}/${m.total ?? '…'}` : m.status === 'no-preview' ? 'sans aperçus' : m.status === 'error' ? 'aperçus en échec' : `${m.total} diapositives`} · {new Date(m.uploadedAt).toLocaleDateString('fr-FR')}
+                </span>
+                {asking === m.id ? (
+                  <span className="flex shrink-0 items-center gap-2">
+                    <span className="text-[12.5px] text-ink-500">Supprimer l'import ?</span>
+                    <button className="rounded-md bg-red-600 px-2 py-0.5 text-[12.5px] font-medium text-white hover:bg-red-700" onClick={() => remove(m)}>
+                      Supprimer
+                    </button>
+                    <button className="rounded-md px-2 py-0.5 text-[12.5px] text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800" onClick={() => setAsking(null)}>
+                      Annuler
+                    </button>
+                  </span>
+                ) : (
+                  <button className="icon-btn h-7 w-7" title="Supprimer l'import" onClick={() => setAsking(m.id)}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {current && (
-        <div className="mt-3">
+        <section className="rounded-2xl border border-ink-200/80 bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:border-ink-800 dark:bg-ink-900">
+          <h2 className="mb-3 text-[15px] font-semibold">
+            {current.name}
+            {slide !== null && <span className="font-normal text-ink-500"> · diapositive {slide}</span>}
+          </h2>
           {current.status === 'rendering' && (
             <p className="mb-2 flex items-center gap-2 text-[11px] text-ink-500">
               <Loader2 className="h-3 w-3 animate-spin" /> PowerPoint prépare les aperçus ({current.rendered}/{current.total ?? '…'})…
@@ -159,15 +165,15 @@ export function ImportVisuals({ lib, onLibrary, fail }: { lib: Lib; onLibrary: (
             </p>
           )}
           {deck && slide === null && (
-            <div className="grid max-h-[28rem] grid-cols-4 gap-1.5 overflow-y-auto pr-1">
+            <div className="grid max-h-[70vh] grid-cols-3 gap-3 overflow-y-auto pr-1 md:grid-cols-4 xl:grid-cols-6">
               {Array.from({ length: count }, (_, i) => i + 1).map((n) => (
-                <button key={n} className="group rounded border border-ink-200 p-0.5 text-left hover:border-brand-500 dark:border-ink-700" onClick={() => setSlide(n)}>
+                <button key={n} className="group rounded-lg border border-ink-200 p-1 text-left transition hover:border-brand-500 hover:shadow-md dark:border-ink-700" onClick={() => setSlide(n)}>
                   {previews && (current.status === 'ready' || n <= current.rendered) ? (
                     <img src={slidePreviewUrl(current.id, n)} alt={`Diapositive ${n}`} loading="lazy" className="aspect-video w-full bg-white object-contain" />
                   ) : (
                     <span className="flex aspect-video w-full items-center justify-center bg-ink-50 text-ink-400 dark:bg-ink-800">{n}</span>
                   )}
-                  <span className="block px-0.5 text-[10px] text-ink-400 group-hover:text-brand-600">p. {n}</span>
+                  <span className="block px-1 pt-1 text-[11.5px] text-ink-500 group-hover:text-brand-600">Diapositive {n}</span>
                 </button>
               ))}
             </div>
@@ -185,7 +191,7 @@ export function ImportVisuals({ lib, onLibrary, fail }: { lib: Lib; onLibrary: (
               fail={fail}
             />
           )}
-        </div>
+        </section>
       )}
     </div>
   );

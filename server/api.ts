@@ -8,11 +8,11 @@ import type { StoredVisual } from './library.ts';
 import { createImport, importSource, listImports, readImport, removeImport, slidePreview } from './imports.ts';
 import { analyseSlide } from './analyse.ts';
 import type { Catalog, CatalogPattern } from './library.ts';
-import { readConnectors } from './store.ts';
+import { DATA_DIR, readConnectors } from './store.ts';
 import { adminView, authorizeUrlFor, call, checkUrl, findConnector, finishLogin, HttpError, logout, redirectUriFor, registerClient, removeConnector, saveConnector, startLogin, testConnector, tools, userConnectors } from './connectors.ts';
 import type { ConnectorInput } from './connectors.ts';
 import { discover } from './mcp.ts';
-import { connectedCounts, SID } from './vault.ts';
+import { connectedCounts, getToken, SID } from './vault.ts';
 
 /**
  * API du serveur InexIA PowerPoint (/api/…), montée dans le serveur de dev ou dans server/main.ts.
@@ -115,8 +115,52 @@ const safeEqual = (a: string, b: string) => {
 
 function adminCredentials() {
   const s = readSecrets().admin ?? {};
-  // Mot de passe provisoire tant que l'authentification d'entreprise n'est pas branchée
-  return { user: s.user ?? 'admin', password: s.password ?? 'admin' };
+  // Mot de passe provisoire (admin) tant qu'il n'a pas été changé et que l'authentification
+  // d'entreprise n'est pas branchée
+  return { user: s.user ?? 'admin', password: s.password ?? 'admin', hash: s.passwordHash, provisional: !s.passwordHash && !s.password };
+}
+
+const hashPassword = (pw: string) => {
+  const salt = crypto.randomBytes(16);
+  return `scrypt$${salt.toString('base64')}$${crypto.scryptSync(pw, salt, 32).toString('base64')}`;
+};
+
+function checkPassword(pw: string): boolean {
+  const c = adminCredentials();
+  if (c.hash) {
+    const [, salt, hash] = c.hash.split('$');
+    const got = crypto.scryptSync(pw, Buffer.from(salt, 'base64'), 32);
+    const want = Buffer.from(hash, 'base64');
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  }
+  return safeEqual(pw, c.password);
+}
+
+/** Synthèse pour le tableau de bord de l'administration. */
+function overview(req: Req) {
+  const l = readSecrets().litellm ?? {};
+  const models = readModels();
+  const lib = librarySummary(true);
+  const conn = readConnectors();
+  const counts = connectedCounts();
+  const imports = listImports();
+  return {
+    litellm: { endpoint: l.endpoint ?? '', keySet: !!l.appKey },
+    models: { allowed: models.allowed.length, default: models.default, version: models.version, updatedAt: models.updatedAt },
+    library: {
+      version: lib.version,
+      patterns: lib.patterns.length,
+      patternsOn: lib.patterns.filter((p) => p.enabled).length,
+      visuals: lib.visuals.length,
+      visualsOn: lib.visuals.filter((v) => v.enabled).length,
+      added: lib.visuals.filter((v) => v.added).length,
+      removed: lib.removed?.length ?? 0,
+    },
+    imports: { count: imports.length, last: imports[0]?.uploadedAt },
+    connectors: conn.connectors.map((c) => ({ id: c.id, name: c.name, enabled: c.enabled, mode: c.auth.mode, users: counts[c.id] ?? 0 })),
+    security: { user: adminCredentials().user, provisional: adminCredentials().provisional, changedAt: readSecrets().admin?.changedAt },
+    server: { origin: redirectUriFor(req).replace(/\/api\/oauth\/callback$/, ''), dataDir: DATA_DIR },
+  };
 }
 
 function authorized(req: Req, url?: URL): boolean {
@@ -244,7 +288,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
   if (p === '/api/admin/login' && m === 'POST') {
     const { user = '', password = '' } = await readBody<{ user?: string; password?: string }>(req);
     const c = adminCredentials();
-    if (!safeEqual(user, c.user) || !safeEqual(password, c.password)) return json(res, 401, { error: 'Identifiant ou mot de passe incorrect.' });
+    if (!safeEqual(user, c.user) || !checkPassword(password)) return json(res, 401, { error: 'Identifiant ou mot de passe incorrect.' });
     const token = crypto.randomBytes(32).toString('hex');
     sessions.set(token, Date.now() + SESSION_MS);
     return json(res, 200, { token, expiresIn: SESSION_MS / 1000 });
@@ -315,6 +359,22 @@ async function route(req: Req, res: ServerResponse, url: URL) {
       }
     }
 
+    if (p === '/api/admin/overview' && m === 'GET') return json(res, 200, overview(req));
+    if (p === '/api/admin/password' && m === 'PUT') {
+      const b = await readBody<{ current?: string; next?: string }>(req);
+      if (!checkPassword(b.current ?? '')) throw new HttpError(400, 'Mot de passe actuel incorrect.');
+      const next = b.next ?? '';
+      if (next.length < 10) throw new HttpError(400, 'Le nouveau mot de passe doit faire au moins 10 caractères.');
+      if (/^admin/i.test(next) || /password|motdepasse/i.test(next)) throw new HttpError(400, 'Choisissez un mot de passe moins prévisible.');
+      const s = readSecrets();
+      s.admin = { user: s.admin?.user ?? 'admin', passwordHash: hashPassword(next), changedAt: new Date().toISOString() };
+      writeSecrets(s);
+      // Les autres sessions admin sont fermées
+      const mine = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+      for (const t of [...sessions.keys()]) if (t !== mine) sessions.delete(t);
+      return json(res, 200, { ok: true, changedAt: s.admin.changedAt });
+    }
+
     // Connecteurs MCP
     if (p === '/api/admin/connectors' && m === 'GET')
       return json(res, 200, { ...readConnectors(), connectors: readConnectors().connectors.map((c) => adminView(c, req)), redirectUri: redirectUriFor(req), connected: connectedCounts() });
@@ -323,7 +383,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
       return json(res, 200, { url: checkUrl(b.url ?? ''), ...(await discover(checkUrl(b.url ?? ''))) });
     }
     if (p === '/api/admin/connectors' && m === 'POST') return json(res, 200, adminView(saveConnector({ ...(await readBody<ConnectorInput>(req)), id: undefined }, adminCredentials().user), req));
-    const ac = /^\/api\/admin\/connectors\/([\w-]+)(?:\/(register|login|logout|test))?$/.exec(p);
+    const ac = /^\/api\/admin\/connectors\/([\w-]+)(?:\/(register|login|logout|test|me))?$/.exec(p);
     if (ac) {
       const [, id, action] = ac;
       if (!action && m === 'PUT') return json(res, 200, adminView(saveConnector({ ...(await readBody<ConnectorInput>(req)), id }, adminCredentials().user), req));
@@ -345,6 +405,10 @@ async function route(req: Req, res: ServerResponse, url: URL) {
         return json(res, 200, { ok: true });
       }
       if (action === 'test' && m === 'POST') return json(res, 200, await testConnector(c, sid));
+      if (action === 'me' && m === 'GET') {
+        const t = sid && c.auth.mode === 'oauth' ? getToken(sid, c.id) : undefined;
+        return json(res, 200, { connected: c.auth.mode !== 'oauth' || !!t, connectedAt: t?.connectedAt });
+      }
     }
 
     // Import de PPTX : enregistrement, aperçus, source

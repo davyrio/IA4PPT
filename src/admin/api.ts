@@ -5,11 +5,13 @@ export const adminToken = () => sessionStorage.getItem(TOKEN);
 export const adminLogout = () => sessionStorage.removeItem(TOKEN);
 
 export class AdminError extends Error {
-  constructor(
-    message: string,
-    public status: number
-  ) {
+  status: number;
+  /** Connexion au connecteur requise (et non session d'administration expirée) */
+  needsLogin: boolean;
+  constructor(message: string, status: number, needsLogin = false) {
     super(message);
+    this.status = status;
+    this.needsLogin = needsLogin;
   }
 }
 
@@ -19,8 +21,9 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...(adminToken() ? { Authorization: `Bearer ${adminToken()}` } : {}), ...(init.headers ?? {}) },
   });
   const body = await res.json().catch(() => ({}));
-  if (res.status === 401) adminLogout();
-  if (!res.ok) throw new AdminError(body.error ?? `Erreur ${res.status}`, res.status);
+  // 401 avec needsLogin : connexion de l'admin au connecteur, pas sa session d'administration
+  if (res.status === 401 && !body.needsLogin) adminLogout();
+  if (!res.ok) throw new AdminError(body.error ?? `Erreur ${res.status}`, res.status, !!body.needsLogin);
   return body as T;
 }
 
@@ -120,3 +123,107 @@ export interface AnalyseProposal {
 }
 export const analyseSlide = (v: { importId: string; slide: number; shapes: unknown[]; patterns: unknown[] }) =>
   call<{ proposal?: AnalyseProposal; model: string; error?: string }>('analyse', { method: 'POST', body: JSON.stringify(v) });
+
+// ——— Tableau de bord, sécurité ———
+
+export interface Overview {
+  litellm: { endpoint: string; keySet: boolean };
+  models: { allowed: number; default?: string; version: number; updatedAt?: string };
+  library: { version: number; patterns: number; patternsOn: number; visuals: number; visualsOn: number; added: number; removed: number };
+  imports: { count: number; last?: string };
+  connectors: { id: string; name: string; enabled: boolean; mode: ConnectorMode; users: number }[];
+  security: { user: string; provisional: boolean; changedAt?: string };
+  server: { origin: string; dataDir: string };
+}
+export const getOverview = () => call<Overview>('overview');
+export const changePassword = (current: string, next: string) => call<{ ok: true; changedAt: string }>('password', { method: 'PUT', body: JSON.stringify({ current, next }) });
+
+// ——— Connecteurs MCP ———
+
+export type ConnectorMode = 'none' | 'oauth' | 'header';
+
+export interface ConnectorAuth {
+  mode: ConnectorMode;
+  resource?: string;
+  resourceName?: string;
+  authorizationServer?: string;
+  authorizationEndpoint?: string;
+  tokenEndpoint?: string;
+  registrationEndpoint?: string;
+  scopes?: string[];
+  tokenAuthMethods?: string[];
+  headerName?: string;
+}
+
+export interface AdminConnector {
+  id: string;
+  name: string;
+  url: string;
+  description: string;
+  enabled: boolean;
+  auth: ConnectorAuth;
+  allowedTools?: string[];
+  server?: { name?: string; version?: string; protocol?: string; instructions?: string };
+  discoveredAt?: string;
+  client?: { clientId: string; hasSecret: boolean; registered?: 'dynamic' | 'manual'; redirectUri: string; redirectOk: boolean };
+  header?: { name: string; set: boolean; mask: string };
+}
+
+export interface Discovery {
+  url: string;
+  auth: ConnectorAuth;
+  server?: { name?: string; version?: string; protocol?: string };
+  steps: string[];
+  warnings: string[];
+}
+
+export interface McpToolInfo {
+  name: string;
+  title?: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  annotations?: { title?: string; readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean };
+  allowed: boolean;
+}
+
+export interface ConnectorInput {
+  name?: string;
+  url?: string;
+  description?: string;
+  enabled?: boolean;
+  auth?: ConnectorAuth;
+  allowedTools?: string[] | null;
+  server?: AdminConnector['server'];
+  discoveredAt?: string;
+  headerName?: string;
+  headerValue?: string;
+  clientId?: string;
+  clientSecret?: string;
+}
+
+/** Identifiant de session de l'admin pour ses propres connexions aux connecteurs (test). */
+export function adminSid(): string {
+  const k = 'inexia.admin.sid';
+  let v = localStorage.getItem(k);
+  if (!v || !/^[a-f0-9]{64}$/.test(v)) {
+    const b = new Uint8Array(32);
+    crypto.getRandomValues(b);
+    v = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem(k, v);
+  }
+  return v;
+}
+const asMe = () => ({ 'X-Inexia-Session': adminSid() });
+const cpath = (id: string, part = '') => `connectors/${encodeURIComponent(id)}${part ? `/${part}` : ''}`;
+
+export const listConnectors = () => call<{ version: number; updatedAt?: string; connectors: AdminConnector[]; redirectUri: string; connected: Record<string, number> }>('connectors');
+export const discoverConnector = (url: string) => call<Discovery>('connectors/discover', { method: 'POST', body: JSON.stringify({ url }) });
+export const createConnector = (v: ConnectorInput) => call<AdminConnector>('connectors', { method: 'POST', body: JSON.stringify(v) });
+export const updateConnector = (id: string, v: ConnectorInput) => call<AdminConnector>(cpath(id), { method: 'PUT', body: JSON.stringify(v) });
+export const deleteConnector = (id: string) => call<{ ok: true }>(cpath(id), { method: 'DELETE' });
+export const registerConnector = (id: string) => call<AdminConnector>(cpath(id, 'register'), { method: 'POST' });
+export const connectorMe = (id: string) => call<{ connected: boolean; connectedAt?: string }>(cpath(id, 'me'), { headers: asMe() });
+export const connectorLogin = (id: string) => call<{ url: string }>(cpath(id, 'login'), { method: 'POST', headers: asMe() });
+export const connectorLogout = (id: string) => call<{ ok: true }>(cpath(id, 'logout'), { method: 'POST', headers: asMe() });
+export const testConnectorApi = (id: string) =>
+  call<{ server: { name?: string; version?: string; protocol?: string; instructions?: string }; tools: McpToolInfo[] }>(cpath(id, 'test'), { method: 'POST', headers: asMe() });

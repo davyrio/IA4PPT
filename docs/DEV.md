@@ -88,10 +88,18 @@ L'API (`server/api.ts`) est servie à la même adresse que le volet : par le ser
 3000 par défaut, HTTPS avec `.cert/` si présent).
 
 - Administration : ouvrir `https://localhost:3000/#admin` dans un navigateur (le bouton bouclier
-  de l'en-tête n'apparaît pas dans PowerPoint). Identifiant provisoire `admin` / `admin`.
+  de l'en-tête n'apparaît pas dans PowerPoint). Identifiant `admin`, mot de passe provisoire
+  `admin` tant qu'il n'a pas été changé (page Sécurité ; enregistré haché, scrypt).
+  Application plein écran (`src/admin/ui/`) : `AdminApp.tsx` (menu, en-tête, connexion),
+  une page par domaine, adresse `#admin/<page>[/<détail>]` : tableau de bord, `modeles`,
+  `bibliotheque`, `imports`, `connecteurs` (`connecteurs/nouveau`, `connecteurs/<id>`),
+  `securite`. Composants communs dans `kit.tsx`, navigation et notifications dans `hooks.ts`.
+  L'éditeur de diapositive importée reste dans `src/ui/views/AdminImport.tsx`.
+  Office.js retire `history.replaceState` : changer l'adresse par `location.hash`.
 - Données : dossier `server-data/` (ou `INEXIA_DATA`), hors git.
   - `secrets.yaml` : clé LiteLLM de l'application (`litellm.endpoint`, `litellm.appKey`) et
-    compte admin (`admin.user`, `admin.password`). Jamais renvoyés au volet.
+    compte admin (`admin.user`, `admin.passwordHash`), clé du coffre des jetons, clients OAuth
+    et clés des connecteurs. Jamais renvoyés au volet.
   - `config/models.yaml` : modèles autorisés (modifiable à la main ou depuis l'admin) ;
     chaque enregistrement garde la version précédente dans `history/`.
 - Côté volet : modèles proposés = modèles de la clé de l'utilisateur ∩ modèles autorisés
@@ -104,6 +112,8 @@ L'API (`server/api.ts`) est servie à la même adresse que le volet : par le ser
 | `POST /api/admin/login` | — | `{user, password}` → jeton de session (8 h) |
 | `GET/PUT /api/admin/litellm` | admin | adresse du proxy, clé de l'application |
 | `GET/PUT /api/admin/models` | admin | modèles du proxy (prix, capacités) et liste autorisée |
+| `GET /api/admin/overview` | admin | synthèse du tableau de bord |
+| `PUT /api/admin/password` | admin | `{current, next}` : nouveau mot de passe (10 caractères au moins) ; ferme les autres sessions |
 | `GET /api/library` | public | modèles de diapositive (libellé, consigne, actif, ordre) et visuels sans formes |
 | `GET /api/library/visuals` | public | visuels actifs avec leurs formes (rendu) |
 | `GET /api/library/thumbs/<id>.png` | public | vignette d'un visuel |

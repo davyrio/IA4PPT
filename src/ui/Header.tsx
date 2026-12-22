@@ -51,7 +51,14 @@ export default function Header() {
           <SquarePen className="h-4 w-4" />
         </button>
         {!inPowerPoint() && (
-          <button className="icon-btn" onClick={() => setView('admin')} title="Administration">
+          <button
+            className="icon-btn"
+            onClick={() => {
+              location.hash = '#admin';
+              setView('admin');
+            }}
+            title="Administration"
+          >
             <ShieldCheck className="h-4 w-4" />
           </button>
         )}

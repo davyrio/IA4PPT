@@ -38,7 +38,8 @@ export function writeYaml(rel: string, value: unknown, header?: string) {
 
 export interface Secrets {
   litellm?: { endpoint?: string; appKey?: string };
-  admin?: { user?: string; password?: string };
+  /** Compte admin : mot de passe haché (scrypt) ; `password` en clair n'est lu que pour compatibilité */
+  admin?: { user?: string; password?: string; passwordHash?: string; changedAt?: string };
   /** Clé de chiffrement du coffre des jetons des utilisateurs (base64, créée au premier usage) */
   vaultKey?: string;
   /** Connecteurs : client OAuth inscrit, ou en-tête partagé (clé d'API du service) */

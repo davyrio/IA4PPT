@@ -142,7 +142,7 @@ const CONTEXT_MESSAGES = 30;
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<LLMSettings>(loadSettings);
   const configured = isConfigured(settings);
-  const [view, setView] = useState<View>(() => (location.hash === '#admin' ? 'admin' : isConfigured(loadSettings()) ? 'chat' : 'settings'));
+  const [view, setView] = useState<View>(() => (location.hash.startsWith('#admin') ? 'admin' : isConfigured(loadSettings()) ? 'chat' : 'settings'));
   const [conversation, setConversation] = useState<Conversation>(loadConversation);
   const [busy, setBusy] = useState(false);
   const [template, setTemplate] = useState<TemplateState>({ status: 'loading' });

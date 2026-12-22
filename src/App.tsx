@@ -5,10 +5,12 @@ import SettingsView from './ui/views/SettingsView';
 import DiagnosticsView from './ui/views/DiagnosticsView';
 import CharterView from './ui/views/CharterView';
 import HistoryView from './ui/views/HistoryView';
-import AdminView from './ui/views/AdminView';
+import AdminApp from './admin/ui/AdminApp';
 
 function Shell() {
   const { view } = useStore();
+  // Administration : application plein écran, sans l'en-tête du volet
+  if (view === 'admin') return <AdminApp />;
   return (
     <div className="flex h-full flex-col">
       <Header />
@@ -17,7 +19,6 @@ function Shell() {
       {view === 'diagnostics' && <DiagnosticsView />}
       {view === 'charter' && <CharterView />}
       {view === 'history' && <HistoryView />}
-      {view === 'admin' && <AdminView />}
     </div>
   );
 }

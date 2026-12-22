@@ -73,7 +73,9 @@ export function lastThought(thinking: string, max = 180): string {
   const t = thinking.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
   if (!t) return '';
   const parts = t.split(/(?<=[.!?…])\s+/).filter(Boolean);
-  const last = parts[parts.length - 1] ?? t;
+  // Phrase en cours d'écriture encore courte : la dernière phrase complète est plus lisible
+  let last = parts[parts.length - 1] ?? t;
+  if (parts.length > 1 && !/[.!?…]$/.test(last) && last.length < 60) last = parts[parts.length - 2];
   return last.length > max ? `…${last.slice(-max)}` : last;
 }
 
@@ -254,6 +256,8 @@ export class LLMClient {
   private static fallback = new Map<string, Api>();
   /** Modèles qui refusent le résumé de réflexion (paramètre reasoning) */
   private static noReasoning = new Set<string>();
+  /** Modèles qui refusent le paramètre thinking (réflexion des modèles Claude) */
+  private static noThinking = new Set<string>();
 
   constructor(private readonly settings: LLMSettings) {}
 
@@ -321,7 +325,13 @@ export class LLMClient {
       if (extra.schema) body.response_format = { type: 'json_schema', json_schema: { name: extra.schema.name, strict: true, schema: extra.schema.schema } };
       if (opts.maxTokens !== undefined) body.max_tokens = opts.maxTokens;
     }
-    if (extra.stream && opts.onProgress && api === 'responses' && !LLMClient.noReasoning.has(this.settings.model)) body.reasoning = { summary: 'auto' };
+    // Avancement suivi : résumé de la réflexion demandé. `thinking` pour les modèles Claude (via
+    // LiteLLM, les deux API) ; `reasoning.summary` pour les modèles OpenAI (Responses). Chacun est
+    // retiré et mémorisé si le modèle le refuse.
+    if (extra.stream && opts.onProgress) {
+      if (!LLMClient.noThinking.has(this.settings.model)) body.thinking = { type: 'adaptive', display: 'summarized' };
+      if (api === 'responses' && !LLMClient.noReasoning.has(this.settings.model)) body.reasoning = { summary: 'auto' };
+    }
     if (extra.stream) {
       body.stream = true;
       // Jetons consommés renvoyés en fin de flux (coût de la présentation)
@@ -358,7 +368,12 @@ export class LLMClient {
           continue;
         }
         // Résumé de réflexion refusé (modèle sans raisonnement) : retiré, et plus demandé à ce modèle
-        if (attempt < 3 && 'reasoning' in body && e instanceof Error && /reasoning|summary/i.test(e.message)) {
+        if (attempt < 4 && 'thinking' in body && e instanceof Error && /thinking/i.test(e.message)) {
+          LLMClient.noThinking.add(this.settings.model);
+          delete body.thinking;
+          continue;
+        }
+        if (attempt < 4 && 'reasoning' in body && e instanceof Error && /reasoning|summary/i.test(e.message)) {
           LLMClient.noReasoning.add(this.settings.model);
           delete body.reasoning;
           continue;

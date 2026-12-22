@@ -283,6 +283,8 @@ le refuse ; Chat Completions : `reasoning_content`). Affichage :
 - création : dernière pensée sous la barre d'avancement ;
 - barre de diapositive : secondes, consultation en cours (« Fulll : … ») ou pensée du modèle ;
 - mise à jour par ricochet : étape en italique dans le message d'impact.
-Avec claude-sonnet-5-5 via LiteLLM, aucune réflexion n'est transmise : seuls le texte et les
-consultations font avancer l'affichage.
+Modèles Claude via LiteLLM : la réflexion n'est transmise qu'avec `thinking: {type: 'adaptive',
+display: 'summarized'}` (sans `display`, elle arrive vide), en flux sur les deux API
+(`reasoning_content` en Chat Completions, `response.reasoning_summary_text.delta` en Responses).
+Le résumé est rédigé en anglais par Anthropic, quelle que soit la langue demandée.
 

@@ -286,6 +286,8 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
   const patterns = availablePatterns(profile);
   const nums = sectionNumbers(plan);
   const { total, content } = countSlides(plan);
+  const built = building?.messageId === message.id ? undefined : message.built;
+  const todoCount = built?.todo.length ?? 0;
 
   // Toute modification part d'une copie du plan ; les suppressions peuvent être annulées
   const edit = (fn: (p: PlanDoc) => void, undoLabel?: string) => {
@@ -309,6 +311,40 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
       p.sections.splice(si + dir, 0, s);
     });
 
+  const actions = (
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <button
+              className="icon-btn h-7 w-7"
+              title="Copier le plan"
+              onClick={() => {
+                navigator.clipboard.writeText(planToText(plan));
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1200);
+              }}
+            >
+              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            </button>
+            {isLast && (
+              <button className="icon-btn h-7 w-7" title="Proposer un autre plan" onClick={retry} disabled={busy}>
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              className="btn-primary px-2.5 py-1 text-xs"
+              disabled={busy || !!buildBlocker}
+              title={buildBlocker ?? `Rédige le contenu de chaque diapositive puis crée les ${total} diapositives à la fin de la présentation`}
+              onClick={async () => {
+                // Série précédente encore là : demander s'il faut la remplacer
+                const prev = await builtSlides(message.id);
+                if (prev.length) setConfirm(prev.length);
+                else createSlides(message.id, 'append');
+              }}
+            >
+              <Play className="h-3 w-3" /> {message.built?.created ? 'Recréer' : 'Créer'}{folded ? '' : ' les diapositives'}
+            </button>
+          </div>
+  );
+
   if (!editable && !expanded) {
     return (
       <button className="flex w-full items-center gap-2 rounded-xl border border-dashed border-ink-200 px-3 py-2 text-left text-xs text-ink-500 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-900" onClick={() => setExpanded(true)}>
@@ -326,8 +362,18 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
           <span className="text-xs font-semibold">Plan proposé</span>
         </button>
         <span className="text-[11px] text-ink-400">v{plan.revision}</span>
-        <span className="ml-auto text-[11px] text-ink-500" title={`${content} diapositives de contenu, plus couverture, sommaire, intercalaires et fin`}>
-          {total} diapositives
+        <span className="ml-auto flex min-w-0 items-center gap-1.5 truncate text-[11px] text-ink-500" title={`${content} diapositives de contenu, plus couverture, sommaire, intercalaires et fin`}>
+          {built && built.created > 0 && !built.interrupted ? (
+            <>
+              <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400" title="Diapositives créées">
+                <CheckCircle2 className="h-3 w-3 shrink-0" /> {built.created} diapositives ({Math.round(built.ms / 1000)} s)
+              </span>
+              {todoCount > 0 && <span className="text-amber-700 dark:text-amber-400">· À compléter {todoCount}</span>}
+              {built.failed.length > 0 && <span className="text-brand-700 dark:text-brand-100">· {built.failed.length} en échec</span>}
+            </>
+          ) : (
+            <>{total} diapositives</>
+          )}
         </span>
         {!editable && (
           <button className="text-[11px] text-ink-500 hover:underline" onClick={() => setExpanded(false)}>
@@ -337,10 +383,13 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
       </div>
 
       {folded ? (
-        <button className="block w-full px-3 py-2 text-left hover:bg-ink-50 dark:hover:bg-ink-900" onClick={() => setFolded(false)} title="Afficher le plan">
-          <p className="truncate text-[13px] font-semibold text-ink-900 dark:text-ink-50">{plan.title}</p>
-          <p className="truncate text-[11px] text-ink-500">{plan.sections.map((sec) => sec.title).join(' · ')}</p>
-        </button>
+        <div className="flex items-center gap-2 px-3 py-2">
+          <button className="block min-w-0 flex-1 text-left hover:text-brand-600" onClick={() => setFolded(false)} title="Afficher le plan et le détail de la création">
+            <p className="truncate text-[13px] font-semibold text-ink-900 dark:text-ink-50">{plan.title}</p>
+            <p className="truncate text-[11px] text-ink-500">{plan.sections.map((sec) => sec.title).join(' · ')}</p>
+          </button>
+          {editable && actions}
+        </div>
       ) : (
       <div className="space-y-3 px-3 py-3">
         <div>
@@ -469,7 +518,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
       </div>
       )}
 
-      {editable && (
+      {editable && !folded && (
         <div className="flex flex-wrap items-center gap-2 border-t border-ink-100 px-3 py-2 dark:border-ink-800">
           {undo ? (
             <button className="flex min-w-0 items-center gap-1 text-[11px] text-ink-500 hover:underline" onClick={() => (updatePlan(message.id, undo.plan), setUndo(null))}>
@@ -478,40 +527,10 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
           ) : (
             <span className="text-[10.5px] text-ink-400">Modifiez directement, ou demandez un changement dans la conversation.</span>
           )}
-          <div className="ml-auto flex items-center gap-1">
-            <button
-              className="icon-btn h-7 w-7"
-              title="Copier le plan"
-              onClick={() => {
-                navigator.clipboard.writeText(planToText(plan));
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1200);
-              }}
-            >
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            </button>
-            {isLast && (
-              <button className="icon-btn h-7 w-7" title="Proposer un autre plan" onClick={retry} disabled={busy}>
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
-            )}
-            <button
-              className="btn-primary px-2.5 py-1 text-xs"
-              disabled={busy || !!buildBlocker}
-              title={buildBlocker ?? `Rédige le contenu de chaque diapositive puis crée les ${total} diapositives à la fin de la présentation`}
-              onClick={async () => {
-                // Série précédente encore là : demander s'il faut la remplacer
-                const prev = await builtSlides(message.id);
-                if (prev.length) setConfirm(prev.length);
-                else createSlides(message.id, 'append');
-              }}
-            >
-              <Play className="h-3 w-3" /> {message.built?.created ? 'Recréer les diapositives' : 'Créer les diapositives'}
-            </button>
-          </div>
+          {actions}
         </div>
       )}
-      {confirm !== null && !building && (
+            {confirm !== null && !building && (
         <div className="space-y-2 border-t border-ink-100 bg-ink-50 px-3 py-2.5 text-[11px] dark:border-ink-800 dark:bg-ink-900">
           <p className="text-ink-700 dark:text-ink-200">
             <span className="font-medium">Remplacer les {confirm} diapositives créées précédemment ?</span> Les modifications faites à la main sur
@@ -530,13 +549,13 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
           </div>
         </div>
       )}
-      {message.sources?.length ? (
+      {!folded && message.sources?.length ? (
         <div className="border-t border-ink-100 px-3 pb-1.5 dark:border-ink-800">
           <Sources sources={message.sources} label="Sources du plan" />
         </div>
       ) : null}
       {building?.messageId === message.id && <BuildProgressView progress={building.progress} onStop={stop} />}
-      {!building && message.built && <BuildSummaryView messageId={message.id} summary={message.built} current={plan.revision} />}
+      {!building && message.built && (!folded || message.built.interrupted) && <BuildSummaryView messageId={message.id} summary={message.built} current={plan.revision} />}
     </div>
   );
 }

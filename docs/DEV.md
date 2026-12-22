@@ -224,7 +224,15 @@ fenêtre du navigateur), `src/connectors/tools.ts` (outils proposés au modèle,
   la réponse pour les tours suivants et pour le plan (`toolDataOf`, 8 000 caractères par résultat,
   24 000 par réponse). Volet rechargé : le modèle est invité à rappeler l'outil.
 - Connexion expirée : le connecteur repasse « à connecter » et le modèle invite l'utilisateur à se
-  reconnecter.
+  reconnecter. La liste des connecteurs est relue à chaque réponse (connecteur désactivé par
+  l'admin, connexion perdue) ; la liste des outils est gardée une minute dans le volet.
+- Fenêtre de connexion Office : code 12006 = fermée par l'utilisateur (« Connexion annulée ») ;
+  les autres codes (12002 page introuvable, 12003 non HTTPS, 12007 déjà ouverte, 12009/12011
+  bloquée) sont affichés sous le connecteur.
+- Vérifié dans PowerPoint (E4) : déconnexion et connexion par la fenêtre Office, question avec
+  Fulll, outil bloqué par l'admin (non proposé, l'IA en prend un autre), connecteur désactivé
+  (pastille retirée, l'IA dit ne pas pouvoir consulter Fulll), connexion perdue (l'IA invite à se
+  reconnecter par « + › Connecteurs »).
 - Réponses structurées (`LLMClient.structured`) avec outils : d'abord une collecte en réponse libre
   (boucle d'outils comme en conversation, relevé des données obtenues), puis la réponse JSON sans
   outils, avec le relevé et les résultats bruts. Constaté avec Fulll : en un seul temps, le format

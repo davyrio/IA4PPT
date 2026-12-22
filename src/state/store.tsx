@@ -359,7 +359,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    */
   const slideTools = useCallback(
     async (uses: ToolUse[], signal?: AbortSignal): Promise<ConnectorTools | undefined> => {
-      const active = (connectors ?? []).filter((c) => !settings.connectorsOff.includes(c.id));
+      const fresh = await listUserConnectors().catch(() => connectors ?? []);
+      const active = fresh.filter((c) => !settings.connectorsOff.includes(c.id));
       const kit = await connectorToolkit(active, markLoggedOut).catch(() => null);
       if (!kit) return undefined;
       return {
@@ -407,8 +408,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const controller = new AbortController();
       abortRef.current = controller;
 
-      // Connecteurs de l'utilisateur : outils proposés au modèle, appelés via le serveur InexIA
-      const active = (connectors ?? []).filter((c) => !settings.connectorsOff.includes(c.id));
+      // Connecteurs de l'utilisateur : outils proposés au modèle, appelés via le serveur InexIA.
+      // Liste relue à chaque réponse (connecteur désactivé par l'admin, connexion expirée)
+      const fresh = await listUserConnectors().catch(() => connectors ?? []);
+      if (fresh !== connectors) setConnectors(fresh);
+      const active = fresh.filter((c) => !settings.connectorsOff.includes(c.id));
       const kit = await connectorToolkit(active, markLoggedOut).catch(() => null);
       const uses: ToolUse[] = [];
       const setUses = () => patchMessage(answer.id, { tools: uses.slice() });

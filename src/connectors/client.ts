@@ -79,11 +79,11 @@ export const listUserConnectors = () => api<{ connectors: UserConnector[] }>('co
 
 export const connectorLogout = (id: string) => api<{ ok: true }>(cpath(id, 'logout'), { method: 'POST' });
 
-/** Outils autorisés d'un connecteur (gardés 5 minutes ici aussi). */
+/** Outils autorisés d'un connecteur (gardés une minute : un blocage par l'admin s'applique vite). */
 const toolsCache = new Map<string, { at: number; tools: ConnectorTool[] }>();
 export async function connectorTools(id: string): Promise<ConnectorTool[]> {
   const hit = toolsCache.get(id);
-  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.tools;
+  if (hit && Date.now() - hit.at < 60_000) return hit.tools;
   const { tools } = await api<{ tools: ConnectorTool[] }>(cpath(id, 'tools'));
   toolsCache.set(id, { at: Date.now(), tools });
   return tools;
@@ -92,6 +92,9 @@ export const forgetConnectorTools = (id?: string) => (id ? toolsCache.delete(id)
 
 export const callConnectorTool = (id: string, name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
   api<ToolResult>(cpath(id, 'call'), { method: 'POST', body: JSON.stringify({ name, arguments: args }), signal });
+
+/** Dernier événement de la fenêtre de connexion Office (diagnostic) */
+export let lastDialogEvent: number | undefined;
 
 interface OAuthMessage {
   type: 'inexia-oauth';
@@ -144,7 +147,19 @@ export async function connectorLogin(id: string): Promise<void> {
             reject(e);
           }
         });
-        dialog.addEventHandler(Office.EventType.DialogEventReceived, () => reject(new ConnectorError('Connexion annulée.', 400)));
+        dialog.addEventHandler(Office.EventType.DialogEventReceived, (arg) => {
+          const code = 'error' in arg ? arg.error : 0;
+          // 12006 : fenêtre fermée par l'utilisateur ; les autres codes sont de vraies erreurs
+          const why: Record<number, string> = {
+            12002: 'page de connexion introuvable',
+            12003: 'adresse non sécurisée (HTTPS requis)',
+            12007: 'une fenêtre de connexion est déjà ouverte',
+            12009: 'fenêtres bloquées par les paramètres d\'Office',
+            12011: 'fenêtre bloquée par les paramètres de sécurité du navigateur',
+          };
+          lastDialogEvent = code;
+          reject(new ConnectorError(code === 12006 ? 'Connexion annulée.' : `Connexion impossible : ${why[code] ?? `erreur de la fenêtre Office ${code}`}.`, 400));
+        });
       });
     });
   }

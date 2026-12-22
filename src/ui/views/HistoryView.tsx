@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, FileText, MessageSquare, Trash2 } from 'lucide-react';
+import { FileText, MessageSquare, Trash2 } from 'lucide-react';
 import { useStore } from '../../state/store';
-import { canOpenDocument, documentIdentity, HistoryEntry, listHistory, openDocument, refreshDocumentUrl, removeFromHistory } from '../../state/history';
+import { documentIdentity, HistoryEntry, listHistory, refreshDocumentUrl, removeFromHistory } from '../../state/history';
 
 function when(iso: string) {
   const d = new Date(iso);
@@ -43,11 +43,6 @@ export default function HistoryView() {
             {current ? <span className="text-brand-600"> · en cours</span> : null}
           </p>
         </button>
-        {!mine(e) && canOpenDocument(e.docUrl) && (
-          <button className="icon-btn h-6 w-6" title={`Rouvrir « ${e.docName ?? 'le document'} »`} onClick={() => openDocument(e.docUrl!)}>
-            <ExternalLink className="h-3 w-3" />
-          </button>
-        )}
         {!current && (
           <button
             className="icon-btn h-6 w-6 opacity-0 group-hover:opacity-100 focus:opacity-100"

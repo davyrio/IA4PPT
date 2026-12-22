@@ -141,21 +141,6 @@ export function conversationForDocument(doc = documentIdentity()): Conversation 
   return hit ? loadFromHistory(hit.id) : undefined;
 }
 
-/** Le document d'origine peut-il être ouvert depuis le volet ? (fichier en ligne uniquement) */
-export function canOpenDocument(url?: string): url is string {
-  return !!url && /^https:\/\//i.test(url);
-}
-
-/**
- * Ouvre le document d'une conversation. Le volet ne peut pas ouvrir un fichier local : seul un
- * fichier OneDrive ou SharePoint (https) s'ouvre, dans le navigateur, qui propose ensuite
- * « Ouvrir dans l'application de bureau ».
- */
-export function openDocument(url: string) {
-  if (typeof Office !== 'undefined' && Office.context?.ui?.openBrowserWindow) Office.context.ui.openBrowserWindow(url);
-  else window.open(url, '_blank', 'noopener');
-}
-
 /** Cette entrée concerne-t-elle le document ouvert ? */
 export function isCurrentDocument(e: Pick<HistoryEntry, 'docId' | 'docUrl'>, doc = documentIdentity()): boolean {
   return !!((doc.docId && e.docId === doc.docId) || (doc.docUrl && e.docUrl === doc.docUrl));

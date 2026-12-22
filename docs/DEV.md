@@ -148,6 +148,16 @@ Dans l'admin, « Bibliothèque › Ajouter des visuels depuis un PPTX » :
    (texte d'exemple compris quand il déborde de sa forme). Vignette recadrée dans l'aperçu.
 4. **Ajout** : `server-data/library/visuels-ajouts.json` et `thumbs/<id>.png` ; actif aussitôt.
 
+**Visuels en tableau** (modèles Tableau et Comparaison) : les zones reçoivent les rôles en-tête de
+colonne, libellé de ligne, cellule ou coin ; lignes et colonnes sont déduites de leur position, et les
+groupes de la diapositive sont dégroupés pour que chaque fond puisse être traité seul. Jetons :
+`{{0.cJ}}` (en-tête de la colonne J), `{{0.lab}}` (coin), `{{I.lab}}` (libellé de la ligne I),
+`{{I.cJ}}` (cellule). Au rendu (`visuals.ts`, `applyGridPlan`), un tableau plus petit que le visuel
+en retire les dernières lignes et les colonnes en trop, fonds compris, et resserre le reste ; la
+colonne mise en avant du visuel reçoit l'option `highlight` du contenu (champ des modèles Tableau et
+Comparaison : option recommandée, 0 sinon ; un visuel avec colonne mise en avant demande highlight).
+Les gris pâles des cellules d'exemple (valeurs nulles grisées) sont foncés.
+
 Les visuels livrés supprimés sont marqués `deleted` dans le catalogue (restaurables) ; les visuels
 ajoutés sont effacés. Vérifier un nouveau visuel sur une vraie diapositive : la mesure de la place
 reste une estimation (zone étroite de la trame, texte qui déborde sur un décor).

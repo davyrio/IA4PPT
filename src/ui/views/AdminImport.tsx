@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Check, FileUp, Loader2, Sparkles, Trash2, Wand2, X } from 'lucide-react';
 import { addLibraryVisual, AdminError, AdminLibrary, analyseSlide, deleteImport, getImport, ImportMeta, importSource, listImports, slidePreviewUrl, uploadImport } from '../../admin/api';
-import { buildVisual, BuiltVisual, cropThumb, Deck, defaultRoles, FIELDS, ItemShape, openDeck, Role, ROLES, slideInfo, SlideInfo } from '../../admin/visualBuilder';
+import { buildVisual, BuiltVisual, cropThumb, Deck, defaultRoles, FIELDS, GRID_PATTERNS, GRID_ROLES, isGridRole, ItemShape, openDeck, Role, ROLES, slideInfo, SlideInfo } from '../../admin/visualBuilder';
 import { thumbUrl } from '../../state/library';
 
 /** Modèles que les visuels de la trame savent présenter (champs value, title, text). */
-const VISUAL_PATTERNS = ['cards', 'kpis', 'process', 'timeline', 'rows', 'columns', 'swot', 'pyramid', 'funnel'];
+const VISUAL_PATTERNS = ['cards', 'kpis', 'process', 'timeline', 'rows', 'columns', 'swot', 'pyramid', 'funnel', 'table', 'comparison'];
+const GRID_COLORS: Record<string, string> = { head: '#E4032E', label: '#0F7DC2', cell: '#2E9E5B', corner: '#F58220' };
 const FIXED: Record<string, number> = { swot: 4 };
 const COLORS = ['#E4032E', '#0F7DC2', '#2E9E5B', '#F58220', '#8981B5', '#00A3AD', '#B8860B', '#C2185B', '#5D4037', '#455A64', '#7CB342', '#3949AB'];
 
@@ -198,6 +199,8 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
   const [label, setLabel] = useState('');
   const [id, setId] = useState('');
   const [grow, setGrow] = useState(1.05);
+  const [highlight, setHighlight] = useState(0);
+  const gridMode = GRID_PATTERNS.includes(pattern);
   const [analysis, setAnalysis] = useState<{ busy: boolean; diagnostic?: string; model?: string; error?: string; unsuitable?: boolean }>({ busy: false });
   const [built, setBuilt] = useState<{ result: BuiltVisual; thumb?: string } | null>(null);
   const [state, setState] = useState<{ busy?: boolean; error?: string; added?: string; conflict?: boolean }>({});
@@ -223,6 +226,13 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
 
   const checks = useMemo(() => {
     const out: string[] = [];
+    if (gridMode) {
+      const roles = items.flat().flatMap((z) => z.paras);
+      if (!roles.includes('head')) out.push('Tableau : indiquez les en-têtes de colonnes.');
+      if (!roles.includes('cell')) out.push('Tableau : indiquez les cellules.');
+      if (items.length > 1) out.push('Tableau : toutes les zones vont dans « Tableau ».');
+      return out;
+    }
     if (!items.length) return ['Rattachez au moins une zone de texte à un élément.'];
     const sets = items.map((z) => [...new Set(z.flatMap((s) => s.paras.flatMap((r) => FIELDS[r])))].sort().join('+'));
     const dup = items.findIndex((z) => {
@@ -236,7 +246,15 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
     if (FIXED[pattern] && items.length !== FIXED[pattern]) out.push(`Ce modèle a toujours ${FIXED[pattern]} éléments.`);
     if (items.length > 12) out.push('12 éléments au plus.');
     return out;
-  }, [items, pattern]);
+  }, [items, pattern, gridMode]);
+
+  // Changement de nature (éléments ↔ tableau) : rattachements remis à zéro
+  const choosePattern = (p: string) => {
+    if (GRID_PATTERNS.includes(p) !== gridMode && info) setAssign(new Map(info.shapes.map((z) => [z.id, z.placeholder ? 'remove' : 'keep'])));
+    setPattern(p);
+    setAlso((a) => a.filter((x) => x !== p && GRID_PATTERNS.includes(x) === GRID_PATTERNS.includes(p)));
+    setBuilt(null);
+  };
 
   const set = (sid: number, a: Assign) => {
     setBuilt(null);
@@ -253,19 +271,21 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
       if (!r.proposal) return setAnalysis({ busy: false, error: r.error ?? 'Pas de proposition.', model: r.model });
       const p = r.proposal;
       const next = new Map<number, Assign>(info.shapes.map((z) => [z.id, z.placeholder ? 'remove' : 'keep']));
-      const roles = new Set<string>(ROLES.map((x) => x.id));
+      const grid = GRID_PATTERNS.includes(p.pattern);
+      const roles = new Set<string>((grid ? GRID_ROLES : ROLES).map((x) => x.id));
       const paraCount = new Map(info.shapes.map((z) => [z.id, z.paras]));
       p.items.forEach((it, i) =>
         it.shapes.forEach((s) => {
           const paras = paraCount.get(s.id);
           if (!paras) return;
-          next.set(s.id, { item: i + 1, paras: paras.map((t, j) => (roles.has(s.paras[j]) ? (s.paras[j] as Role) : t.trim() ? 'keep' : 'drop')) });
+          next.set(s.id, { item: grid ? 0 : i + 1, paras: paras.map((t, j) => (roles.has(s.paras[j]) ? (s.paras[j] as Role) : t.trim() ? 'keep' : 'drop')) });
         })
       );
+      setHighlight(grid ? p.highlight : 0);
       p.remove.forEach((sid) => next.has(sid) && next.set(sid, 'remove'));
       setAssign(next);
       if (VISUAL_PATTERNS.includes(p.pattern)) setPattern(p.pattern);
-      setAlso(p.alsoFits.filter((x) => VISUAL_PATTERNS.includes(x.pattern) && x.pattern !== p.pattern && Number(x.count) === p.items.length).map((x) => x.pattern));
+      setAlso(p.alsoFits.filter((x) => VISUAL_PATTERNS.includes(x.pattern) && x.pattern !== p.pattern && GRID_PATTERNS.includes(x.pattern) === grid && (grid || Number(x.count) === p.items.length)).map((x) => x.pattern));
       if (p.label) {
         setLabel(p.label);
         setId(uniqueId(slug(p.label), lib));
@@ -282,7 +302,7 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
     try {
       const fits: Record<string, number[]> = { [pattern]: [items.length] };
       for (const a of also) fits[a] = [items.length];
-      const result = await buildVisual(deck, slide, { id: id || uniqueId(slug(label || 'visuel'), lib), label: label || 'Visuel importé', fits, items, remove: [...assign].filter(([, a]) => a === 'remove').map(([k]) => k), grow, source: `${imp.name} p. ${slide}` });
+      const result = await buildVisual(deck, slide, { id: id || uniqueId(slug(label || 'visuel'), lib), label: label || 'Visuel importé', fits, items: gridMode ? [] : items, grid: gridMode ? { shapes: items.flat(), highlight } : undefined, remove: [...assign].filter(([, a]) => a === 'remove').map(([k]) => k), grow, source: `${imp.name} p. ${slide}` });
       const thumb = preview ? await cropThumb(preview, result.bbox, deck).catch(() => undefined) : undefined;
       setBuilt({ result, thumb });
       setState({});
@@ -303,7 +323,7 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
     }
   };
 
-  const colorOf = (a: Assign | undefined) => (typeof a === 'object' ? COLORS[(a.item - 1) % COLORS.length] : undefined);
+  const colorOf = (a: Assign | undefined) => (typeof a !== 'object' ? undefined : a.item === 0 ? GRID_COLORS[a.paras.find(isGridRole) ?? ''] ?? '#999' : COLORS[(a.item - 1) % COLORS.length]);
   const wCm = deck.cx / 360000;
   const hCm = deck.cy / 360000;
   const sorted = info ? [...info.shapes].sort((a, b) => a.y - b.y || a.x - b.x) : [];
@@ -347,7 +367,7 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
                 outline: focus === z.id ? '2px solid #000' : undefined,
               }}
             >
-              {typeof a === 'object' && (
+              {typeof a === 'object' && a.item > 0 && (
                 <span className="absolute -left-0.5 -top-0.5 rounded-sm px-0.5 text-white" style={{ background: c }}>
                   {a.item}
                 </span>
@@ -370,7 +390,7 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
       <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-[11px]">
         <label className="text-ink-500">Modèle</label>
         <div className="flex flex-wrap items-center gap-1.5">
-          <select className="field w-auto py-0.5 text-[11px]" value={pattern} onChange={(e) => (setPattern(e.target.value), setAlso((a) => a.filter((x) => x !== e.target.value)), setBuilt(null))}>
+          <select className="field w-auto py-0.5 text-[11px]" value={pattern} onChange={(e) => choosePattern(e.target.value)}>
             {lib.patterns
               .filter((p) => VISUAL_PATTERNS.includes(p.id))
               .map((p) => (
@@ -379,9 +399,9 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
                 </option>
               ))}
           </select>
-          <span className="text-ink-400">{items.length} élément{items.length > 1 ? 's' : ''} · présente aussi :</span>
+          <span className="text-ink-400">{gridMode ? 'tableau' : `${items.length} élément${items.length > 1 ? 's' : ''}`} · présente aussi :</span>
           {lib.patterns
-            .filter((p) => VISUAL_PATTERNS.includes(p.id) && p.id !== pattern)
+            .filter((p) => VISUAL_PATTERNS.includes(p.id) && p.id !== pattern && GRID_PATTERNS.includes(p.id) === gridMode)
             .map((p) => (
               <label key={p.id} className="inline-flex items-center gap-0.5 text-ink-500">
                 <input type="checkbox" checked={also.includes(p.id)} onChange={() => (setAlso((a) => (a.includes(p.id) ? a.filter((x) => x !== p.id) : [...a, p.id])), setBuilt(null))} />
@@ -403,6 +423,22 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
           />
           <code className="shrink-0 text-[10px] text-ink-400">{id || '—'}</code>
         </div>
+        {gridMode && (
+          <>
+            <label className="text-ink-500">Colonne mise en avant</label>
+            <div className="flex items-center gap-1.5">
+              <select className="field w-auto py-0.5 text-[11px]" value={highlight} onChange={(e) => (setHighlight(Number(e.target.value)), setBuilt(null))}>
+                <option value={0}>Aucune</option>
+                {Array.from({ length: 8 }, (_, i) => i + 1).map((n) => (
+                  <option key={n} value={n}>
+                    Colonne {n} {n === 1 ? '(à gauche)' : ''}
+                  </option>
+                ))}
+              </select>
+              <span className="text-ink-400">colonnes de valeurs, sans la colonne des libellés ; elle recevra l'option recommandée</span>
+            </div>
+          </>
+        )}
         <label className="text-ink-500" title="Agrandissement permis du visuel pour loger des textes plus longs que l'exemple">
           Marge des textes
         </label>
@@ -441,12 +477,13 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
                     value={typeof a === 'object' ? String(a.item) : (a ?? 'keep')}
                     onChange={(e) => {
                       const v = e.target.value;
-                      set(z.id, v === 'keep' || v === 'remove' ? v : { item: Number(v), paras: typeof a === 'object' ? a.paras : defaultRoles(z.paras) });
+                      set(z.id, v === 'keep' || v === 'remove' ? v : { item: Number(v), paras: typeof a === 'object' ? a.paras : gridMode ? z.paras.map((t) => (t.trim() ? 'cell' : 'drop')) : defaultRoles(z.paras) });
                     }}
                   >
                     <option value="keep">Garder tel quel</option>
                     <option value="remove">Retirer</option>
-                    {Array.from({ length: Math.min(12, maxItem + 1) }, (_, i) => i + 1).map((n) => (
+                    {gridMode && <option value="0">Tableau</option>}
+                    {!gridMode && Array.from({ length: Math.min(12, maxItem + 1) }, (_, i) => i + 1).map((n) => (
                       <option key={n} value={n}>
                         Élément {n}
                       </option>
@@ -462,7 +499,7 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
                             {t.trim() || '(vide)'}
                           </span>
                           <select className="field py-0 text-[11px]" value={a.paras[j] ?? 'drop'} onChange={(e) => set(z.id, { item: a.item, paras: z.paras.map((_, k) => (k === j ? (e.target.value as Role) : (a.paras[k] ?? 'drop'))) })}>
-                            {ROLES.map((r) => (
+                            {(gridMode ? GRID_ROLES : ROLES).map((r) => (
                               <option key={r.id} value={r.id}>
                                 {r.label}
                               </option>
@@ -512,7 +549,11 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
                   <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> {w}
                 </p>
               ))}
-              <p className="text-ink-400">Il sera actif dès l'ajout : le moteur le pose quand une diapositive de ce modèle a {built.result.visual.count} éléments dont les textes tiennent dans les zones.</p>
+              <p className="text-ink-400">
+                {built.result.visual.grid
+                  ? `Tableau de ${built.result.visual.grid.rows} lignes × ${built.result.visual.grid.cols} colonnes${built.result.visual.grid.highlight ? `, colonne ${built.result.visual.grid.highlight} mise en avant` : ''} : il sert aussi aux tableaux plus petits (lignes et colonnes en trop retirées).`
+                  : `Il sera actif dès l'ajout : le moteur le pose quand une diapositive de ce modèle a ${built.result.visual.count} éléments dont les textes tiennent dans les zones.`}
+              </p>
             </div>
           </div>
           <div className="mt-2 flex items-center gap-2">

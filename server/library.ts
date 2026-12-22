@@ -42,6 +42,8 @@ export interface Catalog {
 export interface StoredVisual {
   id: string;
   label: string;
+  /** Visuel en tableau (lignes, colonnes, colonne mise en avant…) */
+  grid?: { rows: number; cols: number; highlight: number };
   /** Page de la trame (nombre) ou « fichier, p. N » pour un visuel importé */
   source: number | string;
   fits: Record<string, number[]>;
@@ -150,6 +152,7 @@ export function librarySummary(all = false) {
       label: byId.get(v.id)?.label || v.label,
       fits: v.fits,
       count: v.count,
+      grid: v.grid ? { rows: v.grid.rows, cols: v.grid.cols, highlight: v.grid.highlight } : undefined,
       source: v.source,
       added: readVisualsFile(ADDED).some((a) => a.id === v.id),
       enabled: byId.get(v.id)?.enabled !== false,

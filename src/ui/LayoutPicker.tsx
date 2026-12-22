@@ -148,7 +148,7 @@ export default function LayoutPicker({
                   >
                     <span className="flex h-14 items-center justify-center rounded bg-white">{v.thumb ? <img src={thumbUrl(v.id)} alt="" loading="lazy" className="max-h-14 max-w-full object-contain" /> : <PatternThumb id={pattern} className="h-8 w-14" />}</span>
                     <span className="truncate text-[10px] text-ink-700 dark:text-ink-200">{v.label}</span>
-                    <span className="text-[9.5px] text-ink-400">{v.fits[pattern].join(' ou ')} éléments</span>
+                    <span className="text-[9.5px] text-ink-400">{v.grid ? `jusqu'à ${v.grid.rows} × ${v.grid.cols}` : `${v.fits[pattern].join(' ou ')} éléments`}</span>
                   </button>
                 ))}
               </div>

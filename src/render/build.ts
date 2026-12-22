@@ -8,7 +8,7 @@ import { writeSlideContent } from './content';
 import { AnySpec, SpecOf } from './specs';
 import { placeChart } from './chart';
 import { chartAsTable, chartBoxes, readableAccent, compose, hasTodo, labelledParas, mix, reserve, Style, takeaway } from './compose';
-import { fillVisual, loadVisuals, pickVisual, placeVisual, takeawayOf, Visual, visualFits, visualItems } from './visuals';
+import { fillVisual, loadVisuals, pickVisual, placeVisual, takeawayOf, Visual, visualFits } from './visuals';
 import { addBox, addSlide, fitSize, KEEP_ZONES, mapZones, para, Para, setZone } from './office';
 import { croppedBase64, orientationOf, Photo, searchPhotos, trackUse } from '../images/search';
 import { placePhoto, PlacedPhoto } from '../images/insert';
@@ -154,12 +154,11 @@ export async function renderItem(
       const m = profile.messageArea;
       if (item.slide.message)
         addBox(slide.shapes, m, [para(item.slide.message)], { font: st.body, size: fitSize([item.slide.message], m.w, m.h - 0.2, 15, 11), bold: true, color: st.text, name: 'inexia-message' });
-      const items = spec && visual ? visualItems(spec) : undefined;
-      if (spec && visual && items) {
+      if (spec && visual) {
         // Visuel de la trame : posé après coup (export, ajout du groupe, réinsertion)
         const note = takeawayOf(spec);
         const area = reserve(profile.contentArea, note);
-        const v = fillVisual(visual, items, area);
+        const v = fillVisual(visual, spec, area);
         pending = { xml: v.xml };
         if (note) takeaway(slide.shapes, profile.contentArea, v.box.y + v.box.h, note, st);
         slide.tags.add('INEXIA_VISUAL', visual.id);
@@ -343,8 +342,7 @@ export async function buildPresentation(opts: {
         const area = reserve(profile.contentArea, takeawayOf(spec));
         // Visuel choisi dans le plan, s'il sait présenter le contenu rédigé ; sinon choix automatique
         const chosen = library.find((v) => v.id === item.slide.visual);
-        const items = visualItems(spec);
-        if (chosen && items && visualFits(chosen, spec.pattern, items, area)) visual = chosen;
+        if (chosen && visualFits(chosen, spec, area)) visual = chosen;
         else {
           const turn = turns.get(spec.pattern) ?? 0;
           visual = pickVisual(library, spec, area, turn);

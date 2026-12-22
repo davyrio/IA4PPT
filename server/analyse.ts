@@ -14,6 +14,7 @@ export interface Proposal {
   remove: number[];
   diagnostic: string;
   suitable: boolean;
+  highlight: number;
 }
 
 const FIELDS = `Rôles possibles de CHAQUE PARAGRAPHE d'une zone de texte rattachée à un élément :
@@ -27,7 +28,13 @@ const FIELDS = `Rôles possibles de CHAQUE PARAGRAPHE d'une zone de texte rattac
 Chaque élément doit avoir un title (ou lead/heading) ; un même champ une seule fois par élément.
 Champs attendus par modèle : cards (title, text) ; kpis (value, title, text) ; process (title, text) ;
 timeline (value ou heading, title, text) ; rows (title, text ou lead) ; columns (title, text) ;
-swot, pyramid (title, text ; 4 éléments) ; funnel (title, text ; 5 éléments).`;
+swot, pyramid (title, text ; 4 éléments) ; funnel (title, text ; 5 éléments).
+TABLEAUX : si la diapositive est un tableau ou une matrice (en-têtes de colonnes, libellés de lignes, valeurs au croisement), choisis
+pattern « comparison » (2 ou 3 options comparées sur des critères, textes) ou « table » (valeurs, chiffres, coches), mets TOUTES les zones
+du tableau dans UN SEUL élément (items à une entrée) avec ces rôles de paragraphe : head (en-tête de colonne), label (libellé de ligne),
+cell (cellule), corner (titre au-dessus des libellés), keep, drop ; la ligne et la colonne sont déduites des positions. Indique dans
+highlight le numéro (à partir de 1, colonnes de valeurs seulement, de gauche à droite) de la colonne visuellement mise en avant
+(couleur forte, plus large, « nous »), ou 0. count = nombre de lignes de valeurs.`;
 
 const pickModel = () => {
   const m = readModels();
@@ -49,9 +56,10 @@ Réponds UNIQUEMENT par un objet JSON :
  "alsoFits": [{"pattern": "<id>", "count": <n>}],
  "items": [{"shapes": [{"id": <id de zone>, "paras": ["<rôle du paragraphe 1>", "<rôle du paragraphe 2>", …]}]}],
  "remove": [<id de zones à retirer>],
+ "highlight": <colonne mise en avant d'un tableau, ou 0>,
  "diagnostic": "<2 à 4 phrases : ce que montre la diapositive, points d'attention (texte dans une image, zones trop petites, éléments non modifiables, ordre de lecture)>"}
 Le tableau paras a autant d'entrées que la zone a de paragraphes (vides compris).
-Ordonne les éléments dans l'ordre de lecture (gauche à droite, haut en bas, ou ordre des numéros). Chaque zone de texte d'exemple doit être soit dans un élément, soit dans remove. suitable=false si la diapositive ne peut pas devenir un visuel (photo, tableau, graphique, texte libre).`;
+Ordonne les éléments dans l'ordre de lecture (gauche à droite, haut en bas, ou ordre des numéros). Chaque zone de texte d'exemple doit être soit dans un élément, soit dans remove. suitable=false si la diapositive ne peut pas devenir un visuel (photo, graphique, texte libre).`;
   const content: unknown[] = [{ type: 'text', text: `Zones de texte de la diapositive (id, nom, position et taille en cm, paragraphes) :\n${JSON.stringify(input.shapes)}` }];
   if (input.image) content.unshift({ type: 'image_url', image_url: { url: `data:image/png;base64,${input.image.toString('base64')}` } });
   try {
@@ -76,6 +84,7 @@ Ordonne les éléments dans l'ordre de lecture (gauche à droite, haut en bas, o
         items: Array.isArray(p.items) ? p.items.map((it) => ({ shapes: (it.shapes ?? []).map((s) => ({ id: Number(s.id), paras: Array.isArray(s.paras) ? s.paras.map(String) : [] })) })) : [],
         remove: Array.isArray(p.remove) ? p.remove.map(Number).filter(Number.isFinite) : [],
         diagnostic: String(p.diagnostic ?? ''),
+        highlight: Math.max(0, Math.round(Number(p.highlight) || 0)),
       },
     };
   } catch (e) {

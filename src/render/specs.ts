@@ -19,8 +19,8 @@ export const SPEC_SCHEMAS = {
   kpis: z.object({ kpis: z.array(z.object({ value: z.string(), label: z.string(), detail: z.string() })), takeaway: z.string() }),
   process: z.object({ steps: z.array(z.object({ title: z.string(), points: z.array(z.string()) })), takeaway: z.string() }),
   timeline: z.object({ milestones: z.array(z.object({ when: z.string(), title: z.string(), text: z.string() })), takeaway: z.string() }),
-  comparison: z.object({ options: z.array(z.string()), rows: z.array(z.object({ label: z.string(), cells: z.array(z.string()) })), takeaway: z.string() }),
-  table: z.object({ headers: z.array(z.string()), rows: z.array(z.array(z.string())), takeaway: z.string() }),
+  comparison: z.object({ options: z.array(z.string()), rows: z.array(z.object({ label: z.string(), cells: z.array(z.string()) })), highlight: z.number(), takeaway: z.string() }),
+  table: z.object({ headers: z.array(z.string()), rows: z.array(z.array(z.string())), highlight: z.number(), takeaway: z.string() }),
   swot: z.object({ items: z.array(z.object({ title: z.string(), text: z.string() })), takeaway: z.string() }),
   pyramid: z.object({ items: z.array(z.object({ title: z.string(), text: z.string() })), takeaway: z.string() }),
   funnel: z.object({ items: z.array(z.object({ title: z.string(), text: z.string() })), takeaway: z.string() }),
@@ -56,7 +56,7 @@ export const SPEC_GUIDES: Record<PatternId, string> = {
   kpis: '2 à 4 chiffres. value : 7 caractères au plus (« 80 % », « +300 % », « 3,9 M€ ») ; label : 1 à 3 mots ; detail : 10 mots au plus, ou « ». takeaway : une phrase de 20 mots au plus, ou « ».',
   process: '3 à 5 étapes. title : 1 à 3 mots ; points : 2 ou 3 par étape, 8 mots au plus chacun. takeaway : une phrase de 20 mots au plus, ou « ».',
   timeline: '3 à 7 jalons dans l\'ordre chronologique. when : 12 caractères au plus (« T1 2027 », « 2028 », « Mois 3 ») ; title : 1 à 3 mots ; text : 12 mots au plus. takeaway : une phrase, ou « ».',
-  comparison: 'options : 2 ou 3 intitulés de colonnes (« Aujourd\'hui », « Demain »…) ; rows : 3 à 5 critères ; label : 1 à 3 mots ; cells : exactement une cellule par option, 15 mots au plus. takeaway : une phrase, ou « ».',
+  comparison: 'options : 2 ou 3 intitulés de colonnes (« Aujourd\'hui », « Demain »…) ; rows : 3 à 5 critères ; label : 1 à 3 mots ; cells : exactement une cellule par option, 15 mots au plus. highlight : numéro de l\'option à mettre en avant (la recommandée, la cible, « nous »), à partir de 1, ou 0. takeaway : une phrase, ou « ».',
   swot: 'Exactement 4 éléments dans l\'ordre forces, faiblesses, opportunités, menaces. title : « Forces », « Faiblesses », « Opportunités », « Menaces » ; text : 8 à 10 mots, pas davantage (le visuel de la trame a de petites cases). takeaway : une phrase, ou « ».',
   pyramid: 'Exactement 4 niveaux, du sommet à la base. title : 1 à 3 mots ; text : 18 mots au plus. takeaway : une phrase, ou « ».',
   funnel: 'Exactement 5 étapes, de la plus large à la plus étroite. title : 1 à 3 mots ; text : 10 mots au plus. takeaway : une phrase, ou « ».',
@@ -64,7 +64,7 @@ export const SPEC_GUIDES: Record<PatternId, string> = {
     "kind : « line » pour une évolution dans le temps, « column » pour comparer des périodes ou des catégories, « bar » pour un classement (libellés longs). categories : 3 à 12, courtes (« Janv. », « 2025 », « Nord ») ; series : 1 à 3 séries, la première est la principale ; name : 1 à 3 mots ; values : un nombre par catégorie, sans unité (point décimal), réels ou fournis par l'utilisateur, sinon des ordres de grandeur plausibles signalés dans takeaway. unit : « k€ », « % », « ETP »… ou « ». highlights : 0 à 3 chiffres à retenir ; value : 9 caractères au plus (« −21,9 k€ », « +12 % ») ; label : 15 mots au plus. source : origine des données, 15 mots au plus, ou « ». takeaway : une phrase, ou « ».",
   gantt:
     "periods : 3 à 12 colonnes de temps dans l'ordre (« Janv. », « Févr. »… ou « T1 2027 »). tasks : 3 à 12 actions dans l'ordre du planning ; group : thème de 1 à 3 mots, identique pour les actions d'un même thème (consécutives), ou « » ; label : 8 mots au plus ; start et end : numéros des périodes de début et de fin, à partir de 1 (end ≥ start) ; tag : priorité ou statut court (« P0 », « P1 », « Fait », « En cours »), ou « » ; load : charge courte (« 15 j », « 2 ETP »), ou « ». legend : une entrée par tag utilisé, label de 1 à 3 mots, ou [] sans tag. takeaway : une phrase, ou « ».",
-  table: 'headers : 2 à 5 colonnes, 1 à 3 mots ; rows : 2 à 8 lignes, autant de cellules que de colonnes, 8 mots au plus par cellule. takeaway : une phrase (total, source, hypothèse), ou « ».',
+  table: 'headers : 2 à 5 colonnes, 1 à 3 mots ; rows : 2 à 8 lignes, autant de cellules que de colonnes, 8 mots au plus par cellule. highlight : numéro de la colonne de valeurs à mettre en avant (sans compter la première colonne de libellés), à partir de 1, ou 0. takeaway : une phrase (total, source, hypothèse), ou « ».',
 };
 
 const clip = <T,>(a: T[], min: number, max: number, filler: () => T): T[] => {
@@ -101,7 +101,8 @@ export function normalise(s: AnySpec): AnySpec {
     case 'comparison': {
       const options = clip(s.spec.options, 2, 3, () => TODO);
       const rows = clip(s.spec.rows, 1, 6, () => ({ label: TODO, cells: [] })).map((r) => ({ ...r, cells: clip(r.cells, options.length, options.length, () => '') }));
-      return { ...s, spec: { ...s.spec, options, rows } };
+      const highlight = Math.min(options.length, Math.max(0, Math.round(Number(s.spec.highlight) || 0)));
+      return { ...s, spec: { ...s.spec, options, rows, highlight } };
     }
     case 'swot':
       return { ...s, spec: { ...s.spec, items: clip(s.spec.items, 4, 4, () => ({ title: TODO, text: '' })) } };
@@ -127,7 +128,8 @@ export function normalise(s: AnySpec): AnySpec {
     case 'table': {
       const headers = clip(s.spec.headers, 1, 6, () => '');
       const rows = clip(s.spec.rows, 1, 10, () => []).map((r) => clip(r, headers.length, headers.length, () => ''));
-      return { ...s, spec: { ...s.spec, headers, rows } };
+      const highlight = Math.min(Math.max(0, headers.length - 1), Math.max(0, Math.round(Number(s.spec.highlight) || 0)));
+      return { ...s, spec: { ...s.spec, headers, rows, highlight } };
     }
   }
 }

@@ -55,7 +55,9 @@ export async function writeSlideContent(opts: {
     `Plan (→ = diapositive à rédiger) :\n${outline(plan, slide)}`,
     `Diapositive à rédiger :\n- Titre : ${slide.title}\n- Message : ${slide.message}\n- Contenu prévu : ${slide.content || '(non précisé)'}`,
     `Modèle « ${patternLabel(pattern)} » (${def?.when ?? ''}).\nFormat : ${SPEC_GUIDES[pattern]}`,
-    chosen?.fits[pattern]?.length ? `Visuel choisi par l'utilisateur : « ${chosen.label} ». Produis exactement ${chosen.fits[pattern].join(' ou ')} éléments, aux textes courts.` : '',
+    chosen?.grid && chosen.fits[pattern]
+      ? `Visuel choisi par l'utilisateur : « ${chosen.label} », un tableau de ${chosen.grid.rows} lignes et ${chosen.grid.cols} colonnes de valeurs au plus${chosen.grid.highlight ? ', avec une colonne mise en avant : renseigne highlight (option recommandée)' : ''}. Textes très courts.`
+      : chosen?.fits[pattern]?.length ? `Visuel choisi par l'utilisateur : « ${chosen.label} ». Produis exactement ${chosen.fits[pattern].join(' ou ')} éléments, aux textes courts.` : '',
   ]
     .filter(Boolean)
     .join('\n\n');

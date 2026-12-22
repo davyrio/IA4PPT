@@ -22,11 +22,30 @@ export interface VisualBox {
   paras: number;
 }
 
+/**
+ * Visuel en tableau (Tableau, Comparaison) : jetons « {{0.cJ}} » (en-tête de la colonne J),
+ * « {{0.lab}} » (coin), « {{I.lab}} » (libellé de la ligne I), « {{I.cJ}} » (cellule).
+ * Les lignes et colonnes en trop sont retirées au rendu, fonds compris, et le reste resserré.
+ */
+export interface VisualGrid {
+  /** Lignes de données et colonnes de valeurs du visuel */
+  rows: number;
+  cols: number;
+  /** Bandes occupées par chaque ligne et chaque colonne (EMU, repère de la trame) */
+  rowBands: [number, number][];
+  colBands: [number, number][];
+  /** Colonne mise en avant (1..cols), 0 : aucune */
+  highlight: number;
+  /** Colonne de libellés de lignes */
+  label: boolean;
+}
+
 export interface Visual {
   id: string;
   label: string;
-  /** Diapositive de la trame d'origine */
-  source: number;
+  /** Diapositive de la trame d'origine (numéro) ou fichier importé */
+  source: number | string;
+  grid?: VisualGrid;
   /** Modèles et nombres d'éléments que le visuel sait présenter */
   fits: Record<string, number[]>;
   count: number;
@@ -86,6 +105,92 @@ export function visualItems(s: AnySpec): VisualItem[] | undefined {
     default:
       return undefined;
   }
+}
+
+/** Contenu en tableau, sous la forme commune aux visuels en tableau. */
+export interface GridData {
+  corner: string;
+  heads: string[];
+  rows: { label: string; cells: string[] }[];
+  highlight: number;
+}
+
+export function gridData(s: AnySpec): GridData | undefined {
+  if (s.pattern === 'comparison') return { corner: '', heads: s.spec.options, rows: s.spec.rows.map((r) => ({ label: r.label, cells: r.cells })), highlight: s.spec.highlight ?? 0 };
+  if (s.pattern === 'table') return { corner: s.spec.headers[0] ?? '', heads: s.spec.headers.slice(1), rows: s.spec.rows.map((r) => ({ label: r[0] ?? '', cells: r.slice(1) })), highlight: s.spec.highlight ?? 0 };
+  return undefined;
+}
+
+interface GridPlan {
+  /** Colonne du visuel → colonne des données */
+  colMap: Map<number, number>;
+  removedRows: number[];
+  removedCols: number[];
+  rowPitch: number;
+  colPitch: number;
+}
+
+const pitch = (bands: [number, number][]) => (bands.length > 1 ? (bands[bands.length - 1][0] - bands[0][0]) / (bands.length - 1) : bands[0][1] - bands[0][0]);
+
+/** Colonnes et lignes gardées ; undefined si le tableau ne tient pas dans le visuel. */
+function gridPlan(g: VisualGrid, d: GridData): GridPlan | undefined {
+  const R = d.rows.length;
+  const C = d.heads.length;
+  if (R < 1 || C < 1 || R > g.rows || C > g.cols) return undefined;
+  if (!g.label && d.rows.some((r) => r.label.trim())) return undefined;
+  let kept: number[];
+  if (g.highlight) {
+    // L'option mise en avant tombe dans la colonne mise en avant du visuel
+    const k = d.highlight;
+    if (!(k >= 1 && k <= C)) return undefined;
+    const before = Array.from({ length: g.highlight - 1 }, (_, i) => i + 1);
+    const after = Array.from({ length: g.cols - g.highlight }, (_, i) => g.highlight + 1 + i);
+    if (k - 1 > before.length || C - k > after.length) return undefined;
+    kept = [...before.slice(before.length - (k - 1)), g.highlight, ...after.slice(0, C - k)];
+  } else kept = Array.from({ length: C }, (_, i) => i + 1);
+  return {
+    colMap: new Map(kept.map((c, i) => [c, i])),
+    removedCols: Array.from({ length: g.cols }, (_, i) => i + 1).filter((c) => !kept.includes(c)),
+    removedRows: Array.from({ length: g.rows - R }, (_, i) => R + 1 + i),
+    rowPitch: pitch(g.rowBands),
+    colPitch: pitch(g.colBands),
+  };
+}
+
+/** Contenu d'un visuel : lecture des champs, rôle (taille commune), plan du tableau et taille utile. */
+interface Resolved {
+  get: (key: string) => string | undefined;
+  role: (key: string) => string;
+  plan?: GridPlan;
+  w: number;
+  h: number;
+}
+
+function resolve(v: Visual, s: AnySpec): Resolved | undefined {
+  if (!v.fits[s.pattern]) return undefined;
+  if (v.grid) {
+    const d = gridData(s);
+    const plan = d && gridPlan(v.grid, d);
+    if (!d || !plan) return undefined;
+    const get = (key: string) => {
+      const [r, f] = key.split('.');
+      const row = Number(r);
+      const col = f.startsWith('c') ? plan.colMap.get(Number(f.slice(1))) : undefined;
+      if (f.startsWith('c') && col === undefined) return undefined;
+      if (row === 0) return f === 'lab' ? d.corner : d.heads[col!];
+      const line = d.rows[row - 1];
+      if (!line) return undefined;
+      return f === 'lab' ? line.label : (line.cells[col!] ?? '');
+    };
+    const role = (key: string) => {
+      const [r, f] = key.split('.');
+      return r === '0' ? (f === 'lab' ? 'corner' : 'head') : f === 'lab' ? 'label' : 'cell';
+    };
+    return { get, role, plan, w: v.w - plan.removedCols.length * plan.colPitch, h: v.h - plan.removedRows.length * plan.rowPitch };
+  }
+  const items = visualItems(s);
+  if (!items || !v.fits[s.pattern].includes(items.length)) return undefined;
+  return { get: (k) => fieldValue(items, k), role: (k) => k.replace(/^\d+\./, ''), w: v.w, h: v.h };
 }
 
 export const takeawayOf = (s: AnySpec): string => ('takeaway' in s.spec ? (s.spec.takeaway as string) : '').trim();
@@ -152,53 +257,106 @@ export function shrinkNeeded(paras: FitPara[], wEmu: number, hEmu: number, sz: n
   return 0.5;
 }
 
-const boxParas = (fields: string[][], items: VisualItem[]): FitPara[] =>
-  fields.map((keys) => ({ text: keys.map((k) => fieldValue(items, k)).filter(Boolean).join(' '), em: emOf(keys) }));
+const boxParas = (fields: string[][], get: (k: string) => string | undefined): FitPara[] =>
+  fields.map((keys) => ({ text: keys.map((k) => get(k) ?? '').filter(Boolean).join(' '), em: emOf(keys) }));
 
 /** Échelle du visuel posé dans une zone (cm). */
-export const visualScale = (v: Visual, area?: Rect) => (area ? Math.min(1.08, (area.w * EMU_PER_CM) / v.w, (area.h * EMU_PER_CM) / v.h) : 1);
+export const visualScale = (v: { w: number; h: number }, area?: Rect) => (area ? Math.min(1.08, (area.w * EMU_PER_CM) / v.w, (area.h * EMU_PER_CM) / v.h) : 1);
 
 /** Corps minimal lisible après réduction (centièmes de point) */
 const MIN_SIZE = 880;
 
 /** Le visuel peut-il présenter ces éléments (nombre exact, textes qui tiennent et restent lisibles) ? */
-export function visualFits(v: Visual, pattern: string, items: VisualItem[], area?: Rect): boolean {
-  if (!v.fits[pattern]?.includes(items.length)) return false;
-  const scale = Math.min(1, visualScale(v, area));
+export function visualFits(v: Visual, s: AnySpec, area?: Rect): boolean {
+  const c = resolve(v, s);
+  if (!c) return false;
+  const scale = Math.min(1, visualScale(c, area));
   return v.boxes.every((b) => {
-    const f = shrinkNeeded(boxParas(b.fields, items), b.w, b.h, b.sz, v.grow);
+    // Zones des lignes et colonnes retirées : sans objet
+    if (b.fields.some((keys) => keys.some((k) => c.get(k) === undefined))) return true;
+    const f = shrinkNeeded(boxParas(b.fields, c.get), b.w, b.h, b.sz, v.grow);
     return f >= MIN_SHRINK && b.sz * scale * f >= MIN_SIZE;
   });
 }
 
 /** Visuel retenu pour un contenu ; `turn` fait tourner les visuels possibles au fil de la présentation. */
 export function pickVisual(lib: Visual[], s: AnySpec, area: Rect, turn = 0, exclude?: string): Visual | undefined {
-  const items = visualItems(s);
-  if (!items) return undefined;
-  const ok = lib.filter((v) => v.id !== exclude && visualFits(v, s.pattern, items, area));
+  const ok = lib.filter((v) => v.id !== exclude && visualFits(v, s, area));
   return ok.length ? ok[turn % ok.length] : undefined;
 }
 
 /** Visuels qui savent présenter un contenu (pour « changer de visuel »). */
 export function visualsFor(lib: Visual[], s: AnySpec, area: Rect): Visual[] {
-  const items = visualItems(s);
-  return items ? lib.filter((v) => visualFits(v, s.pattern, items, area)) : [];
+  return lib.filter((v) => visualFits(v, s, area));
 }
 
 const TOKEN = /\{\{\d+\.\w+\}\}/;
+
+/** Rectangle d'une forme de premier niveau du visuel (EMU) et son xfrm. */
+function shapeXfrm(el: Element) {
+  const pr = Array.from(el.children).find((c) => c.localName === 'spPr' || c.localName === 'grpSpPr');
+  const xf = pr && Array.from(pr.children).find((c) => c.localName === 'xfrm');
+  const off = xf && Array.from(xf.children).find((c) => c.localName === 'off');
+  const ext = xf && Array.from(xf.children).find((c) => c.localName === 'ext');
+  if (!off || !ext) return undefined;
+  return { off, ext, x: Number(off.getAttribute('x')), y: Number(off.getAttribute('y')), w: Number(ext.getAttribute('cx')), h: Number(ext.getAttribute('cy')) };
+}
+
+/**
+ * Retire les lignes et colonnes en trop d'un visuel en tableau : formes d'une ligne ou d'une colonne
+ * retirée supprimées, formes suivantes rapprochées, formes qui les traversent (fonds) raccourcies.
+ */
+function applyGridPlan(root: Element, g: VisualGrid, plan: GridPlan) {
+  const axes = [
+    { bands: plan.removedRows.map((r) => g.rowBands[r - 1]), p: plan.rowPitch, pos: 'y' as const, size: 'h' as const, a: 'y', e: 'cy' },
+    { bands: plan.removedCols.map((c) => g.colBands[c - 1]), p: plan.colPitch, pos: 'x' as const, size: 'w' as const, a: 'x', e: 'cx' },
+  ];
+  for (const el of Array.from(root.children)) {
+    if (!['sp', 'grpSp', 'cxnSp', 'pic'].includes(el.localName)) continue;
+    const r = shapeXfrm(el);
+    if (!r) continue;
+    let gone = false;
+    const moves: { attr: 'off' | 'ext'; a: string; by: number }[] = [];
+    for (const ax of axes) {
+      const start = r[ax.pos];
+      const end = start + r[ax.size];
+      const mid = (start + end) / 2;
+      for (const [b0, b1] of ax.bands) {
+        const tol = Math.max(0, (ax.p - (b1 - b0)) / 2) + 20000;
+        if (mid >= b0 - tol && mid <= b1 + tol && r[ax.size] <= ax.p * 1.3) gone = true;
+        else if (start >= b1 - tol) moves.push({ attr: 'off', a: ax.a, by: -ax.p });
+        else if (start <= b0 + tol && end >= b1 - tol) moves.push({ attr: 'ext', a: ax.e, by: -ax.p });
+      }
+    }
+    if (gone) {
+      el.remove();
+      continue;
+    }
+    for (const m of moves) {
+      const node = m.attr === 'off' ? r.off : r.ext;
+      node.setAttribute(m.a, String(Math.max(0, Math.round(Number(node.getAttribute(m.a)) + m.by))));
+    }
+  }
+}
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 
 /** Groupe du visuel rempli, placé dans la zone donnée (cm). */
-export function fillVisual(v: Visual, items: VisualItem[], area: Rect): { xml: string; box: Rect } {
+export function fillVisual(v: Visual, s: AnySpec, area: Rect): { xml: string; box: Rect } {
+  const c = resolve(v, s);
+  if (!c) throw new Error(`visuel ${v.id} inadapté à ce contenu`);
   const doc = new DOMParser().parseFromString(v.xml, 'application/xml');
   const root = doc.documentElement;
-  const scale = visualScale(v, area);
-  const w = Math.round(v.w * scale);
-  const h = Math.round(v.h * scale);
+  if (v.grid && c.plan) applyGridPlan(root, v.grid, c.plan);
+  const scale = visualScale(c, area);
+  const w = Math.round(c.w * scale);
+  const h = Math.round(c.h * scale);
   const xfrm = root.getElementsByTagNameNS(NS_A, 'xfrm')[0];
   const off = xfrm.getElementsByTagNameNS(NS_A, 'off')[0];
   const ext = xfrm.getElementsByTagNameNS(NS_A, 'ext')[0];
+  const chExt = xfrm.getElementsByTagNameNS(NS_A, 'chExt')[0];
+  chExt.setAttribute('cx', String(Math.round(c.w)));
+  chExt.setAttribute('cy', String(Math.round(c.h)));
   const x = Math.round(area.x * EMU_PER_CM + (area.w * EMU_PER_CM - w) / 2);
   const y = Math.round(area.y * EMU_PER_CM + (area.h * EMU_PER_CM - h) / 2);
   off.setAttribute('x', String(x));
@@ -223,13 +381,13 @@ export function fillVisual(v: Visual, items: VisualItem[], area: Rect): { xml: s
       const keys = [...(t.textContent ?? '').matchAll(/\{\{(\d+\.\w+)\}\}/g)].map((m) => m[1]);
       const p = t.parentElement?.parentElement ?? t;
       paras.set(p, [...(paras.get(p) ?? []), ...keys]);
-      setRunText(doc, t, (t.textContent ?? '').replace(/\{\{(\d+\.\w+)\}\}/g, (_, k: string) => fieldValue(items, k)));
+      setRunText(doc, t, (t.textContent ?? '').replace(/\{\{(\d+\.\w+)\}\}/g, (_, k: string) => c.get(k) ?? ''));
     }
     const fields = [...paras.values()];
     const size = trameSize(sp, root);
     const runSz = Number(ts[0].parentElement?.getElementsByTagNameNS(NS_A, 'rPr')[0]?.getAttribute('sz') ?? 1400) / Math.min(1, scale);
-    const f = size ? shrinkNeeded(boxParas(fields, items), size.w, size.h, runSz, v.grow) : 1;
-    shapes.push({ sp, f, role: fields.map((k) => k.map((x) => x.replace(/^\d+\./, '')).join('+')).join('|') });
+    const f = size ? shrinkNeeded(boxParas(fields, c.get), size.w, size.h, runSz, v.grow) : 1;
+    shapes.push({ sp, f, role: fields.map((k) => k.map(c.role).join('+')).join('|') });
   }
   const byRole = new Map<string, number>();
   for (const x of shapes) byRole.set(x.role, Math.min(byRole.get(x.role) ?? 1, x.f));

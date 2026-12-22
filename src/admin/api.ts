@@ -60,7 +60,7 @@ export const putModels = (v: { allowed: { id: string; label?: string }[]; defaul
 export interface AdminLibrary {
   version: number;
   patterns: { id: string; label: string; when: string; needs?: string[]; enabled?: boolean }[];
-  visuals: { id: string; label: string; fits: Record<string, number[]>; count: number; source: number | string; enabled: boolean; thumb: boolean; added?: boolean }[];
+  visuals: { id: string; label: string; fits: Record<string, number[]>; count: number; grid?: { rows: number; cols: number; highlight: number }; source: number | string; enabled: boolean; thumb: boolean; added?: boolean }[];
   /** Visuels livrés retirés de la bibliothèque (restaurables) */
   removed?: { id: string; label: string }[];
 }
@@ -116,6 +116,7 @@ export interface AnalyseProposal {
   items: { shapes: { id: number; paras: string[] }[] }[];
   remove: number[];
   diagnostic: string;
+  highlight: number;
 }
 export const analyseSlide = (v: { importId: string; slide: number; shapes: unknown[]; patterns: unknown[] }) =>
   call<{ proposal?: AnalyseProposal; model: string; error?: string }>('analyse', { method: 'POST', body: JSON.stringify(v) });

@@ -458,7 +458,7 @@ function Library({ onExpired }: { onExpired: () => void }) {
                       >
                         {draft.patterns.find((p) => p.id === k)?.label ?? k}
                       </a>{' '}
-                      {n.join(' ou ')}
+                      {v.grid ? `≤ ${v.grid.rows} × ${v.grid.cols}` : n.join(' ou ')}
                     </span>
                   ))}{' '}
                   · {typeof v.source === 'number' ? `trame p. ${v.source}` : v.source}
@@ -515,7 +515,7 @@ function AttachedVisuals({ pattern, visuals }: { pattern: string; visuals: Lib['
       {list.map((v) => (
         <figure key={v.id} title={`${v.label}${v.enabled ? '' : ' (inactif)'}`} className={`w-20 ${v.enabled ? '' : 'opacity-40 grayscale'}`}>
           <span className="flex h-11 items-center justify-center rounded border border-ink-100 bg-white dark:border-ink-800">{v.thumb && <img src={thumbUrl(v.id)} alt="" loading="lazy" className="max-h-10 max-w-[4.6rem] object-contain" />}</span>
-          <figcaption className="truncate text-center text-[9.5px] text-ink-500">{v.fits[pattern].join(' ou ')} élém.</figcaption>
+          <figcaption className="truncate text-center text-[9.5px] text-ink-500">{v.grid ? `≤ ${v.grid.rows} × ${v.grid.cols}` : `${v.fits[pattern].join(' ou ')} élém.`}</figcaption>
         </figure>
       ))}
     </div>

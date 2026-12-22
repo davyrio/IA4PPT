@@ -7,6 +7,8 @@ export interface LibraryVisual {
   /** Modèles et nombres d'éléments que le visuel sait présenter */
   fits: Record<string, number[]>;
   count: number;
+  /** Visuel en tableau : lignes et colonnes au plus, colonne mise en avant */
+  grid?: { rows: number; cols: number; highlight: number };
   source: number | string;
   enabled: boolean;
   thumb: boolean;

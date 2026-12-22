@@ -426,6 +426,30 @@ async function editableTexts(slideId: string): Promise<{ id: string; text: strin
   });
 }
 
+/**
+ * Empreinte d'une diapositive (ses textes et le nombre de formes) : sert à savoir si elle a été
+ * retouchée depuis une action, avant de l'annuler. `null` si elle n'existe plus.
+ */
+export async function slideFingerprint(slideId: string): Promise<string | null> {
+  try {
+    return await PowerPoint.run(async (ctx) => {
+      const shapes = ctx.presentation.slides.getItem(slideId).shapes.load('items/id,items/type');
+      await ctx.sync();
+      const textual = new Set<string>([PowerPoint.ShapeType.geometricShape, PowerPoint.ShapeType.textBox, PowerPoint.ShapeType.placeholder]);
+      const frames = shapes.items.map((s) => (textual.has(s.type) ? s.textFrame.load('hasText') : null));
+      await ctx.sync();
+      const ranges = shapes.items.map((s, i) => (frames[i]?.hasText ? s.textFrame.textRange.load('text') : null));
+      await ctx.sync();
+      const text = ranges.map((r) => r?.text ?? '').join('\u0001');
+      let h = 0;
+      for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
+      return `${shapes.items.length}:${text.length}:${h}`;
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** Raccourcit, reformule ou modifie selon une consigne les textes d'une diapositive qui n'a pas été créée par InexIA. */
 async function retouchTexts(sel: SelectedSlide, how: string, ctx: ActionContext, withTools = false): Promise<ActionResult> {
   const items = await editableTexts(sel.id);

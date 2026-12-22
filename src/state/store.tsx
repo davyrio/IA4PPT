@@ -21,7 +21,7 @@ import { buildPresentation, BuildProgress, deleteSlides, existingSlides, goToSli
 import { croppedBase64, Photo, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
-import { actionLabel, actionRunning, ActionResult, readSelectedSlide, runSlideAction, SelectedSlide, selectSlideAt, slideIndexOfPlanSlide, slideMention, SlideAction, undoAction, watchSelection } from '../edit/slides';
+import { actionLabel, actionRunning, ActionResult, readSelectedSlide, runSlideAction, SelectedSlide, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMention, SlideAction, undoAction, watchSelection } from '../edit/slides';
 import { applySlideUpdate, planHasSlide, planImpact } from '../edit/impact';
 import { checkPresentation, fixFonts } from '../edit/check';
 import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
@@ -126,6 +126,10 @@ interface Store {
   checkDeck: () => Promise<void>;
   /** Applique la police de la charte aux textes signalés, puis revérifie */
   fixCheckFonts: (messageId: string) => Promise<void>;
+  /** Ensembles de modifications annulables (par identifiant) */
+  changes: Record<string, ChangeSet>;
+  /** Annule tout l'ensemble, ou une seule de ses diapositives */
+  undoChange: (id: string, entry?: number, force?: boolean) => Promise<void>;
   /** Connecteurs proposés par l'administration (null : serveur injoignable ; undefined : en lecture) */
   connectors: UserConnector[] | null | undefined;
   refreshConnectors: () => Promise<void>;
@@ -143,6 +147,37 @@ export interface SlideTask {
   error?: string;
   note?: string;
   undo?: { base64: string; index: number };
+  /** Ensemble de modifications à annuler (avec les diapositives mises à jour par ricochet) */
+  change?: string;
+}
+
+/** Diapositive d'un ensemble de modifications annulable. */
+export interface ChangeEntry {
+  /** Diapositive actuelle (créée par l'action) */
+  slideId: string;
+  /** Diapositive d'origine et sa position */
+  undo: { base64: string; index: number };
+  title: string;
+  planSlideId?: string;
+  /** Empreinte juste après l'action : une diapositive retouchée depuis n'est pas annulée */
+  print: string | null;
+  state: 'done' | 'undone' | 'kept';
+  note?: string;
+  /** Mise à jour par ricochet (sinon : la diapositive demandée) */
+  impact?: boolean;
+}
+/**
+ * Modification annulable d'un bloc : la diapositive demandée, celles mises à jour par ricochet et
+ * le plan d'avant. En mémoire du volet seulement (copies de diapositives, données de dossiers).
+ */
+export interface ChangeSet {
+  id: string;
+  hostId?: string;
+  planBefore?: PlanDoc;
+  entries: ChangeEntry[];
+  /** Message sous lequel les boutons d'annulation sont proposés */
+  panelId?: string;
+  running?: boolean;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -341,7 +376,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [connectors, settings.connectorsOff, markLoggedOut]
   );
   /** Dernière action sur une diapositive : résultat, consultations, conversation du plan concerné */
-  const lastSlideResult = useRef<{ r: ActionResult; uses: ToolUse[]; hostId?: string } | null>(null);
+  const lastSlideResult = useRef<{ r: ActionResult; uses: ToolUse[]; hostId?: string; change?: string } | null>(null);
+
+  // Modifications annulables : état (affichage) et copie à jour (actions asynchrones)
+  const [changes, setChanges] = useState<Record<string, ChangeSet>>({});
+  const changesRef = useRef(changes);
+  const putChange = useCallback((id: string, f: (c: ChangeSet | undefined) => ChangeSet) => {
+    const next = { ...changesRef.current, [id]: f(changesRef.current[id]) };
+    changesRef.current = next;
+    setChanges(next);
+  }, []);
+  const addEntry = useCallback(
+    async (id: string, r: ActionResult, title: string, impact = false) => {
+      if (!r.undo) return;
+      const print = await slideFingerprint(r.slideId);
+      const e: ChangeEntry = { slideId: r.slideId, undo: r.undo, title, planSlideId: r.updated?.planSlideId, print, state: 'done', impact };
+      putChange(id, (c) => ({ ...(c ?? { id }), entries: [...(c?.entries ?? []), e] }));
+    },
+    [putChange]
+  );
 
   /** Lance la réponse de l'assistant à partir de l'historique donné. */
   const respond = useCallback(
@@ -637,9 +690,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
         // Le plan suit la diapositive (titre, message, modèle, contenu)
         const upd = r.updated;
-        if (upd && host?.plan && planHasSlide(host.plan, upd.planSlideId)) patchMessage(host.id, (m) => (m.plan ? { plan: applySlideUpdate(m.plan, upd) } : {}));
-        lastSlideResult.current = { r, uses, hostId: host?.plan ? host.id : undefined };
-        setSlideTask({ running: false, label: actionLabel(action), slideId: r.slideId, undo: r.undo, note: r.note });
+        const follows = !!upd && !!host?.plan && planHasSlide(host.plan, upd.planSlideId);
+        const change = newId();
+        putChange(change, () => ({ id: change, hostId: follows ? host!.id : undefined, planBefore: follows ? host!.plan : undefined, entries: [] }));
+        await addEntry(change, r, upd?.title ?? selected.title);
+        if (follows && upd) patchMessage(host!.id, (m) => (m.plan ? { plan: applySlideUpdate(m.plan, upd) } : {}));
+        lastSlideResult.current = { r, uses, hostId: follows ? host!.id : undefined, change };
+        setSlideTask({ running: false, label: actionLabel(action), slideId: r.slideId, undo: r.undo, note: r.note, change });
         ok = true;
       } catch (e) {
         const stopped = controller.signal.aborted;
@@ -651,7 +708,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       return ok;
     },
-    [current, busy, template, configured, conversation.messages, settings, refreshSelection, slideTools]
+    [current, busy, template, configured, conversation.messages, settings, refreshSelection, slideTools, putChange, addEntry]
   );
 
   // Modification d'une diapositive demandée dans la conversation (« @diapo5 … »)
@@ -672,11 +729,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const followsPlan = ok && !!upd && !!host?.plan && planHasSlide(host.plan, upd.planSlideId);
       const done = note(
         ok
-          ? `Diapositive ${index} modifiée${followsPlan ? ', plan mis à jour' : ''} (bouton « Annuler » sous la conversation pour revenir en arrière).`
+          ? `Diapositive ${index} modifiée${followsPlan ? ', plan mis à jour' : ''}.`
           : `La diapositive ${index} n'a pas pu être modifiée : voir le message sous la conversation.`,
         !ok
       );
-      add(res?.uses.length ? { ...done, tools: res.uses } : done);
+      const change = ok ? res?.change : undefined;
+      add({ ...done, ...(res?.uses.length ? { tools: res.uses } : {}), ...(change ? { change } : {}) });
+      if (change) putChange(change, (c) => ({ ...c!, panelId: done.id }));
       if (!followsPlan || !upd || !host?.plan || !profile) return;
 
       // Cohérence : autres diapositives du plan touchées par la modification, mises à jour une à une
@@ -685,7 +744,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const lines: string[] = [];
       const allUses: ToolUse[] = [];
       const show = (status: Message['status'], text: string) => patchMessage(id, { status, content: [text, ...lines].filter(Boolean).join('\n'), tools: allUses.length ? allUses.slice() : undefined });
-      setConversation((c) => ({ ...c, messages: [...c.messages, { id, role: 'assistant', content: 'Recherche de l\'impact sur le reste du plan…', createdAt: new Date().toISOString(), status: 'streaming' }] }));
+      setConversation((c) => ({ ...c, messages: [...c.messages, { id, role: 'assistant', content: 'Recherche de l\'impact sur le reste du plan…', createdAt: new Date().toISOString(), status: 'streaming', change }] }));
+      // Les boutons d'annulation passent sous le message d'impact
+      if (change) putChange(change, (c) => ({ ...c!, panelId: id }));
       const controller = new AbortController();
       abortRef.current = controller;
       setBusy(true);
@@ -718,6 +779,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               tools,
             });
             allUses.push(...uses);
+            if (change) await addEntry(change, r, r.updated?.title ?? imp.title, true);
             if (r.updated) {
               const u = r.updated;
               plan = applySlideUpdate(plan, u);
@@ -741,13 +803,74 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         refreshSelection();
       }
     },
-    [inDocument, slideAction, conversation.messages, profile, settings, slideTools, refreshSelection]
+    [inDocument, slideAction, conversation.messages, profile, settings, slideTools, refreshSelection, putChange, addEntry]
+  );
+
+  /**
+   * Annule un ensemble de modifications (du dernier changement au premier), ou une seule de ses
+   * diapositives : diapositive d'origine remise en place, plan rétabli pour cette diapositive. Une
+   * diapositive retouchée ou supprimée depuis est laissée telle quelle et signalée.
+   */
+  const undoChange = useCallback(
+    async (id: string, entry?: number, force = false) => {
+      const set = changesRef.current[id];
+      if (!set || set.running || busy) return;
+      const order = entry !== undefined ? [entry] : set.entries.map((_, i) => i).reverse();
+      // « Annuler quand même » : diapositive retouchée depuis, annulée sur demande expresse
+      const todo = order.filter((i) => set.entries[i]?.state === 'done' || (force && set.entries[i]?.state === 'kept' && set.entries[i]?.note?.startsWith('retouchée')));
+      if (!todo.length) return;
+      setBusy(true);
+      putChange(id, (c) => ({ ...c!, running: true }));
+      setSlideTask({ running: true, label: todo.length > 1 ? `Annulation de ${todo.length} diapositives…` : 'Annulation…' });
+      const patchEntry = (i: number, p: Partial<ChangeEntry>) => putChange(id, (c) => ({ ...c!, entries: c!.entries.map((e, k) => (k === i ? { ...e, ...p } : e)) }));
+      let undone = 0;
+      let kept = 0;
+      for (const i of todo) {
+        const e = changesRef.current[id].entries[i];
+        try {
+          const now = await slideFingerprint(e.slideId);
+          if (now === null) {
+            patchEntry(i, { state: 'kept', note: 'supprimée depuis' });
+            kept++;
+            continue;
+          }
+          if (!force && e.print && now !== e.print) {
+            patchEntry(i, { state: 'kept', note: 'retouchée depuis, laissée telle quelle' });
+            kept++;
+            continue;
+          }
+          const restored = await undoAction(e.slideId, e.undo);
+          patchEntry(i, { state: 'undone', slideId: restored, note: undefined });
+          undone++;
+          // Plan : la diapositive reprend son état d'avant la modification
+          const before = e.planSlideId && set.planBefore?.sections.flatMap((s) => s.slides).find((x) => x.id === e.planSlideId);
+          if (before && set.hostId)
+            patchMessage(set.hostId, (m) => (m.plan ? { plan: { ...m.plan, sections: m.plan.sections.map((s) => ({ ...s, slides: s.slides.map((x) => (x.id === before.id ? before : x)) })) } } : {}));
+        } catch (err) {
+          patchEntry(i, { state: 'kept', note: `annulation impossible (${err instanceof Error ? err.message : String(err)})` });
+          kept++;
+        }
+      }
+      putChange(id, (c) => ({ ...c!, running: false }));
+      setBusy(false);
+      // Retour sur la diapositive demandée (rétablie ou non)
+      const first = changesRef.current[id].entries[0];
+      if (first) await goToSlide(first.slideId).catch(() => false);
+      setSlideTask({
+        running: false,
+        label: undone ? `${undone > 1 ? `${undone} diapositives rétablies` : 'Diapositive d\'origine rétablie'}${set.hostId ? ', plan rétabli' : ''}` : 'Rien n\'a été annulé',
+        note: kept ? `${kept} diapositive${kept > 1 ? 's' : ''} laissée${kept > 1 ? 's' : ''} telle${kept > 1 ? 's' : ''} quelle${kept > 1 ? 's' : ''} (retouchée${kept > 1 ? 's' : ''} ou supprimée${kept > 1 ? 's' : ''} depuis).` : undefined,
+      });
+      refreshSelection();
+    },
+    [busy, putChange, refreshSelection]
   );
   useEffect(() => {
     slideEditRef.current = editSlideFromChat;
   }, [editSlideFromChat]);
 
   const undoSlideAction = useCallback(async () => {
+    if (slideTask?.change && changesRef.current[slideTask.change]) return undoChange(slideTask.change);
     if (!slideTask?.undo || !slideTask.slideId || busy) return;
     try {
       await undoAction(slideTask.slideId, slideTask.undo);
@@ -756,7 +879,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setSlideTask({ running: false, label: 'Annulation impossible', error: e instanceof Error ? e.message : String(e) });
     }
     refreshSelection();
-  }, [slideTask, busy, refreshSelection]);
+  }, [slideTask, busy, refreshSelection, undoChange]);
 
   const dismissSlideTask = useCallback(() => setSlideTask(null), []);
 
@@ -833,8 +956,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

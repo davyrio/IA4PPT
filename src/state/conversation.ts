@@ -33,6 +33,8 @@ export interface Message {
   searching?: boolean;
   /** Outils des connecteurs consultés pour cette réponse (résultats gardés en mémoire seulement) */
   tools?: ToolUse[];
+  /** Modification de diapositives annulable depuis ce message (ensemble gardé en mémoire du volet) */
+  change?: string;
 }
 
 export interface SlideRef {

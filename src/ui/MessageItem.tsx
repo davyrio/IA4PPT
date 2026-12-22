@@ -5,6 +5,7 @@ import { AlertCircle, Check, Copy, Globe, RotateCcw } from 'lucide-react';
 import AttachmentChip from './AttachmentChip';
 import Sources from './Sources';
 import ToolUses from './ToolUses';
+import ChangeUndo from './ChangeUndo';
 import { Message } from '../state/conversation';
 import { useStore } from '../state/store';
 import PlanCard from './PlanCard';
@@ -102,6 +103,7 @@ export default function MessageItem({ message, isLast }: { message: Message; isL
         </div>
       )}
       {!streaming && <ToolUses uses={message.tools} streaming={false} />}
+      {!streaming && <ChangeUndo id={message.change} messageId={message.id} />}
       {!streaming && <Sources sources={message.sources} />}
       {message.status === 'stopped' && <p className="mt-1 text-[11px] italic text-ink-400">Réponse interrompue.</p>}
 

@@ -503,8 +503,17 @@ le titre, le message, le modèle et le contenu de la diapositive. Après une dem
 l'IA cherche les autres diapositives du plan que la modification rend fausses ou incomplètes
 (chiffre repris, synthèse, conclusion, recommandations qui en découlent ; 5 au plus, souvent
 aucune) et les met à jour une à une, avec une consigne précise pour chacune ; la conversation
-liste les diapositives touchées et pourquoi. « Annuler » ne défait que la diapositive demandée ;
-Stop arrête la mise à jour en cours. Code : `src/edit/impact.ts`.
+liste les diapositives touchées et pourquoi. Stop arrête la mise à jour en cours. Code :
+`src/edit/impact.ts`.
+
+**Annulation en cascade** : une modification forme un ensemble (diapositive demandée, diapositives
+mises à jour par ricochet, plan d'avant). Sous le message de la conversation : « Tout annuler »
+(du dernier changement au premier) et « Annuler » par diapositive ; le bouton Annuler de la barre
+de diapositive annule aussi tout l'ensemble. Chaque diapositive rétablie reprend sa place et le
+plan retrouve son état d'avant pour elle. Une diapositive retouchée depuis (empreinte de ses
+textes différente) ou supprimée est laissée telle quelle et signalée (« annulée en partie ») ;
+« Annuler quand même » la rétablit en perdant les retouches. Les copies restent en mémoire du
+volet : plus d'annulation après un rechargement. Composant : `src/ui/ChangeUndo.tsx`.
 Durées mesurées : changement de visuel < 1 s, raccourcir/reformuler ≈ 3 s, refaire ou changer de
 modèle ≈ 6 s.
 

@@ -50,6 +50,31 @@ export interface CallOptions {
   onToolCall?: (call: ToolCall) => Promise<string>;
   /** Nombre maximal d'allers-retours avec les outils (8 par défaut) */
   maxToolRounds?: number;
+  /**
+   * Avancement d'une réponse longue (réponse structurée diffusée) : réflexion du modèle quand il en
+   * fournit un résumé, et texte produit jusqu'ici. Appelé au plus quelques fois par seconde.
+   */
+  onProgress?: (p: LLMProgress) => void;
+}
+
+/** Avancement d'une réponse : réflexion (résumé fourni par le modèle) et texte produit. */
+export interface LLMProgress {
+  thinking: string;
+  text: string;
+}
+
+/** Ce que fait le modèle en ce moment, en une ligne : réflexion, sinon rédaction. */
+export function progressLine(p: LLMProgress): string {
+  return lastThought(p.thinking) || (p.text ? `Rédaction en cours (${p.text.length} caractères)…` : '');
+}
+
+/** Dernière phrase (ou fin) d'une réflexion, pour l'afficher sur une ligne. */
+export function lastThought(thinking: string, max = 180): string {
+  const t = thinking.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  const parts = t.split(/(?<=[.!?…])\s+/).filter(Boolean);
+  const last = parts[parts.length - 1] ?? t;
+  return last.length > max ? `…${last.slice(-max)}` : last;
 }
 
 /** Outil déclaré au modèle (appel de fonction). */
@@ -227,6 +252,8 @@ export function attachmentText(a: Attachment): string {
  */
 export class LLMClient {
   private static fallback = new Map<string, Api>();
+  /** Modèles qui refusent le résumé de réflexion (paramètre reasoning) */
+  private static noReasoning = new Set<string>();
 
   constructor(private readonly settings: LLMSettings) {}
 
@@ -294,6 +321,7 @@ export class LLMClient {
       if (extra.schema) body.response_format = { type: 'json_schema', json_schema: { name: extra.schema.name, strict: true, schema: extra.schema.schema } };
       if (opts.maxTokens !== undefined) body.max_tokens = opts.maxTokens;
     }
+    if (extra.stream && opts.onProgress && api === 'responses' && !LLMClient.noReasoning.has(this.settings.model)) body.reasoning = { summary: 'auto' };
     if (extra.stream) {
       body.stream = true;
       // Jetons consommés renvoyés en fin de flux (coût de la présentation)
@@ -327,6 +355,12 @@ export class LLMClient {
       } catch (e) {
         if (attempt < 2 && isTemperatureError(e) && 'temperature' in body) {
           delete body.temperature;
+          continue;
+        }
+        // Résumé de réflexion refusé (modèle sans raisonnement) : retiré, et plus demandé à ce modèle
+        if (attempt < 3 && 'reasoning' in body && e instanceof Error && /reasoning|summary/i.test(e.message)) {
+          LLMClient.noReasoning.add(this.settings.model);
+          delete body.reasoning;
           continue;
         }
         if (attempt < 2 && isApiMissing(e) && (this.settings.api ?? 'auto') === 'auto') {
@@ -437,8 +471,41 @@ export class LLMClient {
     }
   }
 
+  /** Lit une réponse diffusée en signalant l'avancement (réflexion, texte) ; même résultat que read(). */
+  private async readProgress(api: Api, res: Response, opts: CallOptions): Promise<Awaited<ReturnType<typeof LLMClient.read>>> {
+    if (!res.body) throw new LLMError('Flux de réponse indisponible');
+    let text = '';
+    let thinking = '';
+    let sources: WebSource[] = [];
+    let at = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      timer = undefined;
+      at = performance.now();
+      opts.onProgress?.({ thinking, text });
+    };
+    const tick = () => {
+      if (timer) return;
+      const wait = Math.max(0, 250 - (performance.now() - at));
+      timer = setTimeout(flush, wait);
+    };
+    try {
+      const calls = await this.readStream(api, res.body, opts, {
+        text: (d) => ((text += d), tick()),
+        thinking: (d) => ((thinking += d), tick()),
+        sources: (s) => (sources = dedupe([...sources, ...s])),
+      });
+      if (timer) clearTimeout(timer);
+      flush();
+      if (!text.trim() && !calls.length) throw new LLMError('Réponse du LLM sans contenu');
+      return { text: stripCiteTags(text), sources, data: null, calls };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   /** Lit un flux SSE : texte au fil de l'eau, sources, et appels d'outils demandés (renvoyés). */
-  private async readStream(api: Api, stream: ReadableStream<Uint8Array>, opts: CallOptions, on: { text: (d: string) => void; sources: (s: WebSource[]) => void }): Promise<ToolCall[]> {
+  private async readStream(api: Api, stream: ReadableStream<Uint8Array>, opts: CallOptions, on: { text: (d: string) => void; sources: (s: WebSource[]) => void; thinking?: (d: string) => void }): Promise<ToolCall[]> {
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -467,7 +534,9 @@ export class LLMClient {
           if (type === 'response.output_text.delta' && typeof ev.delta === 'string') {
             on.text(ev.delta);
             opts.onStatus?.('writing');
-          } else if (type?.startsWith('response.web_search_call')) opts.onStatus?.('searching');
+          } else if ((type === 'response.reasoning_summary_text.delta' || type === 'response.reasoning_text.delta') && typeof ev.delta === 'string') on.thinking?.(ev.delta);
+          else if (type === 'response.reasoning_summary_part.added') on.thinking?.('\n\n');
+          else if (type?.startsWith('response.web_search_call')) opts.onStatus?.('searching');
           else if (type === 'response.completed') {
             const output = ((ev.response as { output?: ResponsesOutput[] })?.output ?? []) as (ResponsesOutput & { call_id?: string; name?: string; arguments?: string })[];
             on.sources(responsesSources(output));
@@ -479,8 +548,11 @@ export class LLMClient {
           }
         } else {
           const choice = (ev.choices as { delta?: { content?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[]; annotations?: { url_citation?: ChatCitation }[]; provider_specific_fields?: { citations?: ChatCitation[][] } } }[])?.[0];
-          const delta = choice?.delta;
+          const delta = choice?.delta as (typeof choice extends { delta?: infer D } ? D : never) & { reasoning_content?: string; reasoning?: string };
           if (typeof delta?.content === 'string' && delta.content) on.text(delta.content);
+          // Réflexion transmise par le proxy (modèles qui en fournissent : Claude, Gemini, DeepSeek…)
+          const thought = delta?.reasoning_content ?? delta?.reasoning;
+          if (typeof thought === 'string' && thought) on.thinking?.(thought);
           for (const tc of delta?.tool_calls ?? []) {
             const i = tc.index ?? 0;
             const cur = partial.get(i) ?? { id: '', name: '', raw: '' };
@@ -558,11 +630,15 @@ export class LLMClient {
         let read: Awaited<ReturnType<typeof LLMClient.read>>;
         for (;;) {
           const roundOpts = rounds >= maxRounds ? { ...opts, tools: undefined } : opts;
-          const sent = await this.send(convo, roundOpts, { schema: { name, schema: jsonSchema }, turns });
+          const streamed = !!opts.onProgress;
+          const sent = await this.send(convo, roundOpts, { schema: { name, schema: jsonSchema }, turns, stream: streamed });
           api = sent.api;
           body = sent.body;
-          read = await LLMClient.read(sent.api, sent.res);
-          recordUsage(this.settings, this.model, (read.data as { usage?: RawUsage })?.usage);
+          if (streamed) read = await this.readProgress(sent.api, sent.res, opts);
+          else {
+            read = await LLMClient.read(sent.api, sent.res);
+            recordUsage(this.settings, this.model, (read.data as { usage?: RawUsage })?.usage);
+          }
           allSources.push(...read.sources);
           if (!read.calls.length || rounds >= maxRounds || !opts.onToolCall) break;
           const done: ToolTurn['calls'] = [];

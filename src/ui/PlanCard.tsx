@@ -27,7 +27,8 @@ import { hasImageKeys } from '../state/settings';
 import { latestPlanId, useStore } from '../state/store';
 import { availablePatterns } from '../planner/catalog';
 import LayoutPicker from './LayoutPicker';
-import { countSlides, emptySection, emptySlide, PlanDoc, planToText, sectionNumbers } from '../planner/plan';
+import { countSlides, emptySection, emptySlide, partialOutline, PlanDoc, planToText, sectionNumbers } from '../planner/plan';
+import { lastThought, LLMProgress } from '../llm/client';
 
 /** Zone de texte qui s'ajuste à son contenu, éditable sur place. */
 function AutoText({ value, onChange, className = '', placeholder, readOnly, label }: { value: string; onChange: (v: string) => void; className?: string; placeholder?: string; readOnly?: boolean; label: string }) {
@@ -96,6 +97,7 @@ function BuildProgressView({ progress: p, onStop }: { progress: BuildProgress; o
         {p.toPlace ? ` · images ${p.images ?? 0}/${p.toPlace}` : ''}
         {p.current ? ` · ${p.current}` : ''}
       </p>
+      {p.thought && p.phase === 'writing' && <p className="mt-0.5 truncate text-[11px] italic text-ink-400" title={p.thought}>{p.thought}</p>}
     </div>
   );
 }
@@ -229,14 +231,26 @@ function BuildSummaryView({ messageId, summary: b, current }: { messageId: strin
   );
 }
 
-/** Préparation en cours : le plan arrive d'un bloc, après 15 à 30 secondes. */
-function PendingPlan() {
+/**
+ * Préparation en cours : réflexion du modèle (s'il en fournit un résumé), puis parties et
+ * diapositives au fur et à mesure qu'elles sont écrites.
+ */
+export function PendingPlan({ progress }: { progress?: LLMProgress }) {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => clearInterval(t);
   }, []);
-  const step = seconds < 6 ? 'Lecture de la demande…' : seconds < 14 ? 'Construction des parties…' : seconds < 24 ? 'Choix des mises en page…' : 'Finalisation du plan…';
+  const outline = progress?.text ? partialOutline(progress.text) : undefined;
+  const thought = progress ? lastThought(progress.thinking) : '';
+  const step = outline?.items.length
+    ? `Écriture du plan · ${outline.slides} diapositive${outline.slides > 1 ? 's' : ''}`
+    : progress?.text
+      ? 'Écriture du plan…'
+      : progress?.thinking
+        ? 'Réflexion du modèle…'
+        : seconds < 10 ? 'Envoi de la demande au modèle…' : 'Le modèle prépare sa réponse…';
+  const recent = outline?.items.slice(-4) ?? [];
   return (
     <div className="rounded-xl border border-ink-100 p-3 dark:border-ink-800">
       <div className="flex items-center gap-2 text-xs font-medium">
@@ -244,17 +258,29 @@ function PendingPlan() {
         <span className="ml-auto font-normal text-ink-400">{seconds} s</span>
       </div>
       <p className="mt-1 text-[11px] text-ink-500">{step}</p>
-      <div className="mt-3 space-y-2">
-        {[80, 60, 70, 50].map((w, i) => (
-          <div key={i} className="h-2.5 animate-pulse rounded bg-ink-100 dark:bg-ink-800" style={{ width: `${w}%`, animationDelay: `${i * 120}ms` }} />
-        ))}
-      </div>
+      {thought && !recent.length && <p className="mt-1 line-clamp-2 text-[11px] italic text-ink-400">{thought}</p>}
+      {outline?.title && <p className="mt-2 truncate text-[13px] font-semibold text-ink-800 dark:text-ink-100">{outline.title}</p>}
+      {recent.length > 0 ? (
+        <ul className="mt-1 space-y-0.5 text-[11px]">
+          {recent.map((it, i) => (
+            <li key={`${outline!.items.length}-${i}`} className={`truncate ${it.kind === 'section' ? 'font-semibold uppercase tracking-wide text-ink-600 dark:text-ink-300' : 'pl-3 text-ink-500'} ${i === recent.length - 1 ? 'animate-pulse' : ''}`}>
+              {it.title}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="mt-3 space-y-2">
+          {[80, 60, 70, 50].map((w, i) => (
+            <div key={i} className="h-2.5 animate-pulse rounded bg-ink-100 dark:bg-ink-800" style={{ width: `${w}%`, animationDelay: `${i * 120}ms` }} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 export default function PlanCard({ message, isLast }: { message: Message; isLast: boolean }) {
-  const { updatePlan, retry, busy, conversation, template, building, buildBlocker, createSlides, builtSlides, stop, settings, library } = useStore();
+  const { updatePlan, retry, busy, conversation, template, building, buildBlocker, createSlides, builtSlides, stop, settings, library, planProgress } = useStore();
   // Plan replié : par défaut en création directe (les diapositives sont créées sans attendre)
   const [folded, setFolded] = useState(() => !!settings.directBuild);
   const [confirm, setConfirm] = useState<number | null>(null);
@@ -263,7 +289,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  if (message.status === 'streaming') return <PendingPlan />;
+  if (message.status === 'streaming') return <PendingPlan progress={planProgress?.id === message.id ? planProgress.p : undefined} />;
   if (!message.plan) {
     return (
       <div className="rounded-xl border border-brand-100 bg-brand-50 px-3 py-2 text-xs text-brand-700 dark:border-brand-700/40 dark:bg-brand-700/10 dark:text-brand-100">

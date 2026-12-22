@@ -133,3 +133,21 @@ export function planToText(p: PlanDoc): string {
 
 export const emptySlide = (pattern: PatternId = 'cards'): PlanSlide => ({ id: newId(), title: 'Nouvelle diapositive', message: '', pattern, content: '' });
 export const emptySection = (): PlanSection => ({ id: newId(), title: 'Nouvelle partie', divider: true, slides: [emptySlide()] });
+
+/**
+ * Parties et diapositives déjà écrites dans un plan en cours de génération (JSON incomplet), pour
+ * montrer l'avancement. Repose sur l'ordre des champs du schéma (titre puis divider ou message).
+ */
+export function partialOutline(json: string): { title?: string; items: { kind: 'section' | 'slide'; title: string }[]; slides: number } {
+  const unescape = (s: string) => {
+    try {
+      return JSON.parse(`"${s}"`) as string;
+    } catch {
+      return s;
+    }
+  };
+  const title = json.match(/^\s*\{\s*"title"\s*:\s*"((?:[^"\\]|\\.)*)"/)?.[1];
+  const items: { kind: 'section' | 'slide'; title: string }[] = [];
+  for (const m of json.matchAll(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"(divider|message)"/g)) items.push({ kind: m[2] === 'divider' ? 'section' : 'slide', title: unescape(m[1]) });
+  return { title: title === undefined ? undefined : unescape(title), items, slides: items.filter((i) => i.kind === 'slide').length };
+}

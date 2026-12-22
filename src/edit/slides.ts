@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ConnectorTools, LLMClient, toolOptions } from '../llm/client';
+import { ConnectorTools, LLMClient, toolOptions, LLMProgress } from '../llm/client';
 import type { Attachment } from '../llm/attachments';
 import { LLMSettings, hasImageKeys } from '../state/settings';
 import { TemplateProfile } from '../template/profile';
@@ -171,6 +171,8 @@ export interface ActionContext {
   signal?: AbortSignal;
   /** Outils des connecteurs : la modification peut consulter les données de l'utilisateur */
   tools?: ConnectorTools;
+  /** Avancement de la rédaction (réflexion du modèle, texte produit) */
+  onProgress?: (p: LLMProgress) => void;
 }
 
 /** Diapositive du plan après une action : de quoi mettre le plan à jour. */
@@ -283,7 +285,7 @@ async function instructSpec(sel: SelectedSlide, meta: SlideMeta, text: string, c
     ],
     schema,
     `modif_${spec.pattern}`,
-    { signal: ctx.signal, ...toolOptions(ctx.tools) }
+    { signal: ctx.signal, onProgress: ctx.onProgress, ...toolOptions(ctx.tools) }
   );
   return { spec: normalise({ pattern: spec.pattern, spec: out.content } as AnySpec), title: out.title.trim() || meta.title, message: out.message.trim() };
 }
@@ -298,7 +300,7 @@ async function rewriteSpec(spec: AnySpec, how: 'shorten' | 'reword', ctx: Action
     ],
     SPEC_SCHEMAS[spec.pattern],
     `retouche_${spec.pattern}`,
-    { signal: ctx.signal }
+    { signal: ctx.signal, onProgress: ctx.onProgress }
   );
   return normalise({ pattern: spec.pattern, spec: out } as AnySpec);
 }
@@ -333,7 +335,7 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
     planSlide.title = r.title;
     planSlide.message = r.message;
   } else {
-    spec = await writeSlideContent({ settings: ctx.settings, plan: planWithSlide, slide: planSlide, brief: ctx.brief, attachments: ctx.attachments, signal: ctx.signal, tools: ctx.tools });
+    spec = await writeSlideContent({ settings: ctx.settings, plan: planWithSlide, slide: planSlide, brief: ctx.brief, attachments: ctx.attachments, signal: ctx.signal, tools: ctx.tools, onProgress: ctx.onProgress });
   }
 
   // Visuel de la trame : le suivant pour « autre visuel », sinon le même s'il convient encore
@@ -471,7 +473,7 @@ async function retouchTexts(sel: SelectedSlide, how: string, ctx: ActionContext,
     ],
     schema,
     'retouche_textes',
-    { signal: ctx.signal, ...(withTools ? toolOptions(ctx.tools) : {}) }
+    { signal: ctx.signal, onProgress: ctx.onProgress, ...(withTools ? toolOptions(ctx.tools) : {}) }
   );
   const undo = { base64: await snapshot(sel.id), index: sel.index };
   const byId = new Map(out.texts.map((t) => [t.id, t.text.replace(/\r\n?/g, '\n')]));

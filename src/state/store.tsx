@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { LLMClient, ChatMessage, ConnectorTools } from '../llm/client';
+import { LLMClient, ChatMessage, ConnectorTools, LLMProgress, progressLine } from '../llm/client';
 import { Attachment, recallAttachment, rememberAttachment } from '../llm/attachments';
 import { LLMSettings, loadSettings, saveSettings, isConfigured } from './settings';
 import { Conversation, Message, emptyConversation, loadConversation, newId, resumed, saveConversation } from './conversation';
@@ -126,6 +126,8 @@ interface Store {
   checkDeck: () => Promise<void>;
   /** Applique la police de la charte aux textes signalés, puis revérifie */
   fixCheckFonts: (messageId: string) => Promise<void>;
+  /** Avancement de la génération d'un plan (carte en préparation) */
+  planProgress: { id: string; p: LLMProgress } | null;
   /** Ensembles de modifications annulables (par identifiant) */
   changes: Record<string, ChangeSet>;
   /** Annule tout l'ensemble, ou une seule de ses diapositives */
@@ -149,6 +151,9 @@ export interface SlideTask {
   undo?: { base64: string; index: number };
   /** Ensemble de modifications à annuler (avec les diapositives mises à jour par ricochet) */
   change?: string;
+  /** Début de l'action (compteur de secondes) et dernière étape connue (réflexion, consultation) */
+  since?: number;
+  thought?: string;
 }
 
 /** Diapositive d'un ensemble de modifications annulable. */
@@ -329,6 +334,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const controller = new AbortController();
       abortRef.current = controller;
       const currentId = latestPlanId(history);
+      setPlanProgress(null);
       try {
         const plan = await generatePlan({
           settings,
@@ -338,6 +344,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           attachments: conversationAttachments(history),
           signal: controller.signal,
           onSources: (sources) => patchMessage(card.id, { sources }),
+          onProgress: (p) => setPlanProgress({ id: card.id, p }),
         });
         patchMessage(card.id, { plan, content: plan.notes, status: 'done' });
         if (settings.directBuild) setPendingBuild(card.id);
@@ -345,6 +352,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         patchMessage(card.id, controller.signal.aborted ? { status: 'stopped' } : { status: 'error', error: e instanceof Error ? e.message : String(e) });
       } finally {
         abortRef.current = null;
+        setPlanProgress(null);
         setBusy(false);
       }
     },
@@ -358,7 +366,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    * chaque consultation est notée dans `uses`.
    */
   const slideTools = useCallback(
-    async (uses: ToolUse[], signal?: AbortSignal): Promise<ConnectorTools | undefined> => {
+    async (uses: ToolUse[], signal?: AbortSignal, onUse?: (u: ToolUse) => void): Promise<ConnectorTools | undefined> => {
       const fresh = await listUserConnectors().catch(() => connectors ?? []);
       const active = fresh.filter((c) => !settings.connectorsOff.includes(c.id));
       const kit = await connectorToolkit(active, markLoggedOut).catch(() => null);
@@ -367,7 +375,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         specs: kit.specs,
         prompt: kit.prompt,
         onToolCall: async (call) => {
-          uses.push(kit.describe(call));
+          const u = kit.describe(call);
+          uses.push(u);
+          onUse?.(u);
           const r = await kit.run(call, signal);
           uses[uses.findIndex((u) => u.id === call.id)] = r.use;
           return r.output;
@@ -380,6 +390,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const lastSlideResult = useRef<{ r: ActionResult; uses: ToolUse[]; hostId?: string; change?: string } | null>(null);
 
   // Modifications annulables : état (affichage) et copie à jour (actions asynchrones)
+  const [planProgress, setPlanProgress] = useState<{ id: string; p: LLMProgress } | null>(null);
   const [changes, setChanges] = useState<Record<string, ChangeSet>>({});
   const changesRef = useRef(changes);
   const putChange = useCallback((id: string, f: (c: ChangeSet | undefined) => ChangeSet) => {
@@ -675,15 +686,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const controller = new AbortController();
       abortRef.current = controller;
       setBusy(true);
-      setSlideTask({ running: true, label: actionRunning(action), slideId: selected.id });
+      setSlideTask({ running: true, label: actionRunning(action), slideId: selected.id, since: Date.now() });
+      const step = (thought: string) => thought && setSlideTask((t) => (t?.running ? { ...t, thought } : t));
       let ok = false;
       lastSlideResult.current = null;
       try {
         const host = conversation.messages.find((m) => m.plan?.sections.some((s) => s.slides.some((x) => x.id === selected.planSlideId)));
         // Modification ou nouvelle rédaction : l'IA peut consulter les connecteurs
         const uses: ToolUse[] = [];
-        const tools = action.type === 'instruct' || action.type === 'regenerate' ? await slideTools(uses, controller.signal) : undefined;
+        const tools = action.type === 'instruct' || action.type === 'regenerate' ? await slideTools(uses, controller.signal, (u) => step(`${u.connectorName} : ${u.title}…`)) : undefined;
         const r = await runSlideAction(selected, action, {
+          onProgress: (p) => step(progressLine(p)),
           settings,
           profile: template.profile,
           plan: host?.plan,
@@ -772,8 +785,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
           try {
             const uses: ToolUse[] = [];
-            const tools = await slideTools(uses, controller.signal);
+            const stepHead = `${head} mise à jour ${k + 1}/${impacts.length}…`;
+            const tools = await slideTools(uses, controller.signal, (u) => show('streaming', `${stepHead}\n*${u.connectorName} : ${u.title}…*`));
             const r = await runSlideAction(sel, { type: 'instruct', text: imp.instruction }, {
+              onProgress: (p) => {
+                const t = progressLine(p);
+                if (t) show('streaming', `${stepHead}\n*${t}*`);
+              },
               settings,
               profile: profile,
               plan,
@@ -960,8 +978,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

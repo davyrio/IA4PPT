@@ -10,6 +10,23 @@ import PatternThumb from './PatternThumb';
  * Barre au-dessus de la zone de saisie : actions sur la diapositive sélectionnée dans PowerPoint
  * (refaire, changer de modèle ou de visuel, raccourcir, reformuler), puis résultat et annulation.
  */
+/** Action en cours : secondes écoulées et dernière étape connue (consultation, réflexion du modèle). */
+function RunningLine({ since, thought }: { since?: number; thought?: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const secs = since ? Math.max(0, Math.round((now - since) / 1000)) : undefined;
+  if (secs === undefined && !thought) return null;
+  return (
+    <p className="truncate text-[11px] text-ink-500" title={thought}>
+      {secs !== undefined && <span className="tabular-nums">{secs} s</span>}
+      {thought && <span className="italic text-ink-400">{secs !== undefined ? ' · ' : ''}{thought}</span>}
+    </p>
+  );
+}
+
 export default function SlideBar() {
   const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide } = useStore();
   const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
@@ -54,6 +71,7 @@ export default function SlideBar() {
               </>
             )}
           </p>
+          {running && <RunningLine since={slideTask.since} thought={slideTask.thought} />}
           {slideTask.error && <p className="text-brand-700 dark:text-brand-100">{slideTask.error}</p>}
           {slideTask.note && <p className="text-ink-500">{slideTask.note}</p>}
         </div>

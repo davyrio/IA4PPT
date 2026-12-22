@@ -1,3 +1,4 @@
+import { lastThought } from '../llm/client';
 import { LLMSettings } from '../state/settings';
 import type { Attachment } from '../llm/attachments';
 import type { WebSource } from '../llm/client';
@@ -26,6 +27,8 @@ export interface BuildProgress {
   written: number;
   toWrite: number;
   current?: string;
+  /** Dernière pensée du modèle pendant la rédaction (si le modèle en fournit) */
+  thought?: string;
 }
 
 export interface BuildResult {
@@ -301,6 +304,10 @@ export async function buildPresentation(opts: {
           attachments: opts.attachments,
           signal: opts.signal,
           onSources: (s) => result.sources.push(...s),
+          onProgress: (p) => {
+            const t = lastThought(p.thinking, 140);
+            if (t && t !== progress.thought) emit({ thought: t });
+          },
         });
       } finally {
         running--;

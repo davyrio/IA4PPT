@@ -1,4 +1,4 @@
-import { LLMClient, WebSource } from '../llm/client';
+import { LLMClient, LLMProgress, WebSource } from '../llm/client';
 import { toolDataOf } from '../connectors/tools';
 import { Attachment } from '../llm/attachments';
 import { LLMSettings } from '../state/settings';
@@ -29,6 +29,8 @@ export async function generatePlan(opts: {
   attachments?: Attachment[];
   signal?: AbortSignal;
   onSources?: (s: WebSource[]) => void;
+  /** Avancement : réflexion du modèle et JSON du plan produit jusqu'ici */
+  onProgress?: (p: LLMProgress) => void;
 }): Promise<PlanDoc> {
   const patterns = availablePatterns(opts.profile);
   const charter = opts.profile ? describeCharter(opts.profile) : 'Masque du document inconnu : modèles composés uniquement.';
@@ -44,7 +46,7 @@ export async function generatePlan(opts: {
     ],
     planSchema(patterns),
     'plan_presentation',
-    { signal: opts.signal, webSearch: opts.settings.webSearch, onSources: opts.onSources }
+    { signal: opts.signal, webSearch: opts.settings.webSearch, onSources: opts.onSources, onProgress: opts.onProgress }
   );
   if (!draft.sections.some((s) => s.slides.length)) throw new Error('Le plan proposé ne contient aucune diapositive');
   return fromDraft(draft, (opts.current?.revision ?? 0) + 1, opts.settings.model);

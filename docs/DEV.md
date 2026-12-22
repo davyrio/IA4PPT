@@ -272,3 +272,17 @@ de la trame (identifiants, positions) pour écrire une entrée du manifeste. Pyt
 Si PowerPoint refuse la lecture du fichier ouvert (erreur interne 5001 de `getFileAsync`,
 observée après de nombreuses insertions dans une même session), le masque est relu dans l'export
 d'une diapositive (`exportAsBase64`), qui contient le masque, les dispositions et le thème.
+
+## Avancement des réponses longues
+
+Les réponses structurées (plan, rédaction des diapositives, modifications) sont diffusées quand
+l'appelant passe `onProgress` (`LLMClient.structured`) : texte produit au fil de l'eau et réflexion
+du modèle quand il en fournit une (Responses : `reasoning.summary`, retiré et mémorisé si le modèle
+le refuse ; Chat Completions : `reasoning_content`). Affichage :
+- préparation du plan : secondes, parties et diapositives déjà écrites (`partialOutline`) ;
+- création : dernière pensée sous la barre d'avancement ;
+- barre de diapositive : secondes, consultation en cours (« Fulll : … ») ou pensée du modèle ;
+- mise à jour par ricochet : étape en italique dans le message d'impact.
+Avec claude-sonnet-5-5 via LiteLLM, aucune réflexion n'est transmise : seuls le texte et les
+consultations font avancer l'affichage.
+

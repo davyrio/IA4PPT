@@ -459,11 +459,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setConversation(emptyConversation());
   }, []);
 
-  // Adresse du fichier : lue au démarrage puis toutes les 20 s (elle apparaît à l'enregistrement)
+  // Adresse du fichier : lue au démarrage, toutes les 5 s et au retour dans le volet (elle
+  // apparaît ou change à l'enregistrement ; document.url, lui, reste figé)
   useEffect(() => {
-    refreshDocumentUrl();
-    const every = window.setInterval(refreshDocumentUrl, 20000);
-    return () => window.clearInterval(every);
+    const refresh = () => void refreshDocumentUrl();
+    refresh();
+    const every = window.setInterval(refresh, 5000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(every);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, []);
   const [origin, setOrigin] = useState<HistoryEntry | null>(null);
   const dismissOrigin = useCallback(() => setOrigin(null), []);

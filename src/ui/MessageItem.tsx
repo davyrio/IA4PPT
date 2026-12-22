@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { AlertCircle, Check, Copy, Globe, RotateCcw } from 'lucide-react';
+import { AlertCircle, Brain, Check, Copy, Globe, RotateCcw } from 'lucide-react';
 import AttachmentChip from './AttachmentChip';
 import Sources from './Sources';
 import ToolUses from './ToolUses';
@@ -10,6 +10,7 @@ import { Message } from '../state/conversation';
 import { useStore } from '../state/store';
 import PlanCard from './PlanCard';
 import CheckCard from './CheckCard';
+import { lastThought } from '../llm/client';
 
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
@@ -28,8 +29,18 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+/** Réflexion du modèle en cours (résumé fourni par le modèle), en une ligne discrète. */
+function Thought({ text }: { text: string }) {
+  return (
+    <p className="mb-1.5 mt-1 flex items-start gap-1.5 text-[11px] italic text-ink-400" title={text}>
+      <Brain className="mt-px h-3 w-3 shrink-0 animate-pulse not-italic" />
+      <span className="line-clamp-2">{text}</span>
+    </p>
+  );
+}
+
 export default function MessageItem({ message, isLast }: { message: Message; isLast: boolean }) {
-  const { retry, busy } = useStore();
+  const { retry, busy, planProgress } = useStore();
 
   if (message.role === 'user') {
     return (
@@ -57,8 +68,10 @@ export default function MessageItem({ message, isLast }: { message: Message; isL
   }
 
   if (message.kind === 'plan') {
+    const thought = message.status === 'streaming' && planProgress?.id === message.id ? lastThought(planProgress.p.thinking) : '';
     return (
       <div className="animate-fadein">
+        {thought && <Thought text={thought} />}
         <PlanCard message={message} isLast={isLast} />
       </div>
     );
@@ -95,6 +108,7 @@ export default function MessageItem({ message, isLast }: { message: Message; isL
           {streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-blink bg-ink-400" />}
         </div>
       )}
+      {streaming && message.thinking && <Thought text={message.thinking} />}
 
       {message.status === 'error' && (
         <div className="mt-2 flex items-start gap-2 rounded-lg border border-brand-100 bg-brand-50 px-3 py-2 text-xs text-brand-700 dark:border-brand-700/40 dark:bg-brand-700/10 dark:text-brand-100">

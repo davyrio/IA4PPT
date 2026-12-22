@@ -35,6 +35,8 @@ export interface Message {
   tools?: ToolUse[];
   /** Modification de diapositives annulable depuis ce message (ensemble gardé en mémoire du volet) */
   change?: string;
+  /** Réflexion du modèle pendant la réponse (dernière phrase, effacée à la fin) */
+  thinking?: string;
 }
 
 export interface SlideRef {

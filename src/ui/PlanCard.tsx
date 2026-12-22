@@ -28,7 +28,7 @@ import { latestPlanId, useStore } from '../state/store';
 import { availablePatterns } from '../planner/catalog';
 import LayoutPicker from './LayoutPicker';
 import { countSlides, emptySection, emptySlide, partialOutline, PlanDoc, planToText, sectionNumbers } from '../planner/plan';
-import { lastThought, LLMProgress } from '../llm/client';
+import type { LLMProgress } from '../llm/client';
 
 /** Zone de texte qui s'ajuste à son contenu, éditable sur place. */
 function AutoText({ value, onChange, className = '', placeholder, readOnly, label }: { value: string; onChange: (v: string) => void; className?: string; placeholder?: string; readOnly?: boolean; label: string }) {
@@ -242,7 +242,6 @@ export function PendingPlan({ progress }: { progress?: LLMProgress }) {
     return () => clearInterval(t);
   }, []);
   const outline = progress?.text ? partialOutline(progress.text) : undefined;
-  const thought = progress ? lastThought(progress.thinking) : '';
   const step = outline?.items.length
     ? `Écriture du plan · ${outline.slides} diapositive${outline.slides > 1 ? 's' : ''}`
     : progress?.text
@@ -258,7 +257,6 @@ export function PendingPlan({ progress }: { progress?: LLMProgress }) {
         <span className="ml-auto font-normal text-ink-400">{seconds} s</span>
       </div>
       <p className="mt-1 text-[11px] text-ink-500">{step}</p>
-      {thought && !recent.length && <p className="mt-1 line-clamp-2 text-[11px] italic text-ink-400">{thought}</p>}
       {outline?.title && <p className="mt-2 truncate text-[13px] font-semibold text-ink-800 dark:text-ink-100">{outline.title}</p>}
       {recent.length > 0 ? (
         <ul className="mt-1 space-y-0.5 text-[11px]">

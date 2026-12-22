@@ -76,6 +76,7 @@ export function lastThought(thinking: string, max = 180): string {
   // Phrase en cours d'écriture encore courte : la dernière phrase complète est plus lisible
   let last = parts[parts.length - 1] ?? t;
   if (parts.length > 1 && !/[.!?…]$/.test(last) && last.length < 60) last = parts[parts.length - 2];
+  else if (parts.length === 1 && !/[.!?…]$/.test(last) && last.length < 30) return '';
   return last.length > max ? `…${last.slice(-max)}` : last;
 }
 
@@ -440,6 +441,18 @@ export class LLMClient {
     let sources: WebSource[] = [];
     const turns: ToolTurn[] = [];
     const maxRounds = opts.tools?.length && opts.onToolCall ? (opts.maxToolRounds ?? 8) : 0;
+    // Réflexion du modèle (résumé), signalée au plus 4 fois par seconde
+    let thinking = '';
+    let at = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const progress = () => {
+      if (!opts.onProgress || timer) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        at = performance.now();
+        opts.onProgress?.({ thinking, text: raw });
+      }, Math.max(0, 250 - (performance.now() - at)));
+    };
     const push = (final = false) => {
       const clean = final ? stripCiteTags(raw) : stableText(raw);
       if (clean.startsWith(emitted) && clean.length > emitted.length) {
@@ -465,6 +478,10 @@ export class LLMClient {
             push();
           },
           sources: (s) => (sources = dedupe([...sources, ...s])),
+          thinking: (d) => {
+            thinking += d;
+            progress();
+          },
         });
         if (!calls.length || last || !opts.onToolCall) break;
         const done: ToolTurn['calls'] = [];
@@ -475,10 +492,12 @@ export class LLMClient {
         turns.push({ text: raw.slice(before).trim(), calls: done });
       }
       push(true);
+      if (timer) clearTimeout(timer);
       if (sources.length) opts.onSources?.(sources);
       log({ at: new Date().toISOString(), kind: 'stream', api, model: this.model, ms: Math.round(performance.now() - t), ok: true, request: body, response: emitted });
       return emitted;
     } catch (e) {
+      if (timer) clearTimeout(timer);
       const aborted = e instanceof DOMException && e.name === 'AbortError';
       log({ at: new Date().toISOString(), kind: 'stream', api, model: this.model, ms: Math.round(performance.now() - t), ok: aborted, request: body, response: emitted, error: aborted ? 'interrompu' : String(e) });
       if (aborted) return emitted;

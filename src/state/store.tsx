@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { LLMClient, ChatMessage, ConnectorTools, LLMProgress, progressLine } from '../llm/client';
+import { LLMClient, ChatMessage, ConnectorTools, lastThought, LLMProgress, progressLine } from '../llm/client';
 import { Attachment, recallAttachment, rememberAttachment } from '../llm/attachments';
 import { LLMSettings, loadSettings, saveSettings, isConfigured } from './settings';
 import { Conversation, Message, emptyConversation, loadConversation, newId, resumed, saveConversation } from './conversation';
@@ -433,6 +433,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
       let full = '';
       let wantsPlan = false;
+      let thought = '';
       try {
         await client.stream(
           messages,
@@ -451,6 +452,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               }
             },
             onSources: (sources) => patchMessage(answer.id, { sources }),
+            onProgress: (p) => {
+              const t = lastThought(p.thinking);
+              if (t && t !== thought) patchMessage(answer.id, { thinking: (thought = t) });
+            },
             ...(kit?.specs.length
               ? {
                   tools: kit.specs,
@@ -467,9 +472,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
         );
         wantsPlan = !controller.signal.aborted && full.includes(PLAN_MARKER);
-        patchMessage(answer.id, { content: full.replace(PLAN_MARKER, '').trim(), status: controller.signal.aborted ? 'stopped' : 'done', searching: false });
+        patchMessage(answer.id, { content: full.replace(PLAN_MARKER, '').trim(), status: controller.signal.aborted ? 'stopped' : 'done', searching: false, thinking: undefined });
       } catch (e) {
-        patchMessage(answer.id, { status: 'error', searching: false, error: e instanceof Error ? e.message : String(e) });
+        patchMessage(answer.id, { status: 'error', searching: false, thinking: undefined, error: e instanceof Error ? e.message : String(e) });
       } finally {
         abortRef.current = null;
         setBusy(false);

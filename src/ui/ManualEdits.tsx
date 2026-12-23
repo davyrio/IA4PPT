@@ -22,7 +22,7 @@ export default function ManualEdits() {
 
 /** Ajouts, déplacements et suppressions reportés dans le plan. */
 function Structure({ notice: n }: { notice: StructureNotice }) {
-  const { dismissStructure, undoStructure, goToSlide } = useStore();
+  const { dismissStructure, undoStructure, goToSlide, proposeFor, busy } = useStore();
   const names = (list: string[]) => list.slice(0, 3).join(', ') + (list.length > 3 ? '…' : '');
   return (
     <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] dark:border-amber-700/50 dark:bg-amber-900/20">
@@ -36,11 +36,18 @@ function Structure({ notice: n }: { notice: StructureNotice }) {
               {a.divider ? 'intercalaire' : 'diapositive'} {a.index}
             </button>{' '}
             « {a.title} »
+            {a.plain && (
+              <>
+                {' · '}
+                <button className="font-medium text-amber-800 underline underline-offset-2 disabled:opacity-50 dark:text-amber-300" disabled={busy} onClick={() => proposeFor(a.slideId)}>
+                  Proposer une mise en forme
+                </button>
+              </>
+            )}
           </p>
         ))}
         {n.moved.length > 0 && <p className="text-ink-500">Déplacé : {names(n.moved)}</p>}
         {n.removed.length > 0 && <p className="text-ink-500">Retiré : {names(n.removed)}</p>}
-        {n.added.some((a) => !a.divider) && <p className="text-ink-500">Pour mettre un ajout à la charte : affichez-le, puis « Appliquer un modèle ».</p>}
         <button className="mt-0.5 text-[11.5px] font-medium text-amber-800 underline underline-offset-2 dark:text-amber-300" onClick={undoStructure} title="Remet le plan d'avant (la présentation n'est pas modifiée)">
           Annuler dans le plan
         </button>

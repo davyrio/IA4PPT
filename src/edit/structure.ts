@@ -20,6 +20,9 @@ export interface DocSlide {
   sectionId?: string;
   buildId?: string;
   ignored: boolean;
+  /** Description gardée par InexIA dans la diapositive (reprise quand elle est collée) */
+  meta?: { title: string; message: string; content: string };
+  pattern?: PatternId;
   /** Lu sur les seules diapositives sans étiquette et les intercalaires */
   title: string;
   layoutId: string;
@@ -39,6 +42,14 @@ export async function structureSignature(): Promise<{ order: string; selected?: 
   });
 }
 
+function metaOf(json: string | undefined): DocSlide['meta'] {
+  try {
+    return json ? (JSON.parse(json) as DocSlide['meta']) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function readStructure(): Promise<DocSlide[]> {
   return PowerPoint.run(async (ctx) => {
     const all = ctx.presentation.slides.load('items/id');
@@ -48,7 +59,7 @@ export async function readStructure(): Promise<DocSlide[]> {
     await ctx.sync();
     const out: DocSlide[] = all.items.map((s, i) => {
       const t = (k: string) => tags[i].items.find((x) => x.key === k)?.value;
-      return { id: s.id, index: i + 1, kind: t('INEXIA_KIND'), planSlideId: t('INEXIA_PLAN_SLIDE'), sectionId: t('INEXIA_SECTION'), buildId: t('INEXIA_BUILD'), ignored: !!t('INEXIA_IGNORED'), title: '', layoutId: layouts[i].id, filled: false, objects: [] };
+      return { id: s.id, index: i + 1, kind: t('INEXIA_KIND'), planSlideId: t('INEXIA_PLAN_SLIDE'), sectionId: t('INEXIA_SECTION'), buildId: t('INEXIA_BUILD'), ignored: !!t('INEXIA_IGNORED'), meta: metaOf(t('INEXIA_SLIDE')), pattern: t('INEXIA_PATTERN') as PatternId | undefined, title: '', layoutId: layouts[i].id, filled: false, objects: [] };
     });
     const open = out.map((s, i) => ({ s, i })).filter(({ s }) => !s.ignored && (!s.kind || s.kind === 'section'));
     const shapes = open.map(({ i }) => all.items[i].shapes.load('items/type'));
@@ -105,6 +116,23 @@ export async function describeSlide(opts: { settings: LLMSettings; patterns: Pat
   );
 }
 
+/** Mise en forme proposée pour une diapositive ajoutée à la main. */
+export async function proposeLayout(opts: { settings: LLMSettings; patterns: Pattern[]; title: string; texts: string[]; signal?: AbortSignal }): Promise<{ pattern: PatternId; reason: string }> {
+  const ids = opts.patterns.map((p) => p.id) as [PatternId, ...PatternId[]];
+  return new LLMClient(opts.settings).structured(
+    [
+      {
+        role: 'system',
+        content: `Tu proposes la mise en forme d'une diapositive In Extenso, en français. Choisis le modèle qui sert le mieux son contenu : des points clés de même nature → cartes ; des dates ou des jalons → frise ; des étapes successives → étapes ; des chiffres marquants → chiffres clés. Modèles possibles :\n${opts.patterns.map((p) => `- ${p.id} : ${p.label} — ${p.when}`).join('\n')}\nreason : une phrase courte qui dit ce que contient la diapositive et pourquoi ce modèle.`,
+      },
+      { role: 'user', content: `Titre : ${opts.title || '(aucun)'}\nTextes :\n${opts.texts.map((t) => `- ${t.replace(/\s+/g, ' ')}`).join('\n').slice(0, 5000)}` },
+    ],
+    z.object({ pattern: z.enum(ids), reason: z.string() }),
+    'proposition_mise_en_forme',
+    { signal: opts.signal }
+  );
+}
+
 /** Étiquette à poser sur une diapositive pour la rattacher au plan. */
 export interface SlideTagging {
   slideId: string;
@@ -115,7 +143,8 @@ export interface StructureSync {
   plan: PlanDoc;
   /** Ordre noté pour la prochaine comparaison : « s:partie » et « c:diapositive » */
   tokens: string[];
-  added: { slideId: string; index: number; title: string; divider: boolean }[];
+  /** `plain` : sans modèle, une mise en forme peut être proposée */
+  added: { slideId: string; index: number; title: string; divider: boolean; plain?: boolean }[];
   moved: string[];
   removed: string[];
   taggings: SlideTagging[];
@@ -208,10 +237,13 @@ export function syncStructure(opts: {
   /** Diapositives à créer dans le plan, une fois l'ordre connu */
   const created: { slide: PlanSlide; doc: DocSlide }[] = [];
   let lastSection = '';
+  /** Séries présentes en entier (avec leur couverture) : les autres étiquettes viennent d'un collage */
+  const series = new Set(slides.filter((s) => s.kind === 'cover').map((s) => s.buildId));
+  const pasted = (s: DocSlide) => !!s.buildId && s.buildId !== build && !series.has(s.buildId);
 
   slides.forEach((s, i) => {
     if (s.ignored || i < start) return;
-    const divider = s.kind === 'section' ? s.buildId === build : !s.kind && opts.sectionLayouts.has(s.layoutId);
+    const divider = s.kind === 'section' ? s.buildId === build || pasted(s) : !s.kind && opts.sectionLayouts.has(s.layoutId);
     if (divider) {
       let section =
         plan.sections.find((x) => x.id === s.sectionId && !seenSections.has(x.id)) ??
@@ -235,9 +267,17 @@ export function syncStructure(opts: {
       return;
     }
 
-    if (content(s) && s.planSlideId && (s.buildId === build || s.kind === 'added')) {
+    if (content(s) && s.planSlideId && (s.buildId === build || s.kind === 'added' || pasted(s))) {
       const known = planSlideOf(plan, s.planSlideId);
-      if (!known) return;
+      if (!known) {
+        // Collée depuis une autre présentation : elle entre dans le plan avec ce qu'elle porte
+        if (!pasted(s) || s.id === opts.selected) return;
+        const title = s.meta?.title || s.title || 'Diapositive collée';
+        const slide: PlanSlide = { id: newId(), title, message: s.meta?.message ?? '', pattern: s.pattern ?? 'bullets', content: s.meta?.content ?? '' };
+        created.push({ slide, doc: s });
+        out.tokens.push(`c:${slide.id}`);
+        return;
+      }
       if (!seenSlides.has(known.id)) {
         seenSlides.add(known.id);
         out.tokens.push(`c:${known.id}`);
@@ -306,7 +346,7 @@ export function syncStructure(opts: {
 
   for (const { slide, doc } of created) {
     place(plan, slide, out.tokens);
-    out.added.push({ slideId: doc.id, index: doc.index, title: slide.title, divider: false });
+    out.added.push({ slideId: doc.id, index: doc.index, title: slide.title, divider: false, plain: doc.kind !== 'content' });
     const section = plan.sections.find((s) => s.slides.includes(slide));
     const num = section ? sectionNumbers(plan).get(section.id) : undefined;
     out.taggings.push({
@@ -315,6 +355,8 @@ export function syncStructure(opts: {
         INEXIA_KIND: doc.kind === 'content' ? 'content' : 'added',
         INEXIA_PLAN_SLIDE: slide.id,
         INEXIA_BUILD: build,
+        // Collée : « Recréer » la reprend telle quelle
+        ...(pasted(doc) ? { INEXIA_KEEP: '1' } : {}),
         INEXIA_SLIDE: JSON.stringify({ title: slide.title, message: slide.message, content: slide.content, heading: num ? `${num} — ${slide.title}` : slide.title, accent: '' }).slice(0, 8000),
       },
     });

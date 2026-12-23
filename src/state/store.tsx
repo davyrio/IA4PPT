@@ -22,8 +22,8 @@ import { croppedBase64, Photo, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
 import { actionLabel, actionRunning, ActionResult, manuallyEdited, PlanSlideUpdate, readSelectedSlide, readSlide, runSlideAction, scanManualEdits, SelectedSlide, selectedSlideId, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMention, SlideAction, slideTexts, stampedTexts, stampSlides, undoAction, watchSelection } from '../edit/slides';
-import { availablePatterns } from '../planner/catalog';
-import { describeSlide, ignoreSlides, readStructure, SlideDescription, structureSignature, StructureSync, syncStructure, tagSlides } from '../edit/structure';
+import { availablePatterns, PatternId } from '../planner/catalog';
+import { describeSlide, ignoreSlides, proposeLayout, readStructure, SlideDescription, structureSignature, StructureSync, syncStructure, tagSlides } from '../edit/structure';
 import { applySlideUpdate, planHasSlide, planImpact, EditLevel, EditReview, reviewManualEdit } from '../edit/impact';
 import { checkPresentation, fixFonts } from '../edit/check';
 import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
@@ -36,6 +36,15 @@ function hostOfSlide(messages: Message[], planSlideId: string | undefined): Mess
 }
 
 /** Ce que la présentation a changé dans la structure du plan (annulable). */
+export interface LayoutProposal {
+  slideId: string;
+  loading: boolean;
+  pattern?: PatternId;
+  table?: boolean;
+  reason?: string;
+  error?: string;
+}
+
 export interface StructureNotice {
   hostId: string;
   planBefore: PlanDoc;
@@ -153,6 +162,10 @@ interface Store {
   structureNotice: StructureNotice | null;
   dismissStructure: () => void;
   undoStructure: () => void;
+  proposal: LayoutProposal | null;
+  proposeFor: (slideId: string) => void;
+  applyProposal: () => void;
+  dismissProposal: () => void;
   isLocked: (planSlideId?: string) => boolean;
   setSlideLock: (planSlideId: string, locked: boolean) => void;
   /** Remet la diapositive du plan dans son état d'avant la retouche */
@@ -1126,6 +1139,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(t);
   }, [inDocument, busy, template.status, followStructure]);
 
+  // Mise en forme proposée à la demande, appliquée seulement si l'utilisateur l'accepte
+  const [proposal, setProposal] = useState<LayoutProposal | null>(null);
+  const dismissProposal = useCallback(() => setProposal(null), []);
+  const proposeFor = useCallback(
+    async (slideId: string) => {
+      if (template.status !== 'ready') return;
+      await goToSlide(slideId);
+      setSlideTask(null);
+      setProposal({ slideId, loading: true });
+      try {
+        const sl = await readSlide(slideId);
+        if (!sl) throw new Error('diapositive introuvable');
+        if (sl.table) return setProposal({ slideId, loading: false, table: true, reason: 'La diapositive contient un tableau : mis à la charte, contenu inchangé.' });
+        const texts = await slideTexts(slideId);
+        if (!texts.length) throw new Error('aucun texte à mettre en forme sur cette diapositive');
+        const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts });
+        setProposal({ slideId, loading: false, pattern: p.pattern, reason: p.reason });
+      } catch (e) {
+        setProposal({ slideId, loading: false, error: e instanceof Error ? e.message : String(e) });
+      }
+    },
+    [template, settings]
+  );
+  const applyProposal = useCallback(async () => {
+    const p = proposal;
+    if (!p || (!p.table && !p.pattern)) return;
+    setProposal(null);
+    await goToSlide(p.slideId);
+    const target = await readSlide(p.slideId).catch(() => undefined);
+    if (target) await slideAction(p.table ? { type: 'table' } : { type: 'pattern', pattern: p.pattern! }, target);
+  }, [proposal, slideAction]);
+
   const dismissStructure = useCallback(() => setStructureNotice(null), []);
   const undoStructure = useCallback(async () => {
     const n = structureNotice;
@@ -1338,8 +1383,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

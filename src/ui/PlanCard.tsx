@@ -15,6 +15,7 @@ import {
   Loader2,
   Lock,
   Unlock,
+  PenLine,
   Play,
   Plus,
   RotateCcw,
@@ -396,7 +397,11 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
               <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400" title="Diapositives créées">
                 <CheckCircle2 className="h-3 w-3 shrink-0" /> {built.created} diapositives ({Math.round(built.ms / 1000)} s)
               </span>
-              {todoCount > 0 && <span className="text-amber-700 dark:text-amber-400">· À compléter {todoCount}</span>}
+              {todoCount > 0 && (
+                <span className="flex items-center gap-0.5 text-amber-700 dark:text-amber-400" title="Données à fournir, marquées « [à compléter] »">
+                  · <PenLine className="h-3 w-3 shrink-0" /> À compléter {todoCount}
+                </span>
+              )}
               {built.failed.length > 0 && <span className="text-brand-700 dark:text-brand-100">· {built.failed.length} en échec</span>}
             </>
           ) : (
@@ -404,7 +409,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
           )}
           {protectedCount > 0 && (
             <span className="flex items-center gap-0.5 text-amber-700 dark:text-amber-400" title="Diapositives protégées : ni un nouveau plan ni « Recréer » ne les écrasent">
-              · <Lock className="h-3 w-3 shrink-0" /> Protégé {protectedCount}
+              · <Lock className="h-3 w-3 shrink-0" /> Protégée(s) {protectedCount}
             </span>
           )}
         </span>

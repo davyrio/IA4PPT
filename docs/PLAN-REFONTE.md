@@ -540,6 +540,10 @@ Protection (étape B) : un changement de sens à la main protège la diapositive
 
 Structure (étape C, `src/edit/structure.ts`) : le plan suit les diapositives ajoutées, déplacées, dupliquées ou supprimées à la main après la couverture, avec « Annuler dans le plan ». Un intercalaire est reconnu à sa disposition de partie. Une diapositive ajoutée reçoit un modèle à la demande (« Appliquer un modèle ») ; tant qu'elle n'en a pas, « Recréer » la copie telle quelle. Limite : les numéros de partie ne sont pas recalculés dans les diapositives existantes.
 
+Une diapositive collée depuis une autre présentation (étiquettes d'une série sans couverture ici) entre aussi dans le plan, sans appel à l'IA ; « Recréer » la copie.
+
+Mise en forme proposée (étape D), au clic seulement : « Proposer une mise en forme » sur une diapositive ajoutée ou portant un tableau. Texte : l'IA propose un modèle (points clés → cartes, dates → frise), appliqué sur accord. Tableau : mis à la charte sur place, contenu inchangé. Les graphiques Excel collés restent à l'étape E.
+
 ### Vérification de conformité (menu « + » → « Vérifier la présentation »)
 
 Diapositives hors masque, polices et couleurs hors charte (une teinte proche d'une couleur du

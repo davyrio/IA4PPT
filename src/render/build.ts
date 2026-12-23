@@ -53,7 +53,7 @@ export interface BuildResult {
 
 const CONCURRENCY = 4;
 
-function styleFor(profile: TemplateProfile, accent: string, deck: Deck): Style {
+export function styleFor(profile: TemplateProfile, accent: string, deck: Deck): Style {
   const sw = profile.palette.accents.find((a) => a.hex === accent);
   const rotation = deck.items.filter((i): i is Extract<DeckItem, { kind: 'section' }> => i.kind === 'section').map((i) => i.accent);
   return {
@@ -255,7 +255,7 @@ async function keptSources(plan: PlanDoc): Promise<{ slides: Map<string, string>
       const t = (k: string) => tags[i].items.find((x) => x.key === k)?.value;
       const id = t('INEXIA_PLAN_SLIDE');
       // Protégées, et ajoutées à la main (images ou tableaux que la rédaction ne saurait pas refaire)
-      if (id && (locked.has(id) || t('INEXIA_KIND') === 'added')) out.slides.set(id, s.id);
+      if (id && (locked.has(id) || t('INEXIA_KIND') === 'added' || t('INEXIA_KEEP'))) out.slides.set(id, s.id);
       // Intercalaires rattachés à une partie : remplacés avec l'ancienne série, même ajoutés à la main
       if (sections.has(t('INEXIA_SECTION') ?? '')) out.dividers.push(s.id);
     });

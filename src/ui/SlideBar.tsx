@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Check, ListTree, Loader2, Lock, Unlock, MessageSquarePlus, Minimize2, PenLine, RotateCcw, Shapes, Square, Undo2, X } from 'lucide-react';
+import { AlertCircle, Check, ListTree, Loader2, Lock, Unlock, MessageSquarePlus, Minimize2, PenLine, RotateCcw, Shapes, Sparkles, Square, Undo2, X } from 'lucide-react';
 import { visualChoices } from '../edit/slides';
 import { thumbUrl } from '../state/library';
 import { useStore } from '../state/store';
@@ -28,7 +28,7 @@ function RunningLine({ since, thought }: { since?: number; thought?: string }) {
 }
 
 export default function SlideBar() {
-  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock } = useStore();
+  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal } = useStore();
   const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
   const [choices, setChoices] = useState<{ id: string; label: string }[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -108,6 +108,7 @@ export default function SlideBar() {
   const patterns = template.status === 'ready' ? availablePatterns(template.profile).filter((p) => p.id !== s.pattern) : [];
   const btn = 'inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-ink-600 hover:bg-ink-100 disabled:opacity-40 dark:text-ink-300 dark:hover:bg-ink-800';
 
+  const offer = proposal?.slideId === s.id ? proposal : null;
   return (
     <div ref={box} className="relative mx-3 mb-1 rounded-xl border border-ink-200 px-2.5 py-1.5 text-[12px] dark:border-ink-700">
       <p className="truncate text-ink-500" title={s.title}>
@@ -115,7 +116,39 @@ export default function SlideBar() {
         {s.title ? ` · ${s.title}` : ''}
         {s.inexia && s.pattern ? <span className="text-ink-400"> · {patternLabel(s.pattern)}</span> : null}
       </p>
+      {offer && (
+        <div className="my-1 rounded-lg bg-amber-50 px-2 py-1.5 text-[11.5px] dark:bg-amber-900/20">
+          {offer.loading ? (
+            <p className="flex items-center gap-1.5 text-ink-600 dark:text-ink-300">
+              <Loader2 className="h-3 w-3 animate-spin" /> Analyse de la diapositive…
+            </p>
+          ) : (
+            <>
+              <p className="text-ink-800 dark:text-ink-100">
+                {offer.error ? `Aucune proposition : ${offer.error}` : offer.table ? 'Proposition : tableau à la charte' : `Proposition : ${patternLabel(offer.pattern!)}`}
+              </p>
+              {offer.reason && <p className="text-ink-500">{offer.reason}</p>}
+              {offer.pattern && <p className="text-ink-400">Le texte est repris ; images et graphiques ne le sont pas (« Annuler » les retrouve).</p>}
+              <p className="mt-0.5 flex gap-3">
+                {!offer.error && (
+                  <button className="font-medium underline underline-offset-2 disabled:opacity-50" disabled={off} onClick={applyProposal}>
+                    Appliquer
+                  </button>
+                )}
+                <button className="text-ink-500 underline underline-offset-2" onClick={dismissProposal}>
+                  {offer.error ? 'Fermer' : 'Non merci'}
+                </button>
+              </p>
+            </>
+          )}
+        </div>
+      )}
       <div className="mt-0.5 flex flex-wrap items-center gap-0.5">
+        {(s.added || (s.table && !s.inexia)) && (
+          <button className={btn} disabled={off || offer?.loading} onClick={() => proposeFor(s.id)} title="L'IA propose une mise en forme adaptée au contenu ; rien n'est modifié sans votre accord">
+            <Sparkles className="h-3 w-3" /> Proposer une mise en forme
+          </button>
+        )}
         {s.added && (
           <button className={btn} disabled={off} onClick={() => setPicking(picking === 'pattern' ? false : 'pattern')} title="Mettre cette diapositive à la charte avec un modèle (son texte est repris)" aria-expanded={picking === 'pattern'}>
             <Shapes className="h-3 w-3" /> Appliquer un modèle

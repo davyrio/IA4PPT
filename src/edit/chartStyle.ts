@@ -74,6 +74,25 @@ const invisible = (el: Element) => {
   return !!sp && !!child(sp, 'noFill', A);
 };
 
+export interface ChartData {
+  title: string;
+  categories: string[];
+  series: { name: string; values: string[] }[];
+}
+
+/** Données d'un graphique, lues dans les caches de son XML. */
+export function chartData(xml: string): ChartData {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const points = (el: Element | undefined) => (el ? all(el, 'pt').map((p) => child(p, 'v')?.textContent ?? '') : []);
+  const series = all(doc, 'ser');
+  const title = all(doc, 'title')[0];
+  return {
+    title: title ? all(title, 't', A).map((t) => t.textContent).join('') : '',
+    categories: points(series[0] && (child(series[0], 'cat') ?? child(series[0], 'xVal'))),
+    series: series.map((s) => ({ name: points(child(s, 'tx')).join(' '), values: points(child(s, 'val') ?? child(s, 'yVal')) })),
+  };
+}
+
 export function charterChartXml(xml: string, st: ChartCharter): string {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   const space = doc.documentElement;

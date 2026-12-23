@@ -125,14 +125,19 @@ export default function SlideBar() {
           ) : (
             <>
               <p className="text-ink-800 dark:text-ink-100">
-                {offer.error ? `Aucune proposition : ${offer.error}` : offer.charter ? 'Proposition : mise à la charte' : `Proposition : ${patternLabel(offer.pattern!)}`}
+                {offer.error ? `Aucune proposition : ${offer.error}` : offer.pattern ? `Proposition : modèle « ${patternLabel(offer.pattern)} » et visuel adapté` : 'Proposition : mise à la charte'}
               </p>
               {offer.reason && <p className="text-ink-500">{offer.reason}</p>}
-              {offer.pattern && <p className="text-ink-400">Le texte est repris ; images et graphiques ne le sont pas (« Annuler » les retrouve).</p>}
+              {offer.pattern && <p className="text-ink-400">{offer.charter ? 'Les données sont reprises, à vérifier ensuite.' : 'Le texte est repris, pas les images.'} « Annuler » retrouve l'original.</p>}
               <p className="mt-0.5 flex gap-3">
                 {!offer.error && (
-                  <button className="font-medium underline underline-offset-2 disabled:opacity-50" disabled={off} onClick={applyProposal}>
+                  <button className="font-medium underline underline-offset-2 disabled:opacity-50" disabled={off} onClick={() => applyProposal()}>
                     Appliquer
+                  </button>
+                )}
+                {!offer.error && offer.charter && offer.pattern && (
+                  <button className="underline underline-offset-2 disabled:opacity-50" disabled={off} onClick={() => applyProposal(true)} title="Garder le tableau ou le graphique tel quel, aux couleurs et polices de la charte">
+                    Seulement la charte
                   </button>
                 )}
                 <button className="text-ink-500 underline underline-offset-2" onClick={dismissProposal}>

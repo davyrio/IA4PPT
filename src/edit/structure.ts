@@ -123,9 +123,9 @@ export async function proposeLayout(opts: { settings: LLMSettings; patterns: Pat
     [
       {
         role: 'system',
-        content: `Tu proposes la mise en forme d'une diapositive In Extenso, en français. Choisis le modèle qui sert le mieux son contenu : des points clés de même nature → cartes ; des dates ou des jalons → frise ; des étapes successives → étapes ; des chiffres marquants → chiffres clés. Modèles possibles :\n${opts.patterns.map((p) => `- ${p.id} : ${p.label} — ${p.when}`).join('\n')}\nreason : une phrase courte qui dit ce que contient la diapositive et pourquoi ce modèle.`,
+        content: `Tu proposes la mise en forme d'une diapositive In Extenso, en français. Choisis le modèle qui sert le mieux son contenu : des points clés de même nature → cartes ; des dates ou des jalons → frise ; des étapes successives → étapes ; des chiffres marquants → chiffres clés ; des données en lignes et colonnes → tableau, ou comparaison s'il s'agit d'options face à face ; des séries chiffrées → graphique. Modèles possibles :\n${opts.patterns.map((p) => `- ${p.id} : ${p.label} — ${p.when}`).join('\n')}\nreason : une phrase courte qui dit ce que contient la diapositive et pourquoi ce modèle.`,
       },
-      { role: 'user', content: `Titre : ${opts.title || '(aucun)'}\nTextes :\n${opts.texts.map((t) => `- ${t.replace(/\s+/g, ' ')}`).join('\n').slice(0, 5000)}` },
+      { role: 'user', content: `Titre : ${opts.title || '(aucun)'}\nTextes :\n${opts.texts.map((t) => `- ${t}`).join('\n').slice(0, 5000)}` },
     ],
     z.object({ pattern: z.enum(ids), reason: z.string() }),
     'proposition_mise_en_forme',

@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import { z } from 'zod';
 import { ConnectorTools, LLMClient, toolOptions, LLMProgress } from '../llm/client';
 import type { Attachment } from '../llm/attachments';
@@ -10,7 +11,7 @@ import { writeSlideContent } from '../render/content';
 import { AnySpec, normalise, SPEC_GUIDES, SPEC_SCHEMAS } from '../render/specs';
 import { renderItem, SlideMeta, specText } from '../render/build';
 import { mix, reserve } from '../render/compose';
-import { charterChartXml } from './chartStyle';
+import { chartData, charterChartXml } from './chartStyle';
 import { loadVisuals, patchSlide, pickVisual, takeawayOf, Visual, visualsFor } from '../render/visuals';
 import { croppedBase64, orientationOf, searchPhotos, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
@@ -349,8 +350,9 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
     if (planned?.kind === 'content') meta = { title: planned.slide.title, message: planned.slide.message, content: planned.slide.content, heading: planned.title, accent: planned.accent };
   }
   // Le contenu actuel sert de matière : un changement de modèle ou une nouvelle rédaction garde le sujet
-  const current = sel.spec ? specText(sel.spec).replace(/\n/g, ' ; ') : sel.added ? (await slideTexts(sel.id)).join(' ; ') : '';
-  const content = [meta.content, current && `Contenu actuel de la diapositive, à reprendre (faits, chiffres, mentions « à compléter ») : ${current}`, action.type === 'instruct' && `Modification demandée par l'utilisateur : ${action.text}`].filter(Boolean).join('\n');
+  const current = sel.spec ? specText(sel.spec).replace(/\n/g, ' ; ') : !sel.inexia ? (await slideMaterial(sel.id)).texts.join('\n') : '';
+  const data = sel.table || sel.chart ? ' Les valeurs sont recopiées exactement, sans ligne oubliée ; des colonnes peuvent être réunies.' : '';
+  const content = [meta.content, current && `Contenu actuel de la diapositive, à reprendre (faits, chiffres, mentions « à compléter »).${data}\n${current}`, action.type === 'instruct' && `Modification demandée par l'utilisateur : ${action.text}`].filter(Boolean).join('\n');
   const planSlide: PlanSlide = { id: sel.planSlideId ?? `edit-${sel.id}`, title: meta.title, message: meta.message, pattern, content };
   const plan = ctx.plan && ctx.plan.sections.some((s) => s.slides.some((x) => x.id === planSlide.id)) ? ctx.plan : soloPlan(planSlide);
   const planWithSlide: PlanDoc = { ...plan, sections: plan.sections.map((s) => ({ ...s, slides: s.slides.map((x) => (x.id === planSlide.id ? planSlide : x)) })) };
@@ -398,7 +400,12 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
   if (action.type === 'visual' && action.visual !== 'none' && !visual) throw new Error('visuels de la trame désactivés dans les Réglages');
 
   if (ctx.signal?.aborted) throw new DOMException('Arrêté', 'AbortError');
-  if (sel.added && (await slideObjects(sel.id))) note = 'Les images, tableaux et graphiques de la diapositive d\'origine ne sont pas repris : « Annuler » les retrouve.';
+  if (!sel.inexia) {
+    const parts = [`Modèle ${patternLabel(spec.pattern)}${visual ? `, visuel « ${visual.label} »` : ''}.`];
+    if (sel.table || sel.chart) parts.push('Données reprises : vérifiez les chiffres.');
+    if (await slideObjects(sel.id)) parts.push('Les images de l\'original ne sont pas reprises (« Annuler » les retrouve).');
+    note = parts.join(' ');
+  }
   const undo = { base64: await snapshot(sel.id), index: sel.index };
   // Étiquettes de la nouvelle diapositive : le contenu prévu d'origine, sans le texte repris
   const { item, deck } = contentItem(ctx.profile, { ...planSlide, content: meta.content }, meta.heading, meta.accent, (await footerOf(sel.id)) || ctx.plan?.title);
@@ -434,12 +441,12 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
   return { slideId: r.slideId, undo, note, updated };
 }
 
-/** La diapositive porte-t-elle autre chose que du texte ? */
+/** La diapositive porte-t-elle des images ou des objets qu'un modèle ne reprend pas ? */
 async function slideObjects(slideId: string): Promise<boolean> {
   return PowerPoint.run(async (ctx) => {
     const shapes = ctx.presentation.slides.getItem(slideId).shapes.load('items/type');
     await ctx.sync();
-    return shapes.items.some((s) => /image|table|chart|group|media|unsupported|smartArt/i.test(String(s.type)));
+    return shapes.items.some((s) => /image|group|media|unsupported|smartArt/i.test(String(s.type)));
   });
 }
 
@@ -602,6 +609,50 @@ export async function stampedTexts(slideId: string): Promise<string[] | undefine
   });
 }
 
+/**
+ * Matière d'une diapositive posée à la main : ses textes, les cellules de ses tableaux (colonnes
+ * vides retirées) et les données de ses graphiques. `tooBig` : trop de données pour qu'un modèle
+ * les reprenne toutes.
+ */
+export async function slideMaterial(slideId: string): Promise<{ texts: string[]; tooBig?: string }> {
+  // Les tableaux sont relus à part : ceux d'une zone de contenu échappent à la lecture des textes
+  const texts = (await slideTexts(slideId)).filter((t) => !t.startsWith('[['));
+  let tooBig: string | undefined;
+  const { tables, charts } = await PowerPoint.run(async (ctx) => {
+    const shapes = ctx.presentation.slides.getItem(slideId).shapes.load('items/type');
+    await ctx.sync();
+    const phs = shapes.items.map((s) => (s.type === PowerPoint.ShapeType.placeholder ? s.placeholderFormat.load('containedType') : null));
+    await ctx.sync();
+    const is = (i: number, type: string) => String(shapes.items[i].type) === type || String(phs[i]?.containedType ?? '') === type;
+    const found = shapes.items.filter((_, i) => is(i, 'Table')).map((s) => s.getTable().load('values'));
+    await ctx.sync();
+    return { tables: found.map((t) => t.values), charts: shapes.items.filter((_, i) => is(i, 'Chart')).length };
+  });
+  for (const values of tables) {
+    const used = (values[0] ?? []).map((_, k) => values.slice(1).some((row) => row[k]?.trim()));
+    const rows = values.map((row) => row.filter((_, k) => used[k]).map((c) => c.replace(/\s+/g, ' ').trim()));
+    if (rows.length > 9) tooBig = `Tableau de ${rows.length - 1} lignes`;
+    texts.push(`Tableau (première ligne : en-têtes) :\n${rows.map((r) => r.join(' | ')).join('\n')}`);
+  }
+  if (charts) {
+    const r = await PowerPoint.run(async (ctx) => {
+      const file = ctx.presentation.slides.getItem(slideId).exportAsBase64();
+      await ctx.sync();
+      return file.value;
+    });
+    const zip = await JSZip.loadAsync(r, { base64: true });
+    const parts = Object.keys(zip.files).filter((n) => /^ppt\/charts\/chart[^/]*\.xml$/.test(n));
+    // Format récent (cascade, compartimentage) : données illisibles ici
+    if (!parts.length) tooBig = 'Graphique d\'un type non lu';
+    for (const n of parts) {
+      const d = chartData(await zip.file(n)!.async('string'));
+      if (d.categories.length > 12 || d.series.length > 3) tooBig = `Graphique de ${d.series.length} séries sur ${d.categories.length} points`;
+      texts.push(`Graphique « ${d.title} » — catégories : ${d.categories.join(' | ')}\n${d.series.map((s) => `${s.name} : ${s.values.join(' | ')}`).join('\n')}`);
+    }
+  }
+  return { texts, tooBig };
+}
+
 /** Raccourcit, reformule ou modifie selon une consigne les textes d'une diapositive qui n'a pas été créée par InexIA. */
 async function retouchTexts(sel: SelectedSlide, how: string, ctx: ActionContext, withTools = false): Promise<ActionResult> {
   const items = await editableTexts(sel.id);
@@ -744,7 +795,7 @@ async function charter(sel: SelectedSlide, ctx: ActionContext): Promise<ActionRe
 /** Applique une action à la diapositive sélectionnée. */
 export async function runSlideAction(sel: SelectedSlide, action: SlideAction, ctx: ActionContext): Promise<ActionResult> {
   if (action.type === 'charter') return charter(sel, ctx);
-  if (sel.inexia || (sel.added && action.type === 'pattern')) return remake(sel, action, ctx);
+  if (sel.inexia || action.type === 'pattern') return remake(sel, action, ctx);
   if (action.type === 'shorten' || action.type === 'reword') return retouchTexts(sel, REWRITE[action.type], ctx);
   if (action.type === 'instruct')
     return retouchTexts(sel, `Applique exactement la demande de l'utilisateur et laisse tel quel ce qu'elle ne vise pas : « ${action.text} ». Un texte inchangé est renvoyé à l'identique.`, ctx, true);

@@ -21,7 +21,7 @@ import { buildPresentation, BuildProgress, deleteSlides, existingSlides, goToSli
 import { croppedBase64, Photo, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
-import { actionLabel, actionRunning, ActionResult, manuallyEdited, PlanSlideUpdate, readSelectedSlide, readSlide, runSlideAction, scanManualEdits, SelectedSlide, selectedSlideId, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMention, SlideAction, slideTexts, stampedTexts, stampSlides, undoAction, watchSelection } from '../edit/slides';
+import { actionLabel, actionRunning, ActionResult, manuallyEdited, PlanSlideUpdate, readSelectedSlide, readSlide, runSlideAction, scanManualEdits, SelectedSlide, selectedSlideId, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMaterial, slideMention, SlideAction, slideTexts, stampedTexts, stampSlides, undoAction, watchSelection } from '../edit/slides';
 import { availablePatterns, PatternId } from '../planner/catalog';
 import { describeSlide, ignoreSlides, proposeLayout, readStructure, SlideDescription, structureSignature, StructureSync, syncStructure, tagSlides } from '../edit/structure';
 import { applySlideUpdate, planHasSlide, planImpact, EditLevel, EditReview, reviewManualEdit } from '../edit/impact';
@@ -40,6 +40,7 @@ export interface LayoutProposal {
   slideId: string;
   loading: boolean;
   pattern?: PatternId;
+  /** La diapositive porte un tableau ou un graphique : la seule mise à la charte reste possible */
   charter?: boolean;
   reason?: string;
   error?: string;
@@ -164,7 +165,7 @@ interface Store {
   undoStructure: () => void;
   proposal: LayoutProposal | null;
   proposeFor: (slideId: string) => void;
-  applyProposal: () => void;
+  applyProposal: (charterOnly?: boolean) => void;
   dismissProposal: () => void;
   isLocked: (planSlideId?: string) => boolean;
   setSlideLock: (planSlideId: string, locked: boolean) => void;
@@ -1151,27 +1152,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         const sl = await readSlide(slideId);
         if (!sl) throw new Error('diapositive introuvable');
-        if (sl.table || sl.chart) {
-          const what = sl.table && sl.chart ? 'un tableau et un graphique' : sl.table ? 'un tableau' : 'un graphique';
-          return setProposal({ slideId, loading: false, charter: true, reason: `La diapositive contient ${what} : mise à la charte, données inchangées.` });
-        }
-        const texts = await slideTexts(slideId);
-        if (!texts.length) throw new Error('aucun texte à mettre en forme sur cette diapositive');
+        const charter = sl.table || sl.chart;
+        const { texts, tooBig } = await slideMaterial(slideId);
+        // Un modèle n'aurait gardé qu'une partie des données
+        if (tooBig) return setProposal({ slideId, loading: false, charter, reason: `${tooBig} : trop de données pour un modèle, la diapositive est seulement mise à la charte.` });
+        if (!texts.length) throw new Error('aucun contenu à mettre en forme sur cette diapositive');
         const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts });
-        setProposal({ slideId, loading: false, pattern: p.pattern, reason: p.reason });
+        setProposal({ slideId, loading: false, charter, pattern: p.pattern, reason: p.reason });
       } catch (e) {
         setProposal({ slideId, loading: false, error: e instanceof Error ? e.message : String(e) });
       }
     },
     [template, settings]
   );
-  const applyProposal = useCallback(async () => {
+  const applyProposal = useCallback(async (charterOnly?: boolean) => {
     const p = proposal;
     if (!p || (!p.charter && !p.pattern)) return;
     setProposal(null);
     await goToSlide(p.slideId);
     const target = await readSlide(p.slideId).catch(() => undefined);
-    if (target) await slideAction(p.charter ? { type: 'charter' } : { type: 'pattern', pattern: p.pattern! }, target);
+    if (target) await slideAction(charterOnly || !p.pattern ? { type: 'charter' } : { type: 'pattern', pattern: p.pattern }, target);
   }, [proposal, slideAction]);
 
   const dismissStructure = useCallback(() => setStructureNotice(null), []);

@@ -113,7 +113,9 @@ export function normalise(s: AnySpec): AnySpec {
     case 'chart': {
       const categories = clip(s.spec.categories, 2, 12, () => '…');
       const series = clip(s.spec.series, 1, 3, () => ({ name: TODO, values: [] })).map((x) => ({ ...x, values: clip(x.values.map((v) => (Number.isFinite(v) ? v : 0)), categories.length, categories.length, () => 0) }));
-      return { ...s, spec: { ...s.spec, categories, series, highlights: s.spec.highlights.slice(0, 3) } };
+      // Unité inconnue : répétée sur chaque étiquette, la mention rendrait le graphique illisible
+      const unit = /compl[ée]ter/i.test(s.spec.unit) ? '' : s.spec.unit;
+      return { ...s, spec: { ...s.spec, unit, categories, series, highlights: s.spec.highlights.slice(0, 3) } };
     }
     case 'gantt': {
       const periods = clip(s.spec.periods, 2, 12, () => '…');

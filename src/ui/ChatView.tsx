@@ -142,7 +142,7 @@ export default function ChatView() {
         </div>
       )}
       {pinned && (
-        <div className="max-h-[45%] min-h-24 overflow-y-auto border-t border-ink-100 px-3 py-2 dark:border-ink-800">
+        <div className="max-h-[45%] min-h-12 overflow-y-auto border-t border-ink-100 px-3 pb-1 pt-2 dark:border-ink-800">
           <MessageItem key={pinned.id} message={pinned} isLast={pinned === last} />
         </div>
       )}

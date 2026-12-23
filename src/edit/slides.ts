@@ -345,6 +345,36 @@ async function rewriteSpec(spec: AnySpec, how: 'shorten' | 'reword', ctx: Action
   return normalise({ pattern: spec.pattern, spec: out } as AnySpec);
 }
 
+/** Titre posé faute de mieux à l'ajout d'une diapositive : à remplacer. */
+const noTitle = (t: string) => !t.trim() || t.trim() === 'Diapositive ajoutée';
+
+/**
+ * Titre et sous-titre d'une diapositive mise au modèle : ceux écrits sur la diapositive, sinon ceux
+ * du plan, sinon tirés de son contenu.
+ */
+async function withHeadings(sel: SelectedSlide, meta: SlideMeta, proposed: string | undefined, ctx: ActionContext): Promise<SlideMeta> {
+  // Numéro de partie, conservé devant le nouveau titre
+  const number = meta.heading.match(/^\d{1,2}\s*[—–-]\s*/)?.[0] ?? '';
+  const own = sel.inexia ? '' : sel.title.replace(/^\d{1,2}\s*[—–-]\s*/, '');
+  let title = [own, meta.title, proposed ?? ''].find((t) => !noTitle(t)) ?? '';
+  let message = (!sel.inexia && sel.message.trim()) || meta.message.trim();
+  if (!title || !message) {
+    const texts = sel.inexia ? [meta.content, sel.spec ? specText(sel.spec) : ''] : (await slideMaterial(sel.id)).texts;
+    const head = await new LLMClient(ctx.settings).structured(
+      [
+        { role: 'system', content: 'Tu donnes à une diapositive In Extenso son titre et son sous-titre, en français, sans rien inventer. title : 2 à 6 mots. message : la phrase à retenir, 20 mots au plus.' },
+        { role: 'user', content: `Titre : ${title || '(aucun)'}\nContenu :\n${texts.join('\n').slice(0, 4000)}` },
+      ],
+      z.object({ title: z.string(), message: z.string() }),
+      'titre_et_sous_titre',
+      { signal: ctx.signal, onProgress: ctx.onProgress }
+    );
+    title ||= head.title;
+    message ||= head.message;
+  }
+  return { ...meta, title, message, heading: meta.heading.includes(title) ? meta.heading : `${number}${title}` };
+}
+
 /** Refait une diapositive InexIA (même place, mêmes étiquettes de série). */
 async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContext): Promise<ActionResult> {
   let meta = sel.meta ?? { title: sel.title.replace(/^\d{1,2}\s*[—–-]\s*/, ''), message: sel.message, content: '', heading: sel.title, accent: ctx.profile.palette.accents[0]?.hex ?? '#C00000' };
@@ -356,7 +386,8 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
     const planned = buildDeck(ctx.plan, ctx.profile).items.find((i) => i.kind === 'content' && i.slide.id === sel.planSlideId);
     if (planned?.kind === 'content') meta = { title: planned.slide.title, message: planned.slide.message, content: planned.slide.content, heading: planned.title, accent: planned.accent };
   }
-  if (!meta.title && action.type === 'pattern' && action.title) meta = { ...meta, title: action.title, heading: action.title };
+  // Une diapositive mise au modèle a toujours un titre et un sous-titre (reportés dans le plan)
+  if (action.type === 'pattern') meta = await withHeadings(sel, meta, action.title, ctx);
   // Le contenu actuel sert de matière : un changement de modèle ou une nouvelle rédaction garde le sujet
   const current = sel.spec ? specText(sel.spec).replace(/\n/g, ' ; ') : !sel.inexia ? (await slideMaterial(sel.id)).texts.join('\n') : '';
   const data = sel.table || sel.chart ? ' Les valeurs sont recopiées exactement, sans ligne oubliée ; des colonnes peuvent être réunies.' : '';

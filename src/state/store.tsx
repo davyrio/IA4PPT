@@ -178,7 +178,7 @@ interface Store {
   proposeFor: (slideId: string) => void;
   applyProposal: (charterOnly?: boolean) => void;
   closed: ClosedMessages | null;
-  closeMessages: () => void;
+  closeMessages: (keep?: string) => void;
   reopenMessages: () => void;
   /** Accepte le changement de structure en attente */
   applyStructure: () => void;
@@ -1042,7 +1042,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const next = awaiting ? m.plan : applySlideUpdate(m.plan, update);
             return { plan: lock ? setLocked(next, cur.id, true) : next };
           });
-        putManual({ ...base, hostId: now.id, planBefore: now.plan, update, planChanged, awaiting, level: review?.level, summary: review?.summary, review, error });
+        const done: ManualEdit = { ...base, hostId: now.id, planBefore: now.plan, update, planChanged, awaiting, level: review?.level, summary: review?.summary, review, error };
+        if (settingsRef.current.autoApply && !force && !error) {
+          dropManual(slideId);
+          setClosed((c) => ({ ...c, manual: [done] }));
+        } else putManual(done);
       } finally {
         reviewing_.current.delete(slideId);
       }
@@ -1130,7 +1134,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!result) return;
       for (const s of result.undescribed) {
         const texts = await slideTexts(s.id).catch(() => [] as string[]);
-        const fallback: SlideDescription = { title: s.title || 'Diapositive ajoutée', message: '', content: texts.join(' ; ') || s.objects.join(', '), pattern: patterns[0].id };
+        const fallback: SlideDescription = { title: s.title || texts[0]?.split('\n')[0].slice(0, 60) || 'Diapositive ajoutée', message: '', content: texts.join(' ; ') || s.objects.join(', '), pattern: patterns[0].id };
         const d = texts.length ? await describeSlide({ settings: settingsRef.current, patterns, title: s.title, texts, objects: s.objects }).catch(() => fallback) : fallback;
         described.current.set(s.id, { ...d, title: d.title || fallback.title });
       }
@@ -1155,11 +1159,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       await tagSlides(taggings);
       await stampSlides(added.filter((a) => !a.divider).map((a) => a.slideId));
       setConversation((c) => ({ ...c, structure: tokens, messages: changed ? c.messages.map((m) => (m.id === now.id ? { ...m, plan } : m)) : c.messages }));
-      if (changed)
+      if (changed && auto) {
+        // Appliqué sans demander : pas d'avis affiché, il reste dans « Dernier message »
+        setStructureNotice(null);
+        setClosed((c) => ({ ...c, structure: { hostId: now.id, planBefore: now.plan!, added: added.map((x) => ({ ...x, plain: false })), moved, removed } }));
+      } else if (changed)
         setStructureNotice((n) => ({
           hostId: now.id,
           planBefore: n?.hostId === now.id && !n.pending ? n.planBefore : now.plan!,
-          added: [...(n && !n.pending ? n.added : []), ...(auto ? added.map((x) => ({ ...x, plain: false })) : added)],
+          added: [...(n && !n.pending ? n.added : []), ...added],
           moved: [...new Set([...(n && !n.pending ? n.moved : []), ...moved])],
           removed: [...(n && !n.pending ? n.removed : []), ...removed],
         }));
@@ -1240,6 +1248,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts });
           await slideAction({ type: 'pattern', pattern: p.pattern, title: p.title }, sl);
         }
+        // Réussi : rangé dans « Dernier message » ; un échec reste affiché
+        setSlideTask((t) => {
+          if (!t || t.running || t.error) return t;
+          setClosed((c) => ({ ...c, task: t }));
+          return null;
+        });
       } catch (e) {
         console.warn('Mise en forme automatique impossible', e);
       } finally {
@@ -1257,8 +1271,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setClosed({ structure: structureNotice });
     setStructureNotice(null);
   }, [structureNotice]);
-  const closeMessages = useCallback(() => {
-    const task = slideTask && !slideTask.running ? slideTask : undefined;
+  const closeMessages = useCallback((keep?: string) => {
+    // `keep` : diapositive affichée, dont le résultat reste (un changement de diapositive n'est pas un clic)
+    const task = slideTask && !slideTask.running && (!keep || (slideTask.slideId && slideTask.slideId !== keep)) ? slideTask : undefined;
     const manual = manualEdits.filter((e) => !e.pending);
     if (proposal && !proposal.loading) setProposal(null);
     if (!task && !structureNotice && !manual.length) return;

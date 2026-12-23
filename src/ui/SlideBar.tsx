@@ -55,9 +55,9 @@ export default function SlideBar() {
     };
   }, [picking]);
   // Résultats et avis ignorés : fermés au clic ailleurs, dans le volet ou dans PowerPoint
-  const close = useRef(() => {});
+  const close = useRef<(keep?: string) => void>(() => {});
   // Pendant la confirmation, le clic dans la fenêtre ne referme rien
-  close.current = () => !autoAsk && closeMessages();
+  close.current = (keep) => !autoAsk && closeMessages(keep);
   useEffect(() => {
     const outside = (e: MouseEvent) => !box.current?.contains(e.target as Node) && close.current();
     // Clic sur la diapositive : le volet n'en sait que la perte du focus
@@ -69,13 +69,13 @@ export default function SlideBar() {
       window.removeEventListener('blur', blur);
     };
   }, []);
-  // Diapositive quittée : son résultat n'a plus lieu d'être affiché
+  // Changer de diapositive referme aussi les messages : le volet ne voit pas les clics dans PowerPoint
   const shown = useRef<string>();
   useEffect(() => {
     if (!selected) return;
     const left = shown.current;
     shown.current = selected.id;
-    if (left && left !== selected.id && slideTask && !slideTask.running && slideTask.slideId === left) dismissSlideTask();
+    if (left && left !== selected.id) close.current(selected.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id]);
   if (!configured || template.status !== 'ready' || template.source !== 'document') return null;

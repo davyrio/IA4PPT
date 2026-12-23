@@ -286,6 +286,11 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
               <Zap className="h-3 w-3" /> Direct
             </button>
           )}
+          {settings.autoApply && (
+            <button className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] text-violet-700 hover:bg-violet-100 dark:bg-violet-500/10 dark:text-violet-300" onClick={() => toggle('autoApply')} title="Application automatique activée : plan et mises en forme sans demander l'accord (cliquer pour désactiver)">
+              <Wand2 className="h-3 w-3" /> Auto
+            </button>
+          )}
           <ModelPicker />
           {busy ? (
             <button onClick={stop} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-900 text-white dark:bg-ink-100 dark:text-ink-900" title="Arrêter">

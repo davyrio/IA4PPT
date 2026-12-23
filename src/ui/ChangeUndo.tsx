@@ -12,18 +12,19 @@ export default function ChangeUndo({ id, messageId }: { id?: string; messageId: 
   const open = set.entries.filter((e) => e.state === 'done').length;
   const kept = set.entries.some((e) => e.state === 'kept');
   const several = set.entries.length > 1;
+  const verb = set.entries.every((e) => e.undo.added) ? 'ajoutée' : 'modifiée';
   return (
     <div className="mt-2 rounded-lg border border-ink-200 bg-ink-50/60 px-2.5 py-2 text-[11.5px] dark:border-ink-700 dark:bg-ink-800/40">
       <div className="flex items-center gap-2">
         <span className="flex-1 text-ink-600 dark:text-ink-300">
-          {open ? (several ? `${set.entries.length} diapositives modifiées${set.hostId ? ', plan mis à jour' : ''}` : `Diapositive modifiée${set.hostId ? ', plan mis à jour' : ''}`) : kept ? 'Modification annulée en partie' : 'Modification annulée'}
+          {open ? (several ? `${set.entries.length} diapositives ${verb}s${set.hostId ? ', plan mis à jour' : ''}` : `Diapositive ${verb}${set.hostId ? ', plan mis à jour' : ''}`) : verb === 'ajoutée' ? (kept ? 'Ajout annulé en partie' : 'Ajout annulé') : kept ? 'Modification annulée en partie' : 'Modification annulée'}
         </span>
         {open > 0 && (
           <button
             className="inline-flex items-center gap-1 rounded-md border border-ink-200 bg-white px-2 py-0.5 font-medium text-ink-700 hover:bg-ink-100 disabled:opacity-50 dark:border-ink-600 dark:bg-ink-900 dark:text-ink-200"
             onClick={() => undoChange(set.id)}
             disabled={busy || set.running}
-            title={several ? 'Rétablit toutes ces diapositives et le plan d\'avant' : 'Rétablit la diapositive et le plan d\'avant'}
+            title={verb === 'ajoutée' ? 'Retire ce qui vient d\'être ajouté' : several ? 'Rétablit toutes ces diapositives et le plan d\'avant' : 'Rétablit la diapositive et le plan d\'avant'}
           >
             {set.running ? <Loader2 className="h-3 w-3 animate-spin" /> : <Undo2 className="h-3 w-3" />} {several ? 'Tout annuler' : 'Annuler'}
           </button>

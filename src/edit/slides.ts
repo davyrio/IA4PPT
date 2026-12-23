@@ -9,7 +9,7 @@ import { PlanDoc, PlanSlide } from '../planner/plan';
 import { buildDeck, contentItem } from '../render/deck';
 import { writeSlideContent } from '../render/content';
 import { AnySpec, LONG_TABLE_ROWS, normalise, SPEC_GUIDES, SPEC_SCHEMAS } from '../render/specs';
-import { renderItem, SlideMeta, specText } from '../render/build';
+import { renderItem, RenderedSlide, SlideMeta, specText } from '../render/build';
 import { mix, reserve } from '../render/compose';
 import { chartData, charterChartXml } from './chartStyle';
 import { loadVisuals, patchSlide, pickVisual, takeawayOf, Visual, visualsFor } from '../render/visuals';
@@ -243,6 +243,8 @@ export interface SlideUndo {
   base64: string;
   index: number;
   source?: boolean;
+  /** Diapositive ajoutée : l'annuler la supprime */
+  added?: boolean;
 }
 
 export interface ActionResult {
@@ -265,8 +267,15 @@ export async function snapshot(slideId: string): Promise<string> {
   });
 }
 
-/** Annule une action : remet la diapositive d'origine à sa place et supprime la nouvelle. */
+/** Annule une action : remet la diapositive d'origine à sa place et supprime la nouvelle (« » : simple ajout retiré). */
 export async function undoAction(currentId: string, undo: SlideUndo): Promise<string> {
+  if (undo.added) {
+    await PowerPoint.run(async (ctx) => {
+      ctx.presentation.slides.getItem(currentId).delete();
+      await ctx.sync();
+    });
+    return '';
+  }
   return PowerPoint.run(async (ctx) => {
     const slides = ctx.presentation.slides.load('items/id');
     await ctx.sync();
@@ -293,7 +302,7 @@ function soloPlan(slide: PlanSlide): PlanDoc {
 }
 
 /** Texte du pied de page de la diapositive (repris sur la nouvelle). */
-async function footerOf(slideId: string): Promise<string> {
+export async function footerOf(slideId: string): Promise<string> {
   try {
     return await PowerPoint.run(async (ctx) => {
       const shapes = ctx.presentation.slides.getItem(slideId).shapes.load('items/type');
@@ -394,6 +403,24 @@ async function withHeadings(sel: SelectedSlide, meta: SlideMeta, proposed: strin
   return { ...meta, title, message, heading: meta.heading.includes(title) ? meta.heading : `${number}${title}` };
 }
 
+/** Photos des modèles à image, si une banque d'images est configurée ; sinon la zone reste vide. */
+export async function fillPhotos(r: RenderedSlide, spec: AnySpec, title: string, settings: LLMSettings): Promise<void> {
+  if (!r.images.length || !hasImageKeys(settings)) return;
+  const queries = spec.pattern === 'gallery' ? spec.spec.items.map((x) => x.imageQuery) : spec.pattern === 'imageText' ? [spec.spec.imageQuery] : [];
+  for (const [i, z] of r.images.entries()) {
+    const query = (queries[i] ?? queries[0] ?? title).trim();
+    try {
+      const found = await searchPhotos(query, settings, { perPage: 4, orientation: orientationOf(z.ratio, 1) });
+      if (found[0]) {
+        await placePhoto({ ...z, slideId: r.slideId, query }, await croppedBase64(found[0], z.ratio), found[0]);
+        trackUse(found[0], settings);
+      }
+    } catch {
+      // zone laissée vide : l'utilisateur peut y mettre une image
+    }
+  }
+}
+
 /** Refait une diapositive InexIA (même place, mêmes étiquettes de série). */
 async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContext): Promise<ActionResult> {
   let meta = sel.meta ?? { title: sel.title.replace(/^\d{1,2}\s*[—–-]\s*/, ''), message: sel.message, content: '', heading: sel.title, accent: ctx.profile.palette.accents[0]?.hex ?? '#C00000' };
@@ -479,21 +506,7 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
 
   // Image d'origine, sinon (modèles à photo) nouvelle recherche
   if (ctx.picture && r.images[0]) await placeOwnImage(r.slideId, r.images[0].shapeId, ctx.picture);
-  else if (r.images.length && hasImageKeys(ctx.settings)) {
-    const queries = spec.pattern === 'gallery' ? spec.spec.items.map((x) => x.imageQuery) : spec.pattern === 'imageText' ? [spec.spec.imageQuery] : [];
-    for (const [i, z] of r.images.entries()) {
-      const query = (queries[i] ?? queries[0] ?? meta.title).trim();
-      try {
-        const found = await searchPhotos(query, ctx.settings, { perPage: 4, orientation: orientationOf(z.ratio, 1) });
-        if (found[0]) {
-          await placePhoto({ ...z, slideId: r.slideId, query }, await croppedBase64(found[0], z.ratio), found[0]);
-          trackUse(found[0], ctx.settings);
-        }
-      } catch {
-        // zone laissée vide : l'utilisateur peut y mettre une image
-      }
-    }
-  }
+  else await fillPhotos(r, spec, meta.title, ctx.settings);
   const updated: PlanSlideUpdate | undefined = sel.planSlideId
     ? {
         planSlideId: sel.planSlideId,

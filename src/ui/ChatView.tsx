@@ -101,9 +101,9 @@ export default function ChatView() {
     return () => observer.disconnect();
   }, [empty]);
 
-  // Raccourci : préparer le plan sans attendre que l'assistant le propose
+  // Raccourci (pas après un simple ajout ou une modification) : préparer le plan sans attendre que l'assistant le propose
   const hasPlan = messages.some((m) => m.plan);
-  const canPlan = configured && !busy && messages.some((m) => m.role === 'user') && last?.kind !== 'plan';
+  const canPlan = configured && !busy && messages.some((m) => m.role === 'user') && last?.kind !== 'plan' && (hasPlan || !last?.change);
   // `selected` n'existe que dans PowerPoint
   const canReview = configured && !busy && !!selected;
 

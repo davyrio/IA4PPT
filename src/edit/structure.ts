@@ -385,6 +385,14 @@ export function syncStructure(opts: {
   return out;
 }
 
+/** Plan complété d'une diapositive posée après les `before` premières de la présentation. */
+export function planWithAdded(plan: PlanDoc, slide: PlanSlide, slides: DocSlide[], before: number): PlanDoc {
+  const next: PlanDoc = structuredClone(plan);
+  const tokens = slides.slice(0, before).flatMap((s) => (s.kind === 'section' && s.sectionId ? [`s:${s.sectionId}`] : content(s) && s.planSlideId ? [`c:${s.planSlideId}`] : []));
+  place(next, slide, [...tokens, `c:${slide.id}`]);
+  return next;
+}
+
 export async function tagSlides(taggings: SlideTagging[]): Promise<void> {
   if (!taggings.length) return;
   await PowerPoint.run(async (ctx) => {

@@ -628,3 +628,9 @@ Un Skill est une méthode réutilisable (consignes, fichiers attendus, trame cib
 - **Reprise** (`src/edit/convert.ts`) : lecture complète, plan de toute la présentation, réécriture sur place (contenus rédigés trois à la fois). Rien ne se perd : lignes et chiffres absents détectés par le code, second essai, puis texte d'origine dans les commentaires ; commentaires du présentateur et liens conservés (`src/edit/notes.ts`) ; image principale reposée entière. SmartArt, vidéos, objets liés, plusieurs images : diapositive gardée dans sa forme.
 - **Sélection multiple** (`src/ui/MultiBar.tsx`) : actions appliquées aux diapositives concernées, les autres boutons sont grisés ; « @diapo2,4-6 … » dans la conversation.
 - **Autre masque** (`src/office/charter.ts`, `server/charter.ts`) : le serveur garde le masque In Extenso seul (`server-data/library/charte.pptx`, tiré d'un import de l'administration, sans son contenu). Le volet insère sa diapositive vide avec la mise en forme d'origine : le masque et ses dispositions entrent dans le document, les diapositives sont reprises, puis la diapositive vide est retirée. Les diapositives gardées dans leur forme (SmartArt…) passent aussi sur ce masque. Tout annuler rend le masque d'origine.
+
+## 10. Ajout et modification sans plan (fait)
+
+- L'assistant reçoit la liste des diapositives ouvertes et choisit une action (`src/prompts/system.ts`) : plan (présentation complète, plus de 5 diapositives, ou plan demandé), ajout de 1 à 5 diapositives, modification d'une ou plusieurs diapositives sans écrire « @diapo ».
+- **Ajout** (`src/edit/add.ts`) : rédigé et posé après la diapositive affichée ou à l'endroit demandé, sans couverture ni plan, annulable. Si les diapositives viennent d'un plan, il est complété (et non refait) ; l'annulation l'en retire.
+- « Recréer » remplace aussi les diapositives refaites ou ajoutées depuis dans la même série.

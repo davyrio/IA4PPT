@@ -13,7 +13,11 @@ import { finalize } from '../template/classify';
 import { saveProfile } from '../template/cache';
 import { reviewProfile } from '../template/review';
 import { RoleId, TemplateProfile } from '../template/profile';
-import { PLAN_MARKER, systemPrompt } from '../prompts/system';
+import { ChatAction, OpenDeck, readAnswer, systemPrompt } from '../prompts/system';
+import { additionPlan, insertAddition, outlineAdditions } from '../edit/add';
+import { writeSlideContent } from '../render/content';
+import { buildDeck } from '../render/deck';
+import { hasTodo } from '../render/compose';
 import { generatePlan } from '../planner/generate';
 import { PlanDoc, planToText, planSlideOf, setLocked } from '../planner/plan';
 import { transcriptOf } from '../planner/generate';
@@ -21,9 +25,9 @@ import { buildPresentation, BuildProgress, deleteSlides, existingSlides, goToSli
 import { croppedBase64, Photo, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
-import { actionLabel, actionRunning, ActionResult, manuallyEdited, PlanSlideUpdate, readSelectedSlide, readSlide, runSlideAction, scanManualEdits, SelectedSlide, selectedSlideIds, selectSlides, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMaterial, slideMention, slideObjects, SlideAction, slideTexts, SlideUndo, stampedTexts, stampSlides, undoAction, watchSelection } from '../edit/slides';
+import { actionLabel, actionRunning, ActionResult, footerOf, manuallyEdited, PlanSlideUpdate, readSelectedSlide, readSlide, runSlideAction, scanManualEdits, SelectedSlide, selectedSlideIds, selectSlides, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMaterial, slideMention, slideObjects, SlideAction, slideTexts, slideTitles, SlideUndo, stampedTexts, stampSlides, undoAction, watchSelection } from '../edit/slides';
 import { availablePatterns, PatternId } from '../planner/catalog';
-import { describeSlide, ignoreSlides, proposeLayout, readStructure, SlideDescription, structureSignature, StructureSync, syncStructure, tagSlides } from '../edit/structure';
+import { describeSlide, DocSlide, ignoreSlides, planWithAdded, proposeLayout, readStructure, SlideDescription, structureSignature, StructureSync, syncStructure, tagSlides } from '../edit/structure';
 import { applySlideUpdate, planHasSlide, planImpact, EditLevel, EditReview, reviewManualEdit } from '../edit/impact';
 import { checkPresentation, FIXABLE, fixFonts } from '../edit/check';
 import { checkLayout, LayoutIssue } from '../edit/layout';
@@ -339,6 +343,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [building, setBuilding] = useState<Store['building']>(null);
   /** Création directe : plan à créer dès qu'il est prêt */
   const [pendingBuild, setPendingBuild] = useState<string | null>(null);
+  /** Ajout ou modification décidés par l'assistant, lancés une fois sa réponse terminée */
+  const [pendingAction, setPendingAction] = useState<Exclude<ChatAction, { type: 'plan' }> | null>(null);
   const [selected, setSelected] = useState<SelectedSlide | null>(null);
   const [budget, setBudget] = useState<Budget | null | undefined>(undefined);
   const [serverConfig, setServerConfig] = useState<ServerConfig | null | undefined>(undefined);
@@ -396,8 +402,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
   const [slideTask, setSlideTask] = useState<SlideTask | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const batchEditRef = useRef<((indexes: number[], request: string, content: string) => Promise<void>) | null>(null);
-  const slideEditRef = useRef<((index: number, request: string, content: string) => Promise<void>) | null>(null);
+  const batchEditRef = useRef<((indexes: number[], request: string, content?: string) => Promise<void>) | null>(null);
+  const slideEditRef = useRef<((index: number, request: string, content?: string) => Promise<void>) | null>(null);
 
   const refreshTemplate = useCallback((reanalyse = false) => {
     setTemplate({ status: 'loading' });
@@ -567,11 +573,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const uses: ToolUse[] = [];
       const setUses = () => patchMessage(answer.id, { tools: uses.slice() });
 
-      const system = systemPrompt(template) + (kit?.prompt ? `\n\n${kit.prompt}` : '');
+      // Diapositives du document : l'assistant sait où ajouter et quoi modifier
+      let open: OpenDeck | undefined;
+      if (template.status === 'ready' && template.source === 'document') open = await Promise.all([slideTitles(), readSelectedSlide().catch(() => undefined)]).then(([slides, sel]) => ({ slides, selected: sel?.index })).catch(() => ({ slides: [] }));
+
+      const system = systemPrompt(template, open) + (kit?.prompt ? `\n\n${kit.prompt}` : '');
       const messages: ChatMessage[] = [{ role: 'system', content: system }, ...toChatMessages(history)];
 
       let full = '';
-      let wantsPlan = false;
+      let action: ChatAction | undefined;
       let thought = '';
       try {
         await client.stream(
@@ -579,7 +589,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           (delta) => {
             full += delta;
             // Le marqueur n'est jamais affiché, même pendant la diffusion
-            patchMessage(answer.id, { content: full.replace(PLAN_MARKER, '').replace(/\[\[?P?L?A?N?\]?$/, '') });
+            patchMessage(answer.id, { content: readAnswer(full).text });
           },
           {
             signal: controller.signal,
@@ -610,15 +620,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               : {}),
           }
         );
-        wantsPlan = !controller.signal.aborted && full.includes(PLAN_MARKER);
-        patchMessage(answer.id, { content: full.replace(PLAN_MARKER, '').trim(), status: controller.signal.aborted ? 'stopped' : 'done', searching: false, thinking: undefined });
+        if (!controller.signal.aborted) action = readAnswer(full).action;
+        patchMessage(answer.id, { content: readAnswer(full).text, status: controller.signal.aborted ? 'stopped' : 'done', searching: false, thinking: undefined });
       } catch (e) {
         patchMessage(answer.id, { status: 'error', searching: false, thinking: undefined, error: e instanceof Error ? e.message : String(e) });
       } finally {
         abortRef.current = null;
         setBusy(false);
       }
-      if (wantsPlan) await runPlan([...history, { ...answer, content: full.replace(PLAN_MARKER, '').trim(), status: 'done' }]);
+      if (action?.type === 'plan') await runPlan([...history, { ...answer, content: readAnswer(full).text, status: 'done' }]);
+      else if (action && open) setPendingAction(action);
     },
     [settings, template, runPlan, connectors, markLoggedOut]
   );
@@ -687,7 +698,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     async (messageId: string, mode: 'replace' | 'append' = 'replace') => {
       const msg = conversation.messages.find((m) => m.id === messageId);
       if (!msg?.plan || busy || buildBlocker || template.status !== 'ready') return;
-      const replace = mode === 'replace' ? msg.built?.slideIds ?? [] : [];
+      let replace = mode === 'replace' ? msg.built?.slideIds ?? [] : [];
       const controller = new AbortController();
       abortRef.current = controller;
       setBusy(true);
@@ -695,6 +706,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const at = new Date().toISOString();
       setBuilding({ messageId, progress: { phase: 'writing', built: 0, total: 0, written: 0, toWrite: 0 } });
       try {
+        // Diapositives refaites ou ajoutées depuis : même série, elles sont remplacées aussi
+        if (replace.length) {
+          const all = await readStructure();
+          const series = new Set(all.filter((s) => replace.includes(s.id) && s.buildId).map((s) => s.buildId));
+          replace = [...new Set([...replace, ...all.filter((s) => s.kind === 'content' && series.has(s.buildId) && planSlideOf(plan, s.planSlideId)).map((s) => s.id)])];
+        }
         const r = await buildPresentation({
           plan,
           profile: template.profile,
@@ -996,10 +1013,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const editSlideFromChat = useCallback(
-    async (index: number, request: string, content: string) => {
+    async (index: number, request: string, content?: string) => {
       const note = (text: string, error?: boolean): Message => ({ id: newId(), role: 'assistant', content: error ? '' : text, error: error ? text : undefined, createdAt: new Date().toISOString(), status: error ? 'error' : 'done' });
-      const userMsg: Message = { id: newId(), role: 'user', content, createdAt: new Date().toISOString(), status: 'done' };
-      const add = (...m: Message[]) => setConversation((c) => ({ ...c, messages: [...c.messages, ...m] }));
+      const userMsg: Message = { id: newId(), role: 'user', content: content ?? '', createdAt: new Date().toISOString(), status: 'done' };
+      // Sans `content` : la demande est déjà dans la conversation
+      const add = (...m: Message[]) => setConversation((c) => ({ ...c, messages: [...c.messages, ...m.filter((x) => x !== userMsg || content !== undefined)] }));
       if (!inDocument) return add(userMsg, note('La modification d\'une diapositive se fait dans PowerPoint, avec la présentation ouverte.', true));
       if (!request) return add(userMsg, note(`Que faut-il changer sur la diapositive ${index} ? Écrivez la demande après la mention, par exemple « @diapo${index} ajoute un chiffre sur le coût ».`, true));
       const target = await selectSlideAt(index).catch(() => undefined);
@@ -1587,9 +1605,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             continue;
           }
           const restored = await undoAction(e.slideId, e.undo);
-          await stampSlides([restored]);
+          if (restored) await stampSlides([restored]);
           patchEntry(i, { state: 'undone', slideId: restored, note: undefined });
           undone++;
+          // Diapositive ajoutée : elle quitte aussi le plan
+          if (e.undo.added && set.hostId)
+            setConversation((c) => ({ ...c, structure: undefined, messages: c.messages.map((m) => (m.id === set.hostId && m.plan ? { ...m, plan: { ...m.plan, sections: m.plan.sections.map((s) => ({ ...s, slides: s.slides.filter((x) => x.id !== e.planSlideId) })) } } : m)) }));
           // Plan : la diapositive reprend son état d'avant la modification
           const before = e.planSlideId && set.planBefore?.sections.flatMap((s) => s.slides).find((x) => x.id === e.planSlideId);
           if (before && set.hostId)
@@ -1603,10 +1624,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setBusy(false);
       // Retour sur la diapositive demandée (rétablie ou non)
       const first = changesRef.current[id].entries[0];
-      if (first) await goToSlide(first.slideId).catch(() => false);
+      if (first?.slideId) await goToSlide(first.slideId).catch(() => false);
+      const adding = !!first?.undo.added;
       setSlideTask({
         running: false,
-        label: undone ? `${undone > 1 ? `${undone} diapositives rétablies` : 'Diapositive d\'origine rétablie'}${set.hostId ? ', plan rétabli' : ''}` : 'Rien n\'a été annulé',
+        label: undone && adding ? `${undone > 1 ? `${undone} diapositives ajoutées retirées` : 'Diapositive ajoutée retirée'}${set.hostId ? ', plan rétabli' : ''}` : undone ? `${undone > 1 ? `${undone} diapositives rétablies` : 'Diapositive d\'origine rétablie'}${set.hostId ? ', plan rétabli' : ''}` : 'Rien n\'a été annulé',
         note: kept ? `${kept} diapositive${kept > 1 ? 's' : ''} laissée${kept > 1 ? 's' : ''} telle${kept > 1 ? 's' : ''} quelle${kept > 1 ? 's' : ''} (retouchée${kept > 1 ? 's' : ''} ou supprimée${kept > 1 ? 's' : ''} depuis).` : undefined,
       });
       refreshSelection();
@@ -1616,6 +1638,133 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     slideEditRef.current = editSlideFromChat;
   }, [editSlideFromChat]);
+
+  /** Ajoute les diapositives demandées dans la conversation, à leur place et sans plan (un plan existant est complété). */
+  const addSlides = useCallback(async () => {
+    if (busy || !configured || !profile || !inDocument) return;
+    const id = newId();
+    const history = conversation.messages;
+    const uses: ToolUse[] = [];
+    const say = (content: string) => patchMessage(id, { content, ...(uses.length ? { tools: uses.slice() } : {}) });
+    setConversation((c) => ({ ...c, messages: [...c.messages, { id, role: 'assistant', content: 'Préparation…', createdAt: new Date().toISOString(), status: 'streaming', model: settings.model }] }));
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const { signal } = controller;
+    setBusy(true);
+    slideTaskRef.current = true;
+    const think = (p: LLMProgress) => {
+      const t = lastThought(p.thinking);
+      if (t) patchMessage(id, { thinking: t });
+    };
+    const change = newId();
+    const placed: { index: number; title: string; todo: boolean }[] = [];
+    const failures: string[] = [];
+    try {
+      const [slides, titles, sel] = await Promise.all([readStructure(), slideTitles(), readSelectedSlide().catch(() => undefined)]);
+      const texts = await Promise.all(slides.slice(0, 40).map((s) => slideTexts(s.id).catch(() => [] as string[])));
+      const KIND: Record<string, string> = { cover: 'couverture', agenda: 'sommaire', section: 'intercalaire', closing: 'clôture' };
+      const attachments = conversationAttachments(history);
+      const o = await outlineAdditions({
+        settings,
+        profile,
+        transcript: transcriptOf(history),
+        deck: slides.map((s, i) => ({ index: s.index, title: titles[i]?.title ?? s.title, kind: KIND[s.kind ?? structuralRole(s, profile) ?? ''], text: (texts[i] ?? []).join(' ; ').replace(/\s+/g, ' ').slice(0, 500) })),
+        selected: sel?.index,
+        attachments,
+        signal,
+        onProgress: think,
+      });
+
+      // Plan des diapositives présentes, s'il y en a un : il est complété, pas refait
+      const ids = new Set(slides.map((s) => s.planSlideId).filter(Boolean));
+      const host = [...history].reverse().find((m) => m.plan?.sections.some((s) => s.slides.some((x) => ids.has(x.id))));
+      let full = host?.plan;
+      if (full) o.slides.forEach((s, k) => (full = planWithAdded(full!, s, [...slides.slice(0, o.after), ...o.slides.slice(0, k).map((x) => ({ kind: 'content', planSlideId: x.id }) as DocSlide)], o.after + k)));
+      const near = slides[o.after - 1] ?? slides[0];
+      const nearSlide = near && (await readSlide(near.id).catch(() => undefined));
+      const buildId = host && (near?.buildId ?? slides.find((s) => s.planSlideId && planSlideOf(host.plan, s.planSlideId))?.buildId);
+      let footer = '';
+      for (const s of [near, slides[o.after], ...slides.slice(1, 4)]) if (s && !footer) footer = await footerOf(s.id);
+      const planned = full && buildDeck(full, profile).items;
+      const context = full ?? additionPlan(titles[0]?.title || 'Présentation', o.slides);
+
+      const n = o.slides.length;
+      say(n > 1 ? `Rédaction de ${n} diapositives…` : `Rédaction de « ${o.slides[0].title} »…`);
+      const tools = await slideTools(uses, signal, (u) => say(`${u.connectorName} : ${u.title}…`));
+      const drafts = o.slides.map((slide) => writeSlideContent({ settings, plan: context, slide, brief: transcriptOf(history).slice(-12000), attachments, signal, tools, onProgress: think }).then((spec) => ({ spec }), (error) => ({ error })));
+      putChange(change, () => ({ id: change, hostId: host?.id, planBefore: host?.plan, entries: [] }));
+      let plan = host?.plan;
+      let around = slides.slice(0, o.after);
+      for (const [k, slide] of o.slides.entries()) {
+        const d = await drafts[k];
+        if (signal.aborted) break;
+        if (n > 1) say(`Mise en page ${k + 1}/${n} : « ${slide.title} »…`);
+        try {
+          if ('error' in d) throw d.error;
+          const item = planned?.find((i) => i.kind === 'content' && i.slide.id === slide.id);
+          const at = o.after + placed.length;
+          const slideId = await insertAddition({
+            slide,
+            spec: d.spec,
+            heading: item?.kind === 'content' ? item.title : slide.title,
+            accent: (item?.kind === 'content' && item.accent) || nearSlide?.meta?.accent || profile.palette.accents[0]?.hex || '#C00000',
+            footer: footer || full?.title || '',
+            buildId,
+            at,
+            turn: k,
+            profile,
+            settings,
+          });
+          await stampSlides([slideId]);
+          await addEntry(change, { slideId, undo: { base64: '', index: at + 1, added: true }, updated: { planSlideId: slide.id, title: slide.title, message: slide.message, pattern: slide.pattern, content: slide.content, before: { title: '', message: '', content: '' } } }, slide.title);
+          placed.push({ index: at + 1, title: slide.title, todo: hasTodo(d.spec) });
+          if (plan && host) {
+            plan = planWithAdded(plan, slide, around, around.length);
+            around = [...around, { kind: 'content', planSlideId: slide.id } as DocSlide];
+            const next = plan;
+            setConversation((c) => ({ ...c, structure: undefined, messages: c.messages.map((m) => (m.id === host.id ? { ...m, plan: next } : m)) }));
+          }
+        } catch (e) {
+          if (signal.aborted) break;
+          failures.push(`« ${slide.title} » : ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      if (!placed.length) {
+        if (signal.aborted) return patchMessage(id, { content: "Arrêté : aucune diapositive n'a été ajoutée.", status: 'stopped', thinking: undefined });
+        throw new Error(failures.join(' ; ') || 'aucune diapositive créée');
+      }
+      const todo = placed.filter((p) => p.todo).map((p) => p.index);
+      const list = placed.length > 1 ? `${placed.length} diapositives ajoutées :\n${placed.map((p) => `- diapositive ${p.index} « ${p.title} »`).join('\n')}` : `Diapositive ${placed[0].index} « ${placed[0].title} » ajoutée.`;
+      const more = [
+        host && 'Le plan est à jour.',
+        todo.length && `Des éléments sont à compléter sur la diapositive ${todo.join(', ')}.`,
+        failures.length && `Non créée${failures.length > 1 ? 's' : ''} : ${failures.join(' ; ')}`,
+        signal.aborted && 'Arrêté à votre demande.',
+      ].filter(Boolean);
+      patchMessage(id, { content: [list, more.join(' ')].filter(Boolean).join('\n\n'), status: 'done', change, thinking: undefined, ...(uses.length ? { tools: uses.slice() } : {}) });
+      putChange(change, (c) => ({ ...c!, panelId: id }));
+    } catch (e) {
+      patchMessage(id, signal.aborted ? { content: "Arrêté : aucune diapositive n'a été ajoutée.", status: 'stopped', thinking: undefined } : { content: '', status: 'error', thinking: undefined, error: `Ajout impossible : ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      abortRef.current = null;
+      slideTaskRef.current = false;
+      setBusy(false);
+      const first = changesRef.current[change]?.entries[0];
+      if (first) await goToSlide(first.slideId).catch(() => false);
+      refreshSelection();
+    }
+  }, [busy, configured, profile, inDocument, conversation.messages, settings, slideTools, putChange, addEntry, refreshSelection]);
+
+  useEffect(() => {
+    if (!pendingAction || busy) return;
+    setPendingAction(null);
+    // Après les autres effets : ils mettent à jour les fonctions gardées en référence
+    setTimeout(() => {
+      if (pendingAction.type === 'add') void addSlides();
+      else if (pendingAction.indexes.length > 1) void batchEditRef.current?.(pendingAction.indexes, pendingAction.request);
+      else void slideEditRef.current?.(pendingAction.indexes[0], pendingAction.request);
+    });
+  }, [pendingAction, busy, addSlides]);
 
   /** Contenus rédigés à l'avance (trois à la fois), diapositives posées une à une dans l'ordre. */
   const rewriteAll = useCallback(
@@ -1778,7 +1927,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     batchEditRef.current = async (indexes, request, content) => {
       const at = new Date().toISOString();
-      setConversation((c) => ({ ...c, messages: [...c.messages, { id: newId(), role: 'user', content, createdAt: at, status: 'done' }] }));
+      if (content !== undefined) setConversation((c) => ({ ...c, messages: [...c.messages, { id: newId(), role: 'user', content, createdAt: at, status: 'done' }] }));
       const all = inDocument ? await existingSlideIds() : [];
       const targets = (await Promise.all(indexes.filter((i) => all[i - 1]).map((i) => readSlide(all[i - 1])))).filter((s): s is SelectedSlide => !!s);
       const ok = !!targets.length && (await batchAction('instruct', targets, request));

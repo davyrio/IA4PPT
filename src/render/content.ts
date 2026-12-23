@@ -4,6 +4,7 @@ import { Attachment } from '../llm/attachments';
 import { LLMSettings } from '../state/settings';
 import { patternLabel, PATTERNS } from '../planner/catalog';
 import { libraryVisual } from '../state/library';
+import { trameSlide } from '../skills/active';
 import { PlanDoc, PlanSlide, sectionNumbers } from '../planner/plan';
 import { Rect } from '../template/profile';
 import { reserve } from './compose';
@@ -113,13 +114,14 @@ export async function writeSlideContent(opts: {
   const pattern = slide.pattern;
   const def = PATTERNS.find((p) => p.id === pattern);
   const chosen = libraryVisual(slide.visual);
+  const expected = trameSlide(slide.trame)?.content;
   const lib = opts.area && opts.settings.visuals !== false && slide.visual !== 'none' ? await loadVisuals().catch(() => [] as Visual[]) : [];
   const guide = opts.area && lib.length ? visualGuide(chosen?.fits[pattern] ? lib.filter((v) => v.id === chosen.id) : lib, pattern, opts.area) : '';
   const user = [
     `Présentation : « ${plan.title} »${plan.subtitle ? ` — ${plan.subtitle}` : ''}`,
     opts.brief ? `Demande de l'utilisateur (extraits) :\n${opts.brief}` : '',
     `Plan (→ = diapositive à rédiger) :\n${outline(plan, slide)}`,
-    `Diapositive à rédiger :\n- Titre : ${slide.title}\n- Message : ${slide.message}\n- Contenu prévu : ${slide.content || '(non précisé)'}`,
+    `Diapositive à rédiger :\n- Titre : ${slide.title}\n- Message : ${slide.message}\n- Contenu prévu : ${slide.content || '(non précisé)'}${expected ? `\n- Attendu par la trame du Skill : ${expected}` : ''}`,
     `Modèle « ${patternLabel(pattern)} » (${def?.when ?? ''}).\nFormat : ${SPEC_GUIDES[pattern]}`,
     chosen?.grid && chosen.fits[pattern]
       ? `Visuel choisi par l'utilisateur : « ${chosen.label} », un tableau de ${chosen.grid.rows} lignes et ${chosen.grid.cols} colonnes de valeurs au plus${chosen.grid.highlight ? ', avec une colonne mise en avant : renseigne highlight (option recommandée)' : ''}. Textes très courts.`

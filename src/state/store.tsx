@@ -39,6 +39,7 @@ import { draftSource, outlineSources, planOf, readSource, rewriteSource, Rewritt
 import type { AnySpec } from '../render/specs';
 import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
 import { fetchSkill, fetchSkills } from '../skills/client';
+import { setActiveSkill } from '../skills/active';
 import { skillChatPrompt, skillPlanPrompt, skillWritePrompt } from '../skills/prompt';
 import type { SkillDef, SkillSummary } from '../skills/types';
 import { connectorToolkit, toolDataOf, ToolUse } from '../connectors/tools';
@@ -374,6 +375,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const loadSkill = useCallback(async (ref: Conversation['skill']): Promise<SkillDef | undefined> => {
     if (!ref) {
       activeSkill.current = undefined;
+      setActiveSkill(undefined);
       setSkillDef(null);
       return undefined;
     }
@@ -381,6 +383,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       const def = await fetchSkill(ref.id, ref.code);
       activeSkill.current = def;
+      setActiveSkill(def);
       setSkillDef({ id: ref.id, def });
     } catch (e) {
       // Serveur momentanément injoignable : la version déjà lue reste utilisée
@@ -534,6 +537,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           current: history.find((m) => m.id === currentId)?.plan,
           discarded,
           skill: activeSkill.current && skillPlanPrompt(activeSkill.current),
+          outline: activeSkill.current?.outline,
           attachments: conversationAttachments(history),
           signal: controller.signal,
           onSources: (sources) => patchMessage(card.id, { sources }),

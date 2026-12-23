@@ -15,6 +15,8 @@ export interface PlanSlide {
   content: string;
   /** Protégée : ni un nouveau plan ni « Recréer » ne l'écrasent (retouche à la main qui change le sens, ou choix de l'utilisateur) */
   locked?: boolean;
+  /** Diapositive de la trame du Skill qu'elle remplit */
+  trame?: string;
 }
 
 export interface PlanSection {
@@ -44,7 +46,7 @@ export interface PlanDoc {
 export const newPalette = () => 1 + Math.floor(Math.random() * 1e6);
 
 /** Schéma demandé au modèle (sans identifiants), avec les seuls modèles disponibles. */
-export function planSchema(patterns: Pattern[]) {
+export function planSchema(patterns: Pattern[], trame = false) {
   const ids = patterns.map((p) => p.id) as [PatternId, ...PatternId[]];
   return z.object({
     title: z.string(),
@@ -62,6 +64,7 @@ export function planSchema(patterns: Pattern[]) {
             message: z.string(),
             pattern: z.enum(ids),
             content: z.string(),
+            ...(trame ? { trame: z.string() } : {}),
           })
         ),
       })
@@ -70,7 +73,8 @@ export function planSchema(patterns: Pattern[]) {
   });
 }
 
-export type PlanDraft = z.infer<ReturnType<typeof planSchema>>;
+type Drafted = z.infer<ReturnType<typeof planSchema>>;
+export type PlanDraft = Omit<Drafted, 'sections'> & { sections: (Omit<Drafted['sections'][number], 'slides'> & { slides: (Omit<Drafted['sections'][number]['slides'][number], 'trame'> & { trame?: string })[] })[] };
 
 /** Diapositive d'un plan par son identifiant. */
 export const planSlideOf = (p: PlanDoc | undefined, id: string | undefined): PlanSlide | undefined => p?.sections.flatMap((s) => s.slides).find((x) => x.id === id);
@@ -94,7 +98,8 @@ export function fromDraft(d: PlanDraft, revision: number, model?: string, previo
     used.add(id);
     if (old?.locked) return old;
     const visual = old?.visual && old.pattern === x.pattern ? { visual: old.visual } : {};
-    return { id, title: cleanTitle(x.title), message: x.message.trim(), pattern: x.pattern, content: x.content.trim(), ...visual };
+    const trame = x.trame?.trim() || old?.trame;
+    return { id, title: cleanTitle(x.title), message: x.message.trim(), pattern: x.pattern, content: x.content.trim(), ...visual, ...(trame ? { trame } : {}) };
   };
   return keepLocked(previous, {
     title: d.title.trim(),

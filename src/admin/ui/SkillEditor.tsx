@@ -4,9 +4,10 @@ import { AdminConnector, createSkill, deleteSkill, getSkill, listConnectors, pub
 import type { SkillContent, SkillDef } from '../../skills/types';
 import { Badge, Card, Empty, Field, Loading, Notice, Page, Switch } from './kit';
 import { go, useAdmin, when } from './hooks';
+import OutlineTab from './SkillOutlineTab';
+import { Remove, SetDraft } from './SkillParts';
 
-type Tab = 'general' | 'consignes' | 'donnees' | 'versions';
-export type SetDraft = (f: (d: SkillContent) => SkillContent) => void;
+type Tab = 'general' | 'consignes' | 'donnees' | 'trame' | 'versions';
 
 const contentOf = ({ name, description, instructions, references, inputs, connectors, outline, figures }: SkillDef): SkillContent => ({ name, description, instructions, references, inputs, connectors, outline, figures });
 const newId = () => Math.random().toString(36).slice(2, 10);
@@ -83,6 +84,7 @@ export default function SkillEditor({ id }: { id: string }) {
     ['general', 'Général'],
     ['consignes', 'Consignes', draft.references.length || undefined],
     ['donnees', 'Fichiers et données', draft.inputs.length + draft.connectors.length || undefined],
+    ['trame', 'Trame', draft.outline.sections.reduce((n, s) => n + s.slides.length, 0) || undefined],
     ['versions', 'Versions'],
   ];
 
@@ -141,6 +143,7 @@ export default function SkillEditor({ id }: { id: string }) {
       {tab === 'general' && <General saved={saved} draft={draft} setDraft={setDraft} changed={changed} busy={busy} publish={publish} />}
       {tab === 'consignes' && <Instructions draft={draft} setDraft={setDraft} />}
       {tab === 'donnees' && <Inputs draft={draft} setDraft={setDraft} />}
+      {tab === 'trame' && <OutlineTab draft={draft} setDraft={setDraft} />}
       {tab === 'versions' && (
         <Versions
           id={id}
@@ -237,14 +240,6 @@ function Instructions({ draft, setDraft }: { draft: SkillContent; setDraft: SetD
         )}
       </Card>
     </>
-  );
-}
-
-export function Remove({ label, onClick }: { label: string; onClick: () => void }) {
-  return (
-    <button type="button" className="shrink-0 rounded-lg p-2 text-ink-400 hover:bg-brand-50 hover:text-brand-700 dark:hover:bg-brand-700/20" title={label} aria-label={label} onClick={onClick}>
-      <Trash2 className="h-4 w-4" />
-    </button>
   );
 }
 

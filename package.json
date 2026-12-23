@@ -12,6 +12,7 @@
     "build": "npm run typecheck && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "test": "node scripts/test.mjs",
     "server": "node --experimental-strip-types --no-warnings=ExperimentalWarning server/main.ts",
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.node.json --noEmit"
   },

@@ -7,7 +7,9 @@ import { TemplateProfile } from '../template/profile';
 import { describeCharter, PLAN_MARKER } from '../prompts/system';
 import { planSystemPrompt, planUserPrompt } from '../prompts/plan';
 import { availablePatterns } from './catalog';
-import { fromDraft, lockedSlides, planSchema, PlanDoc, toDraft } from './plan';
+import { applyOutline, hasOutline, outlinePrompt } from '../skills/outline';
+import type { SkillOutline } from '../skills/types';
+import { fromDraft, lockedSlides, planSchema, PlanDoc, PlanDraft, toDraft } from './plan';
 
 /** Nombre de messages récents transmis pour rédiger le plan. */
 const TRANSCRIPT_MESSAGES = 24;
@@ -32,28 +34,32 @@ export async function generatePlan(opts: {
   signal?: AbortSignal;
   /** Consignes du Skill choisi */
   skill?: string;
+  /** Trame du Skill : respectée par le plan */
+  outline?: SkillOutline;
   onSources?: (s: WebSource[]) => void;
   /** Avancement : réflexion du modèle et JSON du plan produit jusqu'ici */
   onProgress?: (p: LLMProgress) => void;
 }): Promise<PlanDoc> {
   const patterns = availablePatterns(opts.profile);
   const charter = opts.profile ? describeCharter(opts.profile) : 'Masque du document inconnu : modèles composés uniquement.';
+  const trame = hasOutline(opts.outline) ? opts.outline : undefined;
   const client = new LLMClient(opts.settings);
   const keep = opts.discarded ?? opts.current;
   const locked = lockedSlides(keep).map(({ id, title, message, pattern, content }) => ({ id, title, message, pattern, content }));
   const draft = await client.structured(
     [
-      { role: 'system', content: planSystemPrompt(patterns, charter) + (opts.skill ?? '') },
+      { role: 'system', content: planSystemPrompt(patterns, charter) + (opts.skill ?? '') + (trame ? outlinePrompt(trame) : '') },
       {
         role: 'user',
         content: planUserPrompt(transcriptOf(opts.messages), opts.current ? JSON.stringify(toDraft(opts.current)) : undefined, !!opts.attachments?.length, opts.settings.webSearch, locked.length ? JSON.stringify(locked) : undefined),
         attachments: opts.attachments,
       },
     ],
-    planSchema(patterns),
+    planSchema(patterns, !!trame),
     'plan_presentation',
     { signal: opts.signal, webSearch: opts.settings.webSearch, onSources: opts.onSources, onProgress: opts.onProgress }
   );
   if (!draft.sections.some((s) => s.slides.length)) throw new Error('Le plan proposé ne contient aucune diapositive');
-  return fromDraft(draft, (opts.current?.revision ?? 0) + 1, opts.settings.model, keep);
+  const plan = fromDraft(draft as PlanDraft, (opts.current?.revision ?? 0) + 1, opts.settings.model, keep);
+  return trame ? applyOutline(plan, trame, patterns, opts.current) : plan;
 }

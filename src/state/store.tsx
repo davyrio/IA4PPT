@@ -26,8 +26,17 @@ import { availablePatterns, PatternId } from '../planner/catalog';
 import { describeSlide, ignoreSlides, proposeLayout, readStructure, SlideDescription, structureSignature, StructureSync, syncStructure, tagSlides } from '../edit/structure';
 import { applySlideUpdate, planHasSlide, planImpact, EditLevel, EditReview, reviewManualEdit } from '../edit/impact';
 import { checkPresentation, fixFonts } from '../edit/check';
+import { checkLayout, LayoutIssue } from '../edit/layout';
 import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
 import { connectorToolkit, toolDataOf, ToolUse } from '../connectors/tools';
+
+/** Identifiants des diapositives, dans l'ordre de la présentation. */
+const existingSlideIds = () =>
+  PowerPoint.run(async (ctx) => {
+    const slides = ctx.presentation.slides.load('items/id');
+    await ctx.sync();
+    return slides.items.map((s) => s.id);
+  });
 
 /** Dernier plan de la conversation (celui qui est modifiable). */
 /** Plan le plus récent qui contient la diapositive (les identifiants se gardent d'un plan à l'autre). */
@@ -58,10 +67,18 @@ export interface StructureNotice {
   pending?: boolean;
 }
 
+/** Défauts de mise en page apparus sur une diapositive modifiée (mesures, sans IA). */
+export interface LayoutNotice {
+  slideId: string;
+  index: number;
+  issues: LayoutIssue[];
+}
+
 /** Dernier message refermé, que l'on peut rouvrir depuis la carte de la diapositive. */
 interface ClosedMessages {
   task?: SlideTask;
   structure?: StructureNotice;
+  layout?: LayoutNotice;
   manual?: ManualEdit[];
 }
 
@@ -177,6 +194,8 @@ interface Store {
   proposal: LayoutProposal | null;
   proposeFor: (slideId: string) => void;
   applyProposal: (charterOnly?: boolean) => void;
+  layoutNotice: LayoutNotice | null;
+  dismissLayout: () => void;
   closed: ClosedMessages | null;
   closeMessages: (keep?: string) => void;
   reopenMessages: () => void;
@@ -1062,19 +1081,63 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [takeManualEdit]
   );
 
+  // Mise en page : seuls les défauts apparus depuis l'arrivée sur la diapositive sont signalés
+  const [layoutNotice, setLayoutNotice] = useState<LayoutNotice | null>(null);
+  const layoutSeen = useRef(new Map<string, { signature: string; known: Set<string> }>());
+  /** Diapositives présentes à l'ouverture du volet ; les autres (collées, créées) sont examinées en entier */
+  const openedWith = useRef<Set<string> | null>(null);
+  const issueKey = (i: LayoutIssue) => `${i.kind}:${i.shapeIds.join('+')}`;
+  const noteLayout = useCallback(
+    async (slideId: string) => {
+      if (!inDocument || template.status !== 'ready' || layoutSeen.current.has(slideId)) return;
+      try {
+        openedWith.current ??= new Set(await existingSlideIds());
+        const { signature, issues } = await checkLayout(slideId, template.profile);
+        const fresh = !openedWith.current.has(slideId);
+        if (!layoutSeen.current.has(slideId)) layoutSeen.current.set(slideId, { signature: fresh ? '' : signature, known: new Set(fresh ? [] : issues.map(issueKey)) });
+      } catch {
+        // Diapositive supprimée entre-temps
+      }
+    },
+    [inDocument, template]
+  );
+  const reviewLayout = useCallback(
+    async (slideId: string) => {
+      const seen = layoutSeen.current.get(slideId);
+      if (!seen || busyRef.current || template.status !== 'ready') return;
+      try {
+        const { signature, issues } = await checkLayout(slideId, template.profile);
+        if (signature === seen.signature) return;
+        const found = issues.filter((i) => !seen.known.has(issueKey(i)));
+        layoutSeen.current.set(slideId, { signature, known: new Set(issues.map(issueKey)) });
+        const index = (await existingSlideIds()).indexOf(slideId) + 1;
+        if (found.length && index) setLayoutNotice({ slideId, index, issues: found });
+        else setLayoutNotice((n) => (n?.slideId === slideId && !issues.length ? null : n));
+      } catch {
+        // Diapositive supprimée entre-temps
+      }
+    },
+    [template]
+  );
+
   // Diapositive quittée : vérifiée ; retour dans le volet : la diapositive affichée aussi
   const lastSlideRef = useRef<string | null>(null);
   useEffect(() => {
     const prev = lastSlideRef.current;
     lastSlideRef.current = selected?.id ?? null;
-    if (prev && prev !== selected?.id) void checkSlide(prev);
-  }, [selected?.id, checkSlide]);
+    if (prev && prev !== selected?.id) void checkSlide(prev).then(() => reviewLayout(prev));
+    // État à l'arrivée : ce qui s'y trouvait déjà ne sera pas reproché à la prochaine modification
+    if (selected?.id) void noteLayout(selected.id);
+  }, [selected?.id, checkSlide, reviewLayout, noteLayout]);
   useEffect(() => {
     if (!inDocument) return;
-    const onFocus = () => lastSlideRef.current && void checkSlide(lastSlideRef.current);
+    const onFocus = () => {
+      const id = lastSlideRef.current;
+      if (id) void checkSlide(id).then(() => reviewLayout(id));
+    };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [inDocument, checkSlide]);
+  }, [inDocument, checkSlide, reviewLayout]);
   // Ouverture du volet : retouches faites volet fermé
   const scanned = useRef(false);
   useEffect(() => {
@@ -1273,22 +1336,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setClosed({ structure: structureNotice });
     setStructureNotice(null);
   }, [structureNotice]);
+  const dismissLayout = useCallback(() => {
+    if (layoutNotice) setClosed({ layout: layoutNotice });
+    setLayoutNotice(null);
+  }, [layoutNotice]);
   const closeMessages = useCallback((keep?: string) => {
     // `keep` : diapositive affichée, dont le résultat reste (un changement de diapositive n'est pas un clic)
     const task = slideTask && !slideTask.running && (!keep || (slideTask.slideId && slideTask.slideId !== keep)) ? slideTask : undefined;
     const manual = manualEdits.filter((e) => !e.pending);
     if (proposal && !proposal.loading) setProposal(null);
-    if (!task && !structureNotice && !manual.length) return;
+    const layout = layoutNotice && layoutNotice.slideId !== keep ? layoutNotice : undefined;
+    if (!task && !structureNotice && !manual.length && !layout) return;
     if (structureNotice?.pending) declined.current = pendingKey.current;
-    setClosed({ task, structure: structureNotice ?? undefined, manual });
+    setClosed({ task, structure: structureNotice ?? undefined, manual, layout });
     if (task) setSlideTask(null);
+    if (layout) setLayoutNotice(null);
     setStructureNotice(null);
     setManualEdits((list) => list.filter((e) => e.pending));
-  }, [slideTask, structureNotice, manualEdits, proposal]);
+  }, [slideTask, structureNotice, manualEdits, proposal, layoutNotice]);
   const reopenMessages = useCallback(() => {
     if (!closed) return;
     if (closed.task) setSlideTask(closed.task);
     if (closed.structure) setStructureNotice(closed.structure);
+    if (closed.layout) setLayoutNotice(closed.layout);
     closed.manual?.forEach(putManual);
     setClosed(null);
   }, [closed, putManual]);
@@ -1529,8 +1599,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

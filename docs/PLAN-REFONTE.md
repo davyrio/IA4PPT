@@ -599,3 +599,25 @@ Un tableau en échec (défaut ci-dessus, corrigé et refait avec « Refaire »).
 4. **Grammaire des titres** : la ligne « message » sous le titre et la numérotation « 01 — » sont
    des **règles de la charte**.
 5. **Langue** : français uniquement.
+
+## 8. Lot 3 : relecture visuelle, puis Skills (plan validé le 23/12/2026)
+
+### Relecture visuelle
+- **R1. Mesures, sans IA** (`src/edit/layout.ts`) : textes mesurés avec leur police ; chevauchements, texte hors de son cadre ou de la diapositive, texte trop petit, texte presque invisible. Contrôle d'une diapositive modifiée quand on la quitte, et dans « Vérifier la présentation ».
+- **R2. Regard de l'IA à la demande** : image de la diapositive envoyée au modèle. Bouton « Relire » sur la carte de la diapositive ; relecture de la présentation à côté de « Refaire le plan ».
+- **R3. Corrections** : liste fermée d'actions, annulables, un seul nouveau contrôle après correction.
+- **R4. Automatisation de R2** : seulement les diapositives modifiées, jamais deux fois le même état, après un temps sans modification, par lots, plafond réglé dans l'administration.
+
+### Skills
+Un Skill est une méthode réutilisable (consignes, fichiers attendus, trame cible, connecteurs), jamais du code exécutable.
+- **S1.** Bibliothèque sur le serveur et page d'administration (créer, modifier, dupliquer, activer, versions).
+- **S2.** Menu « + » → Skills et saisie de « / » avec recherche.
+- **S3.** Assistant de création : conversation et exemples (sources Excel, PDF… et PPTX cible), brouillon, essai, publication.
+- **S4.** Chiffres lus dans Excel par le code, pas recopiés par l'IA.
+
+### Décisions
+1. Relecture automatique par l'IA en option ; mesures gratuites toujours actives.
+2. Corrections proposées ; appliquées seules en mode « Auto » pour les cas sûrs seulement.
+3. Modèle de relecture dédié, choisi dans l'administration.
+4. Skills créés par les administrateurs d'abord.
+5. Fichiers d'exemple non conservés.

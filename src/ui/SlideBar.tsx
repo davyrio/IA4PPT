@@ -30,7 +30,7 @@ function RunningLine({ since, thought }: { since?: number; thought?: string }) {
 }
 
 export default function SlideBar() {
-  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, closed, closeMessages, reopenMessages, autoAsk, requestAutoApply } = useStore();
+  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, layoutNotice, closed, closeMessages, reopenMessages, autoAsk, requestAutoApply } = useStore();
   const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
   const [choices, setChoices] = useState<{ id: string; label: string }[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -124,7 +124,7 @@ export default function SlideBar() {
     </div>
   );
   const notices = <ManualEdits />;
-  const reopen = closed && !slideTask && !structureNotice && (
+  const reopen = closed && !slideTask && !structureNotice && !layoutNotice && (
     <button className="ml-auto inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-ink-400 hover:bg-ink-100 hover:text-ink-600 dark:hover:bg-ink-800" onClick={reopenMessages} title="Rouvrir le dernier message refermé">
       <History className="h-3 w-3" /> Dernier message
     </button>
@@ -132,7 +132,7 @@ export default function SlideBar() {
 
   // Aucune diapositive sélectionnée : les messages gardent leur carte
   if (!selected)
-    return slideTask || structureNotice || manualEdits.length || closed ? (
+    return slideTask || structureNotice || layoutNotice || manualEdits.length || closed ? (
       <div ref={box} className="mx-3 mb-1 rounded-xl border border-ink-200 px-2.5 py-0.5 text-[12px] dark:border-ink-700">
         {notices}
         {result}

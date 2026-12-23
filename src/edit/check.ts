@@ -1,12 +1,14 @@
 import { TemplateProfile } from '../template/profile';
+import { checkLayout, LayoutKind } from './layout';
 
 /**
  * Vérification de conformité de la présentation ouverte : polices et couleurs hors charte,
- * diapositives hors masque, mentions « [à compléter] », textes qui débordent, zones vides.
+ * diapositives hors masque, mentions « [à compléter] », zones vides, et défauts de mise en page mesurés
+ * (textes qui débordent, se chevauchent, illisibles : voir layout.ts).
  * Chaque point dit quoi faire ; seules les polices se corrigent automatiquement.
  */
 
-export type IssueKind = 'layout' | 'font' | 'color' | 'todo' | 'overflow' | 'empty';
+export type IssueKind = 'layout' | 'font' | 'color' | 'todo' | 'empty' | LayoutKind;
 
 export interface CheckIssue {
   kind: IssueKind;
@@ -28,7 +30,11 @@ export interface CheckReport {
 
 export const ISSUE_INFO: Record<IssueKind, { label: string; hint: string }> = {
   todo: { label: 'À compléter', hint: 'Remplacez les mentions « [à compléter] » par les informations attendues.' },
-  overflow: { label: 'Texte trop long', hint: 'Raccourcissez le texte (bouton « Raccourcir » quand la diapositive est sélectionnée) ou agrandissez la zone.' },
+  overlap: { label: 'Chevauchement', hint: 'Déplacez ou réduisez l\'un des deux éléments.' },
+  outside: { label: 'Hors de la diapositive', hint: 'Ramenez l\'élément dans la diapositive ou réduisez-le.' },
+  small: { label: 'Texte trop petit', hint: 'Agrandissez le texte ou raccourcissez-le : en dessous de 9 points, il ne se lit pas une fois projeté.' },
+  contrast: { label: 'Texte peu visible', hint: 'Choisissez une couleur de texte plus contrastée avec le fond.' },
+  overflow: { label: 'Texte qui déborde', hint: 'Raccourcissez le texte (bouton « Raccourcir » quand la diapositive est sélectionnée) ou agrandissez la zone.' },
   font: { label: 'Police hors charte', hint: 'Bouton « Appliquer la police de la charte », ou Accueil > Police.' },
   color: { label: 'Couleur hors charte', hint: 'Choisissez une couleur du thème (Accueil > Couleur de police > Couleurs du thème).' },
   layout: { label: 'Hors masque', hint: 'Accueil > Disposition : choisissez une disposition du masque In Extenso, puis vérifiez le contenu.' },
@@ -36,11 +42,10 @@ export const ISSUE_INFO: Record<IssueKind, { label: string; hint: string }> = {
 };
 
 /** Ordre d'affichage : ce qui se voit le plus en présentation d'abord. */
-export const ISSUE_ORDER: IssueKind[] = ['todo', 'overflow', 'layout', 'font', 'color', 'empty'];
+export const ISSUE_ORDER: IssueKind[] = ['overlap', 'overflow', 'outside', 'contrast', 'small', 'todo', 'layout', 'font', 'color', 'empty'];
 
 const SYMBOL_FONTS = /^(wingdings|webdings|symbol|segoe ui (emoji|symbol)|marlett)/i;
 const norm = (f: string) => f.trim().toLowerCase();
-const PT_PER_CM = 72 / 2.54;
 
 function rgb(hex: string): [number, number, number] | undefined {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
@@ -80,22 +85,6 @@ export function colorAllowed(hex: string, palette: string[]): boolean {
   });
 }
 
-/** Lignes estimées d'un texte dans une largeur (points), coupure aux espaces. */
-function lines(text: string, wPt: number, size: number): number {
-  const per = Math.max(1, Math.floor(wPt / (size * 0.52)));
-  return text.split(/\r\n|\r|\n|\v/).reduce((n, l) => {
-    let k = 1;
-    let used = 0;
-    for (const w of l.split(/\s+/).filter(Boolean)) {
-      if (used && used + 1 + w.length > per) {
-        k++;
-        used = w.length;
-      } else used += (used ? 1 : 0) + w.length;
-    }
-    return n + k;
-  }, 0);
-}
-
 // Valeurs de PowerPoint.ShapeType, écrites en clair : le module se charge aussi hors de PowerPoint
 const TEXT_TYPES = new Set<string>(['GeometricShape', 'TextBox', 'Placeholder']);
 const FOOTERISH = /footer|slideNumber|date|header/i;
@@ -106,7 +95,6 @@ export async function checkPresentation(profile: TemplateProfile, onProgress?: (
   if (!allowedFonts.size) allowedFonts.add('arial');
   // Couleurs des liens hypertexte exclues : elles ne sont pas des couleurs de texte de la charte
   const palette = [...Object.entries(profile.palette.theme).filter(([k]) => !/hlink/i.test(k)).map(([, v]) => v), ...profile.palette.accents.map((a) => a.hex), profile.palette.text].filter(Boolean);
-  const slideH = profile.slide.height * PT_PER_CM;
   const issues: CheckIssue[] = [];
 
   const slides = await PowerPoint.run(async (ctx) => {
@@ -123,7 +111,7 @@ export async function checkPresentation(profile: TemplateProfile, onProgress?: (
       const ss = ids.map((id) => ctx.presentation.slides.getItem(id));
       const masters = ss.map((s) => s.slideMaster.load('id'));
       const layouts = ss.map((s) => s.layout.load('name'));
-      const shapes = ss.map((s) => s.shapes.load('items/id,items/type,items/name,items/top,items/height,items/width'));
+      const shapes = ss.map((s) => s.shapes.load('items/id,items/type,items/name'));
       await ctx.sync();
       type Row = { slide: number; shape: PowerPoint.Shape; ph?: PowerPoint.PlaceholderFormat; tf?: PowerPoint.TextFrame };
       const rows: Row[] = [];
@@ -136,10 +124,10 @@ export async function checkPresentation(profile: TemplateProfile, onProgress?: (
       );
       await ctx.sync();
       // Une zone remplie (image, graphique, tableau) n'a pas de cadre de texte
-      for (const r of rows) if (!r.ph?.containedType) r.tf = r.shape.textFrame.load('hasText,autoSizeSetting,leftMargin,rightMargin,topMargin,bottomMargin');
+      for (const r of rows) if (!r.ph?.containedType) r.tf = r.shape.textFrame.load('hasText');
       await ctx.sync();
       const texts = rows.map((r) => (r.tf?.hasText ? r.shape.textFrame.textRange.load('text') : undefined));
-      const fonts = rows.map((r) => (r.tf?.hasText ? r.shape.textFrame.textRange.font.load('name,color,size') : undefined));
+      const fonts = rows.map((r) => (r.tf?.hasText ? r.shape.textFrame.textRange.font.load('name,color') : undefined));
       await ctx.sync();
 
       // Polices mélangées dans une forme : examinées paragraphe par paragraphe
@@ -183,19 +171,15 @@ export async function checkPresentation(profile: TemplateProfile, onProgress?: (
             if (x.color && !colorAllowed(x.color, palette)) note(badColors, x.color.toUpperCase(), r.shape.id);
           }
 
-          // Débordement : texte plus haut que sa zone (zone fixe) ou zone qui sort de la diapositive
-          const size = f?.size || 14;
-          const tf = r.tf!;
-          const w = r.shape.width - (tf.leftMargin ?? 7) - (tf.rightMargin ?? 7);
-          const need = lines(text, w, size) * size * 1.2 + (tf.topMargin ?? 3.6) + (tf.bottomMargin ?? 3.6);
-          if (tf.autoSizeSetting === PowerPoint.ShapeAutoSize.autoSizeNone && need > r.shape.height * 1.2 + 6) add('overflow', `« ${text.slice(0, 40).trim()}… » dépasse sa zone`, [r.shape.id]);
-          // (zones du masque exclues : un grand numéro coupé par le bord est un effet voulu)
-          else if (!r.ph && text.trim().length > 4 && r.shape.top + r.shape.height > slideH + 2) add('overflow', `« ${text.slice(0, 40).trim()}… » sort du bas de la diapositive`, [r.shape.id]);
         });
         for (const [font, ids2] of badFonts) add('font', `police « ${font} »`, ids2);
         for (const [color, ids2] of badColors) add('color', `couleur de texte ${color}`, ids2);
       });
     });
+    for (const [i, id] of ids.entries()) {
+      const { issues: found } = await checkLayout(id, profile);
+      issues.push(...found.map((x) => ({ ...x, slideId: id, index: b + i + 1 })));
+    }
     onProgress?.(Math.min(slides.length, b + BATCH), slides.length);
   }
 

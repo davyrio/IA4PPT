@@ -1,5 +1,6 @@
-import { ListTree, Loader2, PenLine, X } from 'lucide-react';
-import { ManualEdit, StructureNotice, useStore } from '../state/store';
+import { ListTree, Loader2, PenLine, Ruler, X } from 'lucide-react';
+import { LayoutNotice, ManualEdit, StructureNotice, useStore } from '../state/store';
+import { ISSUE_INFO, ISSUE_ORDER } from '../edit/check';
 
 const LABEL = { cosmetique: 'retouche de forme', ajout: 'ajout', changement: 'changement de sens' };
 const LINK = 'text-[11.5px] font-medium text-amber-800 underline underline-offset-2 hover:text-amber-950 disabled:opacity-50 dark:text-amber-300';
@@ -10,14 +11,49 @@ const LINK = 'text-[11.5px] font-medium text-amber-800 underline underline-offse
  * diapositive (SlideBar).
  */
 export default function ManualEdits() {
-  const { manualEdits, structureNotice } = useStore();
-  if (!manualEdits.length && !structureNotice) return null;
+  const { manualEdits, structureNotice, layoutNotice } = useStore();
+  if (!manualEdits.length && !structureNotice && !layoutNotice) return null;
   return (
     <div className="my-1 max-h-48 space-y-1 overflow-y-auto">
+      {layoutNotice && <Layout notice={layoutNotice} />}
       {structureNotice && <Structure notice={structureNotice} />}
       {manualEdits.slice(-3).map((e) => (
         <Notice key={e.slideId} edit={e} />
       ))}
+    </div>
+  );
+}
+
+/** Défauts de mise en page apparus après une modification à la main. */
+function Layout({ notice: n }: { notice: LayoutNotice }) {
+  const { dismissLayout, goToSlide, selected } = useStore();
+  // Jamais « et 1 autres » : la cinquième ligne prend la même place
+  const shown = n.issues.length === 5 ? 5 : 4;
+  return (
+    <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] dark:border-amber-700/50 dark:bg-amber-900/20">
+      <Ruler className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+      <div className="min-w-0 flex-1">
+        <p className="text-ink-800 dark:text-ink-100">
+          Mise en page à revoir, diapositive {n.index}
+          {selected?.id !== n.slideId && (
+            <>
+              {' · '}
+              <button className="underline decoration-ink-300 underline-offset-2" onClick={() => goToSlide(n.slideId)}>
+                afficher
+              </button>
+            </>
+          )}
+        </p>
+        {[...n.issues].sort((a, b) => ISSUE_ORDER.indexOf(a.kind) - ISSUE_ORDER.indexOf(b.kind)).slice(0, shown).map((i, k) => (
+          <p key={k} className="text-ink-500" title={ISSUE_INFO[i.kind].hint}>
+            {i.detail}
+          </p>
+        ))}
+        {n.issues.length > shown && <p className="text-ink-400">et {n.issues.length - shown} autres</p>}
+      </div>
+      <button className="icon-btn h-6 w-6" title="Fermer" onClick={dismissLayout}>
+        <X className="h-3 w-3" />
+      </button>
     </div>
   );
 }

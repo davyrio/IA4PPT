@@ -117,17 +117,17 @@ export async function describeSlide(opts: { settings: LLMSettings; patterns: Pat
 }
 
 /** Mise en forme proposée pour une diapositive ajoutée à la main. */
-export async function proposeLayout(opts: { settings: LLMSettings; patterns: Pattern[]; title: string; texts: string[]; signal?: AbortSignal }): Promise<{ pattern: PatternId; reason: string }> {
+export async function proposeLayout(opts: { settings: LLMSettings; patterns: Pattern[]; title: string; texts: string[]; signal?: AbortSignal }): Promise<{ pattern: PatternId; reason: string; title: string }> {
   const ids = opts.patterns.map((p) => p.id) as [PatternId, ...PatternId[]];
   return new LLMClient(opts.settings).structured(
     [
       {
         role: 'system',
-        content: `Tu proposes la mise en forme d'une diapositive In Extenso, en français. Choisis le modèle qui sert le mieux son contenu : des points clés de même nature → cartes ; des dates ou des jalons → frise ; des étapes successives → étapes ; des chiffres marquants → chiffres clés ; des données en lignes et colonnes → tableau, ou comparaison s'il s'agit d'options face à face ; des séries chiffrées → graphique. Modèles possibles :\n${opts.patterns.map((p) => `- ${p.id} : ${p.label} — ${p.when}`).join('\n')}\nreason : une phrase courte qui dit ce que contient la diapositive et pourquoi ce modèle.`,
+        content: `Tu proposes la mise en forme d'une diapositive In Extenso, en français. Choisis le modèle qui sert le mieux son contenu : des points clés de même nature → cartes ; des dates ou des jalons → frise ; des étapes successives → étapes ; des chiffres marquants → chiffres clés ; des données en lignes et colonnes → tableau, ou comparaison s'il s'agit d'options face à face ; des séries chiffrées → graphique. Modèles possibles :\n${opts.patterns.map((p) => `- ${p.id} : ${p.label} — ${p.when}`).join('\n')}\nreason : une phrase courte qui dit ce que contient la diapositive et pourquoi ce modèle. title : le titre de la diapositive ; s'il n'y en a pas, un titre court tiré du contenu.`,
       },
       { role: 'user', content: `Titre : ${opts.title || '(aucun)'}\nTextes :\n${opts.texts.map((t) => `- ${t}`).join('\n').slice(0, 5000)}` },
     ],
-    z.object({ pattern: z.enum(ids), reason: z.string() }),
+    z.object({ pattern: z.enum(ids), reason: z.string(), title: z.string() }),
     'proposition_mise_en_forme',
     { signal: opts.signal }
   );

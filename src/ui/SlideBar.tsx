@@ -105,6 +105,9 @@ export default function SlideBar() {
   const locked = isLocked(s.planSlideId);
   // Protégée : les actions qui réécrivent la diapositive attendent la déprotection
   const off = busy || locked;
+  // Toute diapositive de contenu sans modèle InexIA, qu'un plan la suive ou non
+  const role = template.status === 'ready' ? template.profile.layouts.find((l) => l.layoutId === s.layoutId)?.role : undefined;
+  const proposable = s.free && !['cover', 'agenda', 'section', 'subsection', 'closing'].includes(role ?? '');
   const patterns = template.status === 'ready' ? availablePatterns(template.profile).filter((p) => p.id !== s.pattern) : [];
   const btn = 'inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-ink-600 hover:bg-ink-100 disabled:opacity-40 dark:text-ink-300 dark:hover:bg-ink-800';
 
@@ -149,7 +152,7 @@ export default function SlideBar() {
         </div>
       )}
       <div className="mt-0.5 flex flex-wrap items-center gap-0.5">
-        {(s.added || ((s.table || s.chart) && !s.inexia)) && (
+        {proposable && (
           <button className={btn} disabled={off || offer?.loading} onClick={() => proposeFor(s.id)} title="L'IA propose une mise en forme adaptée au contenu ; rien n'est modifié sans votre accord">
             <Sparkles className="h-3 w-3" /> Proposer une mise en forme
           </button>

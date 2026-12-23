@@ -39,6 +39,9 @@ export interface SelectedSlide {
   table: boolean;
   /** Porte un graphique : idem */
   chart: boolean;
+  /** Ni créée par InexIA (couverture, contenu…) : une mise en forme peut lui être proposée */
+  free: boolean;
+  layoutId?: string;
   pattern?: PatternId;
   spec?: AnySpec;
   visual?: string;
@@ -77,6 +80,7 @@ export async function readSlide(slideId: string): Promise<SelectedSlide | undefi
     if (!slide) return undefined;
     const tags = slide.tags.load('items/key,items/value');
     const shapes = slide.shapes.load('items/id,items/type,items/name');
+    const layout = slide.layout.load('id');
     await ctx.sync();
     const phs = shapes.items.map((s) => (s.type === PowerPoint.ShapeType.placeholder ? s.placeholderFormat.load('type,containedType') : null));
     await ctx.sync();
@@ -98,6 +102,8 @@ export async function readSlide(slideId: string): Promise<SelectedSlide | undefi
       message,
       inexia: kind === 'content' && !!pattern,
       added: kind === 'added',
+      free: !kind || kind === 'added',
+      layoutId: layout.id,
       table: shapes.items.some((s, i) => String(s.type) === 'Table' || String(phs[i]?.containedType ?? '') === 'Table'),
       chart: shapes.items.some((s, i) => String(s.type) === 'Chart' || String(phs[i]?.containedType ?? '') === 'Chart'),
       pattern,
@@ -143,7 +149,8 @@ export function watchSelection(onChange: () => void): () => void {
 
 export type SlideAction =
   | { type: 'regenerate' }
-  | { type: 'pattern'; pattern: PatternId }
+  /** title : titre à donner à une diapositive qui n'en a pas */
+  | { type: 'pattern'; pattern: PatternId; title?: string }
   /** visual : identifiant choisi ; « none » : dessin par le code ; absent : visuel suivant */
   | { type: 'visual'; visual?: string }
   | { type: 'shorten' }
@@ -349,10 +356,13 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
     const planned = buildDeck(ctx.plan, ctx.profile).items.find((i) => i.kind === 'content' && i.slide.id === sel.planSlideId);
     if (planned?.kind === 'content') meta = { title: planned.slide.title, message: planned.slide.message, content: planned.slide.content, heading: planned.title, accent: planned.accent };
   }
+  if (!meta.title && action.type === 'pattern' && action.title) meta = { ...meta, title: action.title, heading: action.title };
   // Le contenu actuel sert de matière : un changement de modèle ou une nouvelle rédaction garde le sujet
   const current = sel.spec ? specText(sel.spec).replace(/\n/g, ' ; ') : !sel.inexia ? (await slideMaterial(sel.id)).texts.join('\n') : '';
   const data = sel.table || sel.chart ? ' Les valeurs sont recopiées exactement, sans ligne oubliée ; des colonnes peuvent être réunies.' : '';
-  const content = [meta.content, current && `Contenu actuel de la diapositive, à reprendre (faits, chiffres, mentions « à compléter »).${data}\n${current}`, action.type === 'instruct' && `Modification demandée par l'utilisateur : ${action.text}`].filter(Boolean).join('\n');
+  // Diapositive écrite par l'utilisateur : mise en forme de son texte, sans le compléter
+  const own = sel.inexia ? '' : ' Reprends seulement ce qui est écrit : ni élément ajouté, ni mention « à compléter » ; un champ sans matière reste vide.';
+  const content = [meta.content, current && `Contenu actuel de la diapositive, à reprendre (faits, chiffres, mentions « à compléter »).${own}${data}\n${current}`, action.type === 'instruct' && `Modification demandée par l'utilisateur : ${action.text}`].filter(Boolean).join('\n');
   const planSlide: PlanSlide = { id: sel.planSlideId ?? `edit-${sel.id}`, title: meta.title, message: meta.message, pattern, content };
   const plan = ctx.plan && ctx.plan.sections.some((s) => s.slides.some((x) => x.id === planSlide.id)) ? ctx.plan : soloPlan(planSlide);
   const planWithSlide: PlanDoc = { ...plan, sections: plan.sections.map((s) => ({ ...s, slides: s.slides.map((x) => (x.id === planSlide.id ? planSlide : x)) })) };

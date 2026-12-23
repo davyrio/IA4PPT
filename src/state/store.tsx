@@ -42,6 +42,8 @@ export interface LayoutProposal {
   pattern?: PatternId;
   /** La diapositive porte un tableau ou un graphique : la seule mise à la charte reste possible */
   charter?: boolean;
+  /** Titre proposé quand la diapositive n'en a pas */
+  title?: string;
   reason?: string;
   error?: string;
 }
@@ -1158,7 +1160,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (tooBig) return setProposal({ slideId, loading: false, charter, reason: `${tooBig} : trop de données pour un modèle, la diapositive est seulement mise à la charte.` });
         if (!texts.length) throw new Error('aucun contenu à mettre en forme sur cette diapositive');
         const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts });
-        setProposal({ slideId, loading: false, charter, pattern: p.pattern, reason: p.reason });
+        setProposal({ slideId, loading: false, charter, pattern: p.pattern, reason: p.reason, title: p.title });
       } catch (e) {
         setProposal({ slideId, loading: false, error: e instanceof Error ? e.message : String(e) });
       }
@@ -1171,7 +1173,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setProposal(null);
     await goToSlide(p.slideId);
     const target = await readSlide(p.slideId).catch(() => undefined);
-    if (target) await slideAction(charterOnly || !p.pattern ? { type: 'charter' } : { type: 'pattern', pattern: p.pattern }, target);
+    if (target) await slideAction(charterOnly || !p.pattern ? { type: 'charter' } : { type: 'pattern', pattern: p.pattern, title: p.title }, target);
   }, [proposal, slideAction]);
 
   const dismissStructure = useCallback(() => setStructureNotice(null), []);

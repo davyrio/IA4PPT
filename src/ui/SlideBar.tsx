@@ -31,7 +31,7 @@ function RunningLine({ since, thought }: { since?: number; thought?: string }) {
 }
 
 export default function SlideBar() {
-  const { selected, multi, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, layoutNotice, closed, closeMessages, reopenMessages, autoAsk, requestAutoApply, reviewSelected } = useStore();
+  const { settings, selected, multi, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, layoutNotice, closed, closeMessages, reopenMessages, autoAsk, requestAutoApply, reviewSelected } = useStore();
   const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
   const [choices, setChoices] = useState<{ id: string; label: string }[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -182,7 +182,7 @@ export default function SlideBar() {
                 {offer.error ? `Aucune proposition : ${offer.error}` : offer.pattern ? `Proposition : modèle « ${patternLabel(offer.pattern)} » et visuel adapté` : 'Proposition : mise à la charte'}
               </p>
               {offer.reason && <p className="text-ink-500">{offer.reason}</p>}
-              {offer.pattern && <p className="text-ink-400">{offer.charter ? 'Les données sont reprises, à vérifier ensuite.' : 'Le texte est repris, pas les images.'} « Annuler » retrouve l'original.</p>}
+              {offer.pattern && <p className="text-ink-400">{offer.charter ? 'Les données sont reprises, à vérifier ensuite.' : offer.objects ? 'Le texte est repris, pas les images ni les schémas.' : 'Le texte est repris.'}{offer.objects && settings.autoApply ? ' C\'est pourquoi je vous demande votre accord, même en Auto.' : ''} « Annuler » retrouve l'original.</p>}
               <p className="mt-0.5 flex gap-3">
                 {!offer.error && (
                   <button className="font-medium underline underline-offset-2 disabled:opacity-50" disabled={off} onClick={() => applyProposal()}>
@@ -194,7 +194,7 @@ export default function SlideBar() {
                     Seulement la charte
                   </button>
                 )}
-                {!offer.error && (
+                {!offer.error && !settings.autoApply && (
                   <button className="underline underline-offset-2 disabled:opacity-50" disabled={off} onClick={() => requestAutoApply(() => applyProposal())}>
                     Toujours appliquer…
                   </button>
@@ -209,8 +209,8 @@ export default function SlideBar() {
       )}
       <div className="mt-0.5 flex flex-wrap items-center gap-0.5">
         {proposable && (
-          <button className={btn} disabled={off || offer?.loading} onClick={() => proposeFor(s.id)} title="L'IA propose une mise en forme adaptée au contenu ; rien n'est modifié sans votre accord">
-            <Sparkles className="h-3 w-3" /> Proposer une mise en forme
+          <button className={btn} disabled={off || offer?.loading} onClick={() => proposeFor(s.id)} title={settings.autoApply ? "L'IA choisit et applique une mise en forme adaptée au contenu (mode Auto) ; « Annuler » retrouve l'original" : "L'IA propose une mise en forme adaptée au contenu ; rien n'est modifié sans votre accord"}>
+            <Sparkles className="h-3 w-3" /> {settings.autoApply ? 'Mettre en forme' : 'Proposer une mise en forme'}
           </button>
         )}
         {s.added && (

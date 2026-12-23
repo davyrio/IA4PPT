@@ -64,6 +64,8 @@ export interface LayoutProposal {
   /** Titre proposé quand la diapositive n'en a pas */
   title?: string;
   reason?: string;
+  /** Des images ou schémas ne seraient pas repris : l'accord est demandé même en Auto */
+  objects?: boolean;
   error?: string;
 }
 
@@ -1400,18 +1402,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const sl = await readSlide(slideId);
         if (!sl) throw new Error('diapositive introuvable');
         const charter = sl.table || sl.chart;
+        const objects = await slideObjects(slideId).catch(() => true);
+        // Mode Auto : appliqué sans demander, sauf si des images seraient perdues
+        const offer = async (p: Omit<LayoutProposal, 'slideId' | 'loading'>) => {
+          if (!settingsRef.current.autoApply || (objects && p.pattern)) return setProposal({ slideId, loading: false, objects, ...p });
+          setProposal(null);
+          await slideAction(p.pattern ? { type: 'pattern', pattern: p.pattern, title: p.title } : { type: 'charter' }, sl);
+        };
         const { texts, tooBig, long } = await slideMaterial(slideId);
-        if (long) return setProposal({ slideId, loading: false, charter, pattern: 'table', reason: `Tableau de ${long.rows.length} lignes : toutes reprises, telles quelles, dans le modèle Tableau.` });
+        if (long) return await offer({ charter, pattern: 'table', reason: `Tableau de ${long.rows.length} lignes : toutes reprises, telles quelles, dans le modèle Tableau.` });
         // Un modèle n'aurait gardé qu'une partie des données
-        if (tooBig) return setProposal({ slideId, loading: false, charter, reason: `${tooBig} : trop de données pour un modèle, la diapositive est seulement mise à la charte.` });
+        if (tooBig) return await offer({ charter, reason: `${tooBig} : trop de données pour un modèle, la diapositive est seulement mise à la charte.` });
         if (!texts.length) throw new Error('aucun contenu à mettre en forme sur cette diapositive');
         const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts });
-        setProposal({ slideId, loading: false, charter, pattern: p.pattern, reason: p.reason, title: p.title });
+        await offer({ charter, pattern: p.pattern, reason: p.reason, title: p.title });
       } catch (e) {
         setProposal({ slideId, loading: false, error: e instanceof Error ? e.message : String(e) });
       }
     },
-    [template, settings]
+    [template, settings, slideAction]
   );
   const applyProposal = useCallback(async (charterOnly?: boolean) => {
     const p = proposal;

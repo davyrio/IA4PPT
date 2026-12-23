@@ -1,0 +1,355 @@
+import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Copy, FileText, History, Loader2, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { AdminConnector, createSkill, deleteSkill, getSkill, listConnectors, publishSkill, restoreSkill, saveSkill, SkillVersion, skillVersions } from '../api';
+import type { SkillContent, SkillDef } from '../../skills/types';
+import { Badge, Card, Empty, Field, Loading, Notice, Page, Switch } from './kit';
+import { go, useAdmin, when } from './hooks';
+
+type Tab = 'general' | 'consignes' | 'donnees' | 'versions';
+export type SetDraft = (f: (d: SkillContent) => SkillContent) => void;
+
+const contentOf = ({ name, description, instructions, references, inputs, connectors, outline, figures }: SkillDef): SkillContent => ({ name, description, instructions, references, inputs, connectors, outline, figures });
+const newId = () => Math.random().toString(36).slice(2, 10);
+
+export default function SkillEditor({ id }: { id: string }) {
+  const { notify, fail } = useAdmin();
+  const [saved, setSaved] = useState<SkillDef | null>(null);
+  const [draft, setDraftState] = useState<SkillContent | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>('general');
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<'delete' | 'leave' | null>(null);
+
+  const take = useCallback((s: SkillDef) => {
+    setSaved(s);
+    setDraftState(contentOf(s));
+  }, []);
+  useEffect(() => {
+    getSkill(id)
+      .then(take)
+      .catch((e) => setError(fail(e)));
+  }, [id, take, fail]);
+
+  const setDraft: SetDraft = useCallback((f) => setDraftState((d) => d && f(d)), []);
+  const changed = useMemo(() => !!saved && !!draft && JSON.stringify(contentOf(saved)) !== JSON.stringify(draft), [saved, draft]);
+  // Fermeture de l'onglet avec des modifications non enregistrées
+  useEffect(() => {
+    if (!changed) return;
+    const stop = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', stop);
+    return () => window.removeEventListener('beforeunload', stop);
+  }, [changed]);
+
+  const run = async (f: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await f();
+    } catch (e) {
+      notify(fail(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (error) return <Page title="Skill" back={<Back onClick={() => go('skills')} />}><Notice tone="danger" title="Skill illisible">{error}</Notice></Page>;
+  if (!saved || !draft) return <Loading label="Lecture du Skill…" />;
+
+  const save = () =>
+    run(async () => {
+      const s = await saveSkill(id, draft, saved.version);
+      take(s);
+      notify(`Version ${s.version} enregistrée${s.enabled ? ' et proposée aux utilisateurs' : ' (brouillon)'}.`);
+    });
+  const publish = (enabled: boolean) =>
+    run(async () => {
+      const s = await publishSkill(id, enabled);
+      setSaved((x) => x && { ...x, enabled: s.enabled });
+      notify(enabled ? 'Skill publié : il apparaît dans InexIA.' : 'Skill retiré : il redevient un brouillon.');
+    });
+  const duplicate = () =>
+    run(async () => {
+      const s = await createSkill({ ...draft, name: `${draft.name.slice(0, 70)} (copie)` });
+      notify('Copie créée en brouillon.');
+      go('skills', s.id);
+    });
+  const remove = () =>
+    run(async () => {
+      await deleteSkill(id);
+      notify(`« ${saved.name} » supprimé.`);
+      go('skills');
+    });
+
+  const TABS: [Tab, string, number?][] = [
+    ['general', 'Général'],
+    ['consignes', 'Consignes', draft.references.length || undefined],
+    ['donnees', 'Fichiers et données', draft.inputs.length + draft.connectors.length || undefined],
+    ['versions', 'Versions'],
+  ];
+
+  return (
+    <Page
+      back={<Back onClick={() => (changed ? setConfirm('leave') : go('skills'))} />}
+      title={draft.name || 'Sans nom'}
+      description={
+        <span className="flex items-center gap-2">
+          <Badge tone={saved.enabled ? 'success' : 'neutral'} dot>
+            {saved.enabled ? 'Publié' : 'Brouillon'}
+          </Badge>
+          Version {saved.version}, {when(saved.updatedAt)}
+        </span>
+      }
+      actions={
+        <>
+          <button className="btn-secondary px-3 py-1.5 text-[13px]" disabled={busy} onClick={duplicate}>
+            <Copy className="h-3.5 w-3.5" /> Dupliquer
+          </button>
+          <button className="btn-secondary px-3 py-1.5 text-[13px]" disabled={busy} onClick={() => setConfirm('delete')}>
+            <Trash2 className="h-3.5 w-3.5" /> Supprimer
+          </button>
+          <button className="btn-primary px-3 py-1.5 text-[13px]" disabled={busy || !changed} onClick={save}>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Enregistrer
+          </button>
+        </>
+      }
+    >
+      {confirm && (
+        <Notice
+          tone="warning"
+          title={confirm === 'delete' ? `Supprimer « ${saved.name} » ?` : 'Des modifications ne sont pas enregistrées.'}
+          action={
+            <span className="flex gap-2">
+              <button className="btn-secondary px-3 py-1 text-[12.5px]" onClick={() => setConfirm(null)}>
+                Annuler
+              </button>
+              <button className="btn-primary px-3 py-1 text-[12.5px]" onClick={() => (confirm === 'delete' ? void remove() : go('skills'))}>
+                {confirm === 'delete' ? 'Supprimer' : 'Quitter sans enregistrer'}
+              </button>
+            </span>
+          }
+        >
+          {confirm === 'delete' ? 'Il ne sera plus proposé. Ses versions restent sur le serveur, dans le dossier « skills-removed ».' : 'Quitter cette page les perd.'}
+        </Notice>
+      )}
+      <div className="flex flex-wrap items-center gap-1 border-b border-ink-200 dark:border-ink-800">
+        {TABS.map(([t, label, n]) => (
+          <button key={t} onClick={() => setTab(t)} className={`-mb-px border-b-2 px-3 py-2 text-[13.5px] ${tab === t ? 'border-brand-500 font-medium' : 'border-transparent text-ink-500 hover:text-ink-800'}`}>
+            {label}
+            {n !== undefined && <span className="ml-1.5 text-[11.5px] tabular-nums text-ink-400">{n}</span>}
+          </button>
+        ))}
+      </div>
+      {tab === 'general' && <General saved={saved} draft={draft} setDraft={setDraft} changed={changed} busy={busy} publish={publish} />}
+      {tab === 'consignes' && <Instructions draft={draft} setDraft={setDraft} />}
+      {tab === 'donnees' && <Inputs draft={draft} setDraft={setDraft} />}
+      {tab === 'versions' && (
+        <Versions
+          id={id}
+          current={saved.version}
+          busy={busy}
+          onRestore={(v) =>
+            run(async () => {
+              take(await restoreSkill(id, v));
+              notify(`Version ${v} reprise dans une nouvelle version.`);
+            })
+          }
+        />
+      )}
+    </Page>
+  );
+}
+
+function Back({ onClick }: { onClick: () => void }) {
+  return (
+    <button className="inline-flex items-center gap-1.5 text-[13px] text-ink-500 hover:text-ink-800" onClick={onClick}>
+      <ArrowLeft className="h-3.5 w-3.5" /> Tous les Skills
+    </button>
+  );
+}
+
+function General({ saved, draft, setDraft, changed, busy, publish }: { saved: SkillDef; draft: SkillContent; setDraft: SetDraft; changed: boolean; busy: boolean; publish: (v: boolean) => void }) {
+  return (
+    <>
+      <Card title="Présentation" description="Ce que l'utilisateur voit en choisissant le Skill.">
+        <div className="space-y-4">
+          <Field label="Nom">
+            <input className="field" value={draft.name} maxLength={80} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} />
+          </Field>
+          <Field label="Description" hint="Une ou deux phrases : ce que le Skill produit, et quand s'en servir.">
+            <textarea className="field min-h-20" value={draft.description} maxLength={500} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} />
+          </Field>
+        </div>
+      </Card>
+      <Card
+        title="Publication"
+        description={saved.enabled ? 'Tous les utilisateurs peuvent choisir ce Skill. Chaque enregistrement leur est proposé aussitôt.' : "Le Skill n'est visible que des personnes qui ont son code d'essai."}
+        actions={<Switch checked={saved.enabled} disabled={busy || changed} onChange={publish} label="Publier le Skill" />}
+      >
+        {changed ? (
+          <p className="text-[13px] text-ink-500">Enregistrez vos modifications avant de changer la publication.</p>
+        ) : saved.enabled ? (
+          <p className="text-[13px] text-ink-500">Pour préparer un changement sans toucher à la version publiée, dupliquez le Skill et travaillez sur la copie.</p>
+        ) : (
+          <p className="text-[13px] text-ink-600 dark:text-ink-300">
+            Pour l'essayer dans PowerPoint, tapez <code className="rounded bg-ink-100 px-1.5 py-0.5 font-mono text-[12.5px] dark:bg-ink-800">/{saved.code}</code> dans la conversation.
+          </p>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function Instructions({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }) {
+  const setRef = (i: number, v: Partial<SkillContent['references'][number]>) => setDraft((d) => ({ ...d, references: d.references.map((r, k) => (k === i ? { ...r, ...v } : r)) }));
+  return (
+    <>
+      <Card title="Consignes" description="La méthode, écrite comme pour un collègue : objectif, démarche, règles à respecter, ton, contrôles. L'IA les suit dans la discussion, le plan et la rédaction.">
+        <textarea className="field min-h-80 font-mono text-[12.5px] leading-relaxed" value={draft.instructions} onChange={(e) => setDraft((d) => ({ ...d, instructions: e.target.value }))} placeholder={'Objectif : …\nPublic : …\nRègles :\n- …'} />
+      </Card>
+      <Card
+        title="Annexes"
+        description="Textes de référence longs : règles de calcul, catalogue, vocabulaire."
+        actions={
+          <button className="btn-secondary px-3 py-1.5 text-[13px]" onClick={() => setDraft((d) => ({ ...d, references: [...d.references, { name: 'Nouvelle annexe', text: '' }] }))}>
+            <Plus className="h-3.5 w-3.5" /> Ajouter
+          </button>
+        }
+      >
+        {!draft.references.length ? (
+          <p className="text-[13px] text-ink-500">Aucune annexe.</p>
+        ) : (
+          <div className="space-y-3">
+            {draft.references.map((r, i) => (
+              <details key={i} className="rounded-xl border border-ink-200 dark:border-ink-700" open={!r.text}>
+                <summary className="flex cursor-pointer items-center gap-2 px-4 py-2.5 text-[13.5px]">
+                  <FileText className="h-4 w-4 text-ink-400" /> <span className="flex-1 truncate">{r.name}</span>
+                  <span className="text-[12px] tabular-nums text-ink-400">{r.text.length.toLocaleString('fr-FR')} caractères</span>
+                </summary>
+                <div className="space-y-3 border-t border-ink-100 px-4 py-3 dark:border-ink-800">
+                  <div className="flex gap-2">
+                    <input className="field" aria-label="Nom de l'annexe" value={r.name} onChange={(e) => setRef(i, { name: e.target.value })} />
+                    <Remove label="Retirer l'annexe" onClick={() => setDraft((d) => ({ ...d, references: d.references.filter((_, k) => k !== i) }))} />
+                  </div>
+                  <textarea className="field min-h-60 font-mono text-[12.5px]" aria-label="Texte de l'annexe" value={r.text} onChange={(e) => setRef(i, { text: e.target.value })} />
+                </div>
+              </details>
+            ))}
+          </div>
+        )}
+      </Card>
+    </>
+  );
+}
+
+export function Remove({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" className="shrink-0 rounded-lg p-2 text-ink-400 hover:bg-brand-50 hover:text-brand-700 dark:hover:bg-brand-700/20" title={label} aria-label={label} onClick={onClick}>
+      <Trash2 className="h-4 w-4" />
+    </button>
+  );
+}
+
+function Inputs({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }) {
+  const { notify, fail } = useAdmin();
+  const [connectors, setConnectors] = useState<AdminConnector[] | null>(null);
+  useEffect(() => {
+    listConnectors()
+      .then((r) => setConnectors(r.connectors))
+      .catch((e) => {
+        notify(fail(e), 'error');
+        setConnectors([]);
+      });
+  }, [notify, fail]);
+  const set = (i: number, v: Partial<SkillContent['inputs'][number]>) => setDraft((d) => ({ ...d, inputs: d.inputs.map((x, k) => (k === i ? { ...x, ...v } : x)) }));
+  return (
+    <>
+      <Card
+        title="Fichiers et informations attendus"
+        description="InexIA les réclame à l'utilisateur avant de préparer le plan."
+        actions={
+          <button className="btn-secondary px-3 py-1.5 text-[13px]" onClick={() => setDraft((d) => ({ ...d, inputs: [...d.inputs, { id: newId(), label: '', kind: 'file', accept: 'xlsx', required: true, hint: '' }] }))}>
+            <Plus className="h-3.5 w-3.5" /> Ajouter
+          </button>
+        }
+      >
+        {!draft.inputs.length ? (
+          <p className="text-[13px] text-ink-500">Rien de particulier : l'utilisateur décrit son besoin.</p>
+        ) : (
+          <ul className="space-y-3">
+            {draft.inputs.map((x, i) => (
+              <li key={x.id} className="rounded-xl border border-ink-200 p-3 dark:border-ink-700">
+                <div className="flex items-center gap-2">
+                  <select className="field w-36 shrink-0" aria-label="Type" value={x.kind} onChange={(e) => set(i, { kind: e.target.value as 'file' | 'text' })}>
+                    <option value="file">Fichier</option>
+                    <option value="text">Information</option>
+                  </select>
+                  <input className="field" aria-label="Nom" placeholder={x.kind === 'file' ? 'Balance comptable de l\'exercice' : 'Numéro de dossier'} value={x.label} onChange={(e) => set(i, { label: e.target.value })} />
+                  {x.kind === 'file' && <input className="field w-32 shrink-0" aria-label="Formats acceptés" placeholder="xlsx, csv" value={x.accept} onChange={(e) => set(i, { accept: e.target.value })} />}
+                  <Remove label="Retirer" onClick={() => setDraft((d) => ({ ...d, inputs: d.inputs.filter((_, k) => k !== i) }))} />
+                </div>
+                <div className="mt-2 flex items-center gap-3">
+                  <input className="field" aria-label="Précision" placeholder="Précision affichée à l'utilisateur (facultatif)" value={x.hint} onChange={(e) => set(i, { hint: e.target.value })} />
+                  <label className="flex shrink-0 items-center gap-2 text-[13px]">
+                    <Switch checked={x.required} onChange={(v) => set(i, { required: v })} label="Obligatoire" /> Obligatoire
+                  </label>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      <Card title="Connecteurs utiles" description="Signalés à l'utilisateur s'il n'y est pas connecté.">
+        {!connectors ? (
+          <Loading />
+        ) : !connectors.length ? (
+          <p className="text-[13px] text-ink-500">Aucun connecteur dans l'administration.</p>
+        ) : (
+          <ul className="space-y-2">
+            {connectors.map((c) => (
+              <li key={c.id} className="flex items-center gap-3 text-[13.5px]">
+                <Switch checked={draft.connectors.includes(c.id)} onChange={(v) => setDraft((d) => ({ ...d, connectors: v ? [...d.connectors, c.id] : d.connectors.filter((x) => x !== c.id) }))} label={c.name} />
+                {c.name}
+                {!c.enabled && <Badge tone="warning">Désactivé</Badge>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function Versions({ id, current, busy, onRestore }: { id: string; current: number; busy: boolean; onRestore: (v: number) => void }): ReactNode {
+  const { notify, fail } = useAdmin();
+  const [list, setList] = useState<SkillVersion[] | null>(null);
+  useEffect(() => {
+    skillVersions(id)
+      .then(setList)
+      .catch((e) => notify(fail(e), 'error'));
+  }, [id, current, notify, fail]);
+  if (!list) return <Loading />;
+  return (
+    <Card padded={false} title="Versions enregistrées" description="Reprendre une version en crée une nouvelle : rien n'est perdu.">
+      {!list.length ? (
+        <Empty icon={<History className="h-5 w-5" />} title="Aucune version" />
+      ) : (
+        <ul className="divide-y divide-ink-100 dark:divide-ink-800">
+          {list.map((v) => (
+            <li key={v.version} className="flex items-center gap-3 px-5 py-3 text-[13.5px]">
+              <span className="w-24 font-medium">Version {v.version}</span>
+              <span className="flex-1 truncate text-ink-500">
+                {v.name} · {when(v.updatedAt)} · {v.updatedBy}
+              </span>
+              {v.version === current ? (
+                <Badge tone="info">En cours</Badge>
+              ) : (
+                <button className="btn-secondary px-2.5 py-1 text-[12.5px]" disabled={busy} onClick={() => onRestore(v.version)}>
+                  <RotateCcw className="h-3.5 w-3.5" /> Reprendre
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}

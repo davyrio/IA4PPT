@@ -1,0 +1,203 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { SkillContent, SkillDef, SkillSummary } from '../src/skills/types.ts';
+import { DATA_DIR, readYaml, writeYaml } from './store.ts';
+
+/**
+ * Bibliothèque de Skills : skills/<id>/skill.yaml (version en cours) et v0001.yaml… (toutes les
+ * versions enregistrées). Un Skill supprimé est mis de côté dans skills-removed/, pas effacé.
+ */
+const ROOT = 'skills';
+const ID = /^[a-z0-9][a-z0-9-]{0,59}$/;
+const dir = (id: string) => path.join(DATA_DIR, ROOT, id);
+
+export class SkillError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\r\n/g, '\n').slice(0, max) : '');
+const line = (v: unknown, max: number) => str(v, max).replace(/\s+/g, ' ').trim();
+const list = (v: unknown, max: number): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object').slice(0, max) : []);
+const slug = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 50)
+    .replace(/-+$/, '');
+const shortId = () => crypto.randomBytes(4).toString('hex');
+
+/** Identifiants gardés, complétés s'ils manquent, sans doublon. */
+function uniqueIds() {
+  const seen = new Set<string>();
+  return (v: unknown) => {
+    let id = line(v, 40).replace(/[^\w-]/g, '');
+    if (!id || seen.has(id)) id = shortId();
+    seen.add(id);
+    return id;
+  };
+}
+
+/** Contenu reçu de l'administration, ramené aux champs connus et à des tailles raisonnables. */
+export function cleanSkill(v: Partial<SkillContent>): SkillContent {
+  const name = line(v.name, 80);
+  if (!name) throw new SkillError(400, 'Donnez un nom au Skill.');
+  const inputId = uniqueIds();
+  const sectionId = uniqueIds();
+  const slideId = uniqueIds();
+  const o = (v.outline ?? {}) as Partial<SkillContent['outline']>;
+  const names = new Set<string>();
+  const figures = list(v.figures, 400).flatMap((f) => {
+    const id = line(f.id, 40);
+    if (!id && !line(f.label, 10) && !line(f.formula, 10)) return [];
+    if (!/^[a-z_]\w*$/i.test(id)) throw new SkillError(400, `Calcul « ${id || line(f.label, 40)} » : nom invalide (lettres sans accent, chiffres et « _ », sans commencer par un chiffre).`);
+    if (names.has(id.toLowerCase())) throw new SkillError(400, `Deux calculs portent le nom « ${id} ».`);
+    names.add(id.toLowerCase());
+    return [{ id, label: line(f.label, 120) || id, formula: line(f.formula, 1000), format: line(f.format, 20) }];
+  });
+  return {
+    name,
+    description: line(v.description, 500),
+    instructions: str(v.instructions, 60_000).trim(),
+    references: list(v.references, 20)
+      .map((r) => ({ name: line(r.name, 80) || 'Annexe', text: str(r.text, 60_000).trim() }))
+      .filter((r) => r.text),
+    inputs: list(v.inputs, 20)
+      .map((i) => ({ id: inputId(i.id), label: line(i.label, 120), kind: i.kind === 'text' ? ('text' as const) : ('file' as const), accept: line(i.accept, 80), required: i.required !== false, hint: line(i.hint, 300) }))
+      .filter((i) => i.label),
+    connectors: Array.isArray(v.connectors) ? v.connectors.filter((c): c is string => typeof c === 'string' && /^[\w-]{1,60}$/.test(c)).slice(0, 20) : [],
+    outline: {
+      agenda: o.agenda !== false,
+      closing: o.closing !== false,
+      extra: o.extra !== false,
+      sections: list(o.sections, 30).map((s) => ({
+        id: sectionId(s.id),
+        title: line(s.title, 120),
+        divider: s.divider !== false,
+        slides: list(s.slides, 60).map((x) => ({
+          id: slideId(x.id),
+          title: line(x.title, 120),
+          message: line(x.message, 400),
+          pattern: line(x.pattern, 30) || 'cards',
+          content: str(x.content, 3000).trim(),
+          required: x.required !== false,
+          condition: line(x.condition, 300),
+          data: str(x.data, 8000).trim(),
+        })),
+      })),
+    },
+    figures,
+  };
+}
+
+const read = (id: string): SkillDef | undefined => {
+  if (!ID.test(id)) return undefined;
+  const s = readYaml<SkillDef | null>(path.join(ROOT, id, 'skill.yaml'), null);
+  if (!s?.name) return undefined;
+  // Ancien fichier ou fichier retouché à la main : champs manquants complétés
+  try {
+    return { ...cleanSkill(s), id, enabled: !!s.enabled, code: s.code || '', version: s.version || 1, updatedAt: s.updatedAt || '', updatedBy: s.updatedBy || '' };
+  } catch (e) {
+    console.error(`Skill « ${id} » illisible :`, e);
+    return undefined;
+  }
+};
+
+export const summary = (s: SkillDef, admin = false): SkillSummary => ({
+  id: s.id,
+  name: s.name,
+  description: s.description,
+  enabled: s.enabled,
+  version: s.version,
+  updatedAt: s.updatedAt,
+  updatedBy: s.updatedBy,
+  inputs: s.inputs,
+  connectors: s.connectors,
+  slides: s.outline.sections.reduce((n, x) => n + x.slides.length, 0),
+  figures: s.figures.length,
+  ...(admin ? { code: s.code } : {}),
+});
+
+export function allSkills(): SkillDef[] {
+  const root = path.join(DATA_DIR, ROOT);
+  if (!fs.existsSync(root)) return [];
+  return fs
+    .readdirSync(root)
+    .flatMap((id) => read(id) ?? [])
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+}
+
+export function getSkill(id: string): SkillDef {
+  const s = read(id);
+  if (!s) throw new SkillError(404, 'Skill introuvable.');
+  return s;
+}
+
+/** Skill utilisable dans le volet : publié, ou brouillon dont le code d'essai est donné. */
+export function usableSkill(id: string, code?: string): SkillDef {
+  const s = read(id);
+  if (!s || (!s.enabled && (!s.code || s.code !== code))) throw new SkillError(404, "Ce Skill n'est plus proposé.");
+  return s;
+}
+
+function write(id: string, content: SkillContent, o: { enabled: boolean; code: string; version: number; user: string }): SkillDef {
+  const s: SkillDef = { id, ...content, enabled: o.enabled, code: o.code, version: o.version, updatedAt: new Date().toISOString(), updatedBy: o.user };
+  writeYaml(path.join(ROOT, id, `v${String(o.version).padStart(4, '0')}.yaml`), s);
+  writeYaml(path.join(ROOT, id, 'skill.yaml'), s);
+  return s;
+}
+
+export function createSkill(v: Partial<SkillContent>, user: string): SkillDef {
+  const content = cleanSkill(v);
+  const base = slug(content.name) || 'skill';
+  let id = base;
+  for (let n = 2; fs.existsSync(dir(id)); n++) id = `${base}-${n}`;
+  return write(id, content, { enabled: false, code: `essai-${shortId().slice(0, 6)}`, version: 1, user });
+}
+
+/** Enregistre une nouvelle version ; `expected` : version lue par l'administrateur. */
+export function updateSkill(id: string, v: Partial<SkillContent> & { enabled?: boolean }, user: string, expected?: number): SkillDef {
+  const prev = getSkill(id);
+  if (expected !== undefined && expected !== prev.version) throw new SkillError(409, `Ce Skill a été modifié entre-temps (version ${prev.version}, par ${prev.updatedBy}). Rechargez la page.`);
+  return write(id, cleanSkill(v), { enabled: v.enabled ?? prev.enabled, code: prev.code || `essai-${shortId().slice(0, 6)}`, version: prev.version + 1, user });
+}
+
+/** Publie ou retire, sans créer de version. */
+export function publishSkill(id: string, enabled: boolean): SkillDef {
+  const s = { ...getSkill(id), enabled };
+  writeYaml(path.join(ROOT, id, 'skill.yaml'), s);
+  return s;
+}
+
+export function skillVersions(id: string) {
+  getSkill(id);
+  return fs
+    .readdirSync(dir(id))
+    .filter((f) => /^v\d+\.yaml$/.test(f))
+    .sort()
+    .reverse()
+    .map((f) => readYaml<SkillDef | null>(path.join(ROOT, id, f), null))
+    .filter((s): s is SkillDef => !!s?.name)
+    .map((s) => ({ version: s.version, name: s.name, updatedAt: s.updatedAt, updatedBy: s.updatedBy }));
+}
+
+/** Reprend une version passée : elle devient une nouvelle version. */
+export function restoreSkill(id: string, version: number, user: string): SkillDef {
+  const old = readYaml<SkillDef | null>(path.join(ROOT, id, `v${String(version).padStart(4, '0')}.yaml`), null);
+  if (!old) throw new SkillError(404, 'Version introuvable.');
+  return updateSkill(id, { ...cleanSkill(old), enabled: undefined }, user);
+}
+
+export function removeSkill(id: string) {
+  getSkill(id);
+  const to = path.join(DATA_DIR, 'skills-removed', `${id}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.renameSync(dir(id), to);
+}

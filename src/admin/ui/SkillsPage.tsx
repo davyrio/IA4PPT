@@ -1,0 +1,118 @@
+import { useEffect, useRef, useState } from 'react';
+import { FileUp, Loader2, Plus, BookOpenCheck } from 'lucide-react';
+import { createSkill, listSkills } from '../api';
+import { emptySkill, SkillSummary } from '../../skills/types';
+import { importSkillFile } from '../../skills/importZip';
+import { Badge, Card, Empty, Loading, Page } from './kit';
+import { go, useAdmin, when } from './hooks';
+import SkillEditor from './SkillEditor';
+
+export default function SkillsPage({ id }: { id?: string }) {
+  return id ? <SkillEditor key={id} id={id} /> : <SkillList />;
+}
+
+function SkillList() {
+  const { notify, fail } = useAdmin();
+  const [skills, setSkills] = useState<SkillSummary[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    listSkills()
+      .then(setSkills)
+      .catch((e) => {
+        notify(fail(e), 'error');
+        setSkills([]);
+      });
+  }, [notify, fail]);
+
+  const run = async (f: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await f();
+    } catch (e) {
+      notify(fail(e), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const add = () =>
+    run(async () => {
+      const s = await createSkill({ ...emptySkill(), name: 'Nouveau Skill' });
+      go('skills', s.id);
+    });
+  const importFile = (f: File) =>
+    run(async () => {
+      const r = await importSkillFile(f);
+      const s = await createSkill(r.skill);
+      notify(`« ${s.name} » importé en brouillon.`);
+      if (r.ignored.length) notify(`Non repris, car un Skill n'exécute pas de code : ${r.ignored.join(', ')}. Ses calculs sont à recréer dans l'onglet « Calculs ».`, 'info');
+      if (r.others.length) notify(`L'archive contient d'autres Skills, non importés : ${r.others.join(', ')}.`, 'info');
+      go('skills', s.id);
+    });
+
+  return (
+    <Page
+      title="Skills"
+      description="Méthodes prêtes à l'emploi : l'utilisateur choisit un Skill avec « / » ou le menu « + », et InexIA suit ses consignes pour construire la présentation."
+      actions={
+        <>
+          <input
+            ref={file}
+            type="file"
+            accept=".zip,.skill,.md"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void importFile(f);
+            }}
+          />
+          <button className="btn-secondary px-3 py-1.5 text-[13px]" disabled={busy} onClick={() => file.current?.click()}>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileUp className="h-3.5 w-3.5" />} Importer
+          </button>
+          <button className="btn-primary px-3 py-1.5 text-[13px]" disabled={busy} onClick={add}>
+            <Plus className="h-3.5 w-3.5" /> Nouveau Skill
+          </button>
+        </>
+      }
+    >
+      {!skills ? (
+        <Loading label="Lecture des Skills…" />
+      ) : (
+        <Card padded={false}>
+          {!skills.length ? (
+            <Empty icon={<BookOpenCheck className="h-5 w-5" />} title="Aucun Skill pour l'instant">
+              Créez-en un, ou importez une archive .zip au format standard (SKILL.md et ses références).
+            </Empty>
+          ) : (
+            <ul className="divide-y divide-ink-100 dark:divide-ink-800">
+              {skills.map((s) => (
+                <li key={s.id}>
+                  <button className="flex w-full items-start gap-4 px-5 py-4 text-left hover:bg-ink-50 dark:hover:bg-ink-800/50" onClick={() => go('skills', s.id)}>
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-700/20">
+                      <BookOpenCheck className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2">
+                        <span className="truncate text-[14px] font-medium">{s.name}</span>
+                        <Badge tone={s.enabled ? 'success' : 'neutral'} dot>
+                          {s.enabled ? 'Publié' : 'Brouillon'}
+                        </Badge>
+                      </span>
+                      <span className="mt-0.5 line-clamp-2 block text-[12.5px] text-ink-500">{s.description || 'Sans description'}</span>
+                    </span>
+                    <span className="shrink-0 text-right text-[12px] text-ink-500">
+                      Version {s.version}
+                      <span className="block text-ink-400">{when(s.updatedAt)}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+    </Page>
+  );
+}

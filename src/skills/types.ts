@@ -1,0 +1,114 @@
+/**
+ * Skill : méthode réutilisable pour créer une présentation. Des consignes, des fichiers attendus,
+ * une trame et des calculs déclaratifs ; jamais de code exécutable.
+ * Types partagés par le volet, l'administration et le serveur (aucune dépendance).
+ */
+
+/** Texte de référence joint au Skill (règles de calcul, catalogue, vocabulaire…). */
+export interface SkillReference {
+  name: string;
+  text: string;
+}
+
+/** Donnée que l'utilisateur doit fournir. */
+export interface SkillInput {
+  id: string;
+  label: string;
+  /** Fichier à joindre, ou information à donner dans la conversation */
+  kind: 'file' | 'text';
+  /** Extensions acceptées (« xlsx, csv ») ; vide : tout fichier pris en charge */
+  accept: string;
+  required: boolean;
+  hint: string;
+}
+
+/** Diapositive de la trame. */
+export interface SkillSlide {
+  id: string;
+  title: string;
+  /** Phrase à retenir imposée ; vide : rédigée par l'IA */
+  message: string;
+  /** Modèle de diapositive */
+  pattern: string;
+  /** Contenu attendu, en clair */
+  content: string;
+  required: boolean;
+  /** Quand la garder (diapositive facultative), en clair */
+  condition: string;
+  /** Données posées par le code : une ligne par rangée, cellules séparées par « | », valeurs {calcul} */
+  data: string;
+}
+
+export interface SkillSection {
+  id: string;
+  title: string;
+  divider: boolean;
+  slides: SkillSlide[];
+}
+
+export interface SkillOutline {
+  agenda: boolean;
+  closing: boolean;
+  /** L'IA peut ajouter des diapositives à la trame */
+  extra: boolean;
+  sections: SkillSection[];
+}
+
+/** Valeur calculée par le code à partir des données fournies. */
+export interface SkillFigure {
+  /** Nom repris dans les formules et la trame : « ca », « taux_marge » */
+  id: string;
+  label: string;
+  formula: string;
+  format: string;
+}
+
+export interface SkillContent {
+  name: string;
+  description: string;
+  instructions: string;
+  references: SkillReference[];
+  inputs: SkillInput[];
+  /** Connecteurs utiles (identifiants de l'administration) */
+  connectors: string[];
+  outline: SkillOutline;
+  figures: SkillFigure[];
+}
+
+export interface SkillDef extends SkillContent {
+  id: string;
+  /** Publié : proposé aux utilisateurs ; sinon brouillon, essayé avec son code */
+  enabled: boolean;
+  /** Code d'essai du brouillon, à taper après « / » */
+  code: string;
+  version: number;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+/** Entrée de la liste (sans les textes). */
+export interface SkillSummary {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  version: number;
+  updatedAt: string;
+  updatedBy: string;
+  inputs: SkillInput[];
+  connectors: string[];
+  slides: number;
+  figures: number;
+  code?: string;
+}
+
+export const emptySkill = (): SkillContent => ({
+  name: '',
+  description: '',
+  instructions: '',
+  references: [],
+  inputs: [],
+  connectors: [],
+  outline: { agenda: true, closing: true, extra: true, sections: [] },
+  figures: [],
+});

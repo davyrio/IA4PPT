@@ -1,5 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useState } from 'react';
-import { ArrowLeft, FileUp, LayoutDashboard, Library, Loader2, LogOut, Plug, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, FileUp, LayoutDashboard, Library, Loader2, LogOut, Plug, ShieldCheck, Sparkles, BookOpenCheck } from 'lucide-react';
 import { adminLogin, adminLogout, adminToken, getOverview, Overview } from '../api';
 import { useStore } from '../../state/store';
 import { AdminProvider } from './kit';
@@ -10,6 +10,7 @@ import LibraryPage from './LibraryPage';
 import ImportsPage from './ImportsPage';
 import ConnectorsPage from './ConnectorsPage';
 import SecurityPage from './SecurityPage';
+import SkillsPage from './SkillsPage';
 
 /**
  * Application d'administration (navigateur, hors PowerPoint) : menu latéral, une page par
@@ -22,6 +23,7 @@ const NAV: { group: string; items: { id: string; label: string; icon: typeof Lay
   {
     group: 'Contenus',
     items: [
+      { id: 'skills', label: 'Skills', icon: BookOpenCheck },
       { id: 'bibliotheque', label: 'Bibliothèque', icon: Library },
       { id: 'imports', label: 'Imports PPTX', icon: FileUp },
     ],
@@ -70,6 +72,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   else if (page === 'bibliotheque') content = <LibraryPage />;
   else if (page === 'imports') content = <ImportsPage />;
   else if (page === 'connecteurs') content = <ConnectorsPage id={route[1]} />;
+  else if (page === 'skills') content = <SkillsPage id={route[1]} />;
   else if (page === 'securite') content = <SecurityPage onChanged={() => getOverview().then(setOv)} />;
   else content = <DashboardPage overview={ov} />;
 

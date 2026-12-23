@@ -13,6 +13,8 @@ import { DATA_DIR, readConnectors } from './store.ts';
 import { adminView, authorizeUrlFor, call, checkUrl, findConnector, finishLogin, HttpError, logout, redirectUriFor, registerClient, removeConnector, saveConnector, startLogin, testConnector, tools, userConnectors } from './connectors.ts';
 import type { ConnectorInput } from './connectors.ts';
 import { discover } from './mcp.ts';
+import { allSkills, createSkill, getSkill, publishSkill, removeSkill, restoreSkill, SkillError, skillVersions, summary, updateSkill, usableSkill } from './skills.ts';
+import type { SkillContent } from '../src/skills/types.ts';
 import { connectedCounts, getToken, SID } from './vault.ts';
 
 /**
@@ -49,6 +51,16 @@ import { connectedCounts, getToken, SID } from './vault.ts';
  *   DELETE /api/admin/connectors/<id>
  *   POST   /api/admin/connectors/<id>/register   inscription automatique du client OAuth
  *   POST   /api/admin/connectors/<id>/login | logout | test   avec le compte de l'admin
+ *
+ * Skills — volet :
+ *   GET  /api/skills                 Skills publiés (sans leurs textes)
+ *   GET  /api/skills/<id>?code=      Skill complet (publié, ou brouillon avec son code d'essai)
+ *   GET  /api/skills/essai/<code>    brouillon portant ce code
+ * Skills — admin :
+ *   GET | POST        /api/admin/skills
+ *   GET | PUT | DELETE /api/admin/skills/<id>      { skill, version, enabled }
+ *   POST              /api/admin/skills/<id>/publish { enabled }
+ *   GET               /api/admin/skills/<id>/versions ; POST …/versions/<n>/restore
  */
 
 type Req = IncomingMessage & { url?: string };
@@ -280,6 +292,17 @@ async function route(req: Req, res: ServerResponse, url: URL) {
       return json(res, 200, await call(c, sid, b.name, b.arguments ?? {}));
     }
   }
+  // Skills : volet
+  if (p === '/api/skills' && m === 'GET') return json(res, 200, { skills: allSkills().filter((s) => s.enabled).map((s) => summary(s)) });
+  const trial = /^\/api\/skills\/essai\/(essai-[\w-]+)$/.exec(p);
+  if (trial && m === 'GET') {
+    const s = allSkills().find((x) => x.code === trial[1]);
+    if (!s) throw new HttpError(404, "Aucun Skill n'a ce code d'essai.");
+    return json(res, 200, { skill: summary(s, true) });
+  }
+  const us = /^\/api\/skills\/([\w-]+)$/.exec(p);
+  if (us && m === 'GET') return json(res, 200, { skill: usableSkill(us[1], url.searchParams.get('code') ?? undefined) });
+
   if (p === '/api/oauth/start' && m === 'GET') {
     try {
       return redirect(res, authorizeUrlFor(url.searchParams.get('state') ?? ''));
@@ -307,6 +330,29 @@ async function route(req: Req, res: ServerResponse, url: URL) {
 
   if (p.startsWith('/api/admin/')) {
     if (!authorized(req, m === 'GET' && /\/slides\/\d+\.png$/.test(p) ? url : undefined)) return json(res, 401, { error: 'Session admin expirée : reconnectez-vous.' });
+
+    // Skills : administration
+    if (p === '/api/admin/skills') {
+      if (m === 'GET') return json(res, 200, { skills: allSkills().map((s) => summary(s, true)) });
+      if (m === 'POST') return json(res, 200, { skill: createSkill((await readBody<{ skill?: Partial<SkillContent> }>(req, 3_000_000)).skill ?? {}, adminCredentials().user) });
+    }
+    const sk = /^\/api\/admin\/skills\/([\w-]+)(?:\/(publish|versions)(?:\/(\d+)\/restore)?)?$/.exec(p);
+    if (sk) {
+      const [, id, part, version] = sk;
+      const user = adminCredentials().user;
+      if (!part && m === 'GET') return json(res, 200, { skill: getSkill(id) });
+      if (!part && m === 'PUT') {
+        const b = await readBody<{ skill?: Partial<SkillContent>; version?: number; enabled?: boolean }>(req, 3_000_000);
+        return json(res, 200, { skill: updateSkill(id, { ...(b.skill ?? {}), enabled: b.enabled }, user, b.version) });
+      }
+      if (!part && m === 'DELETE') {
+        removeSkill(id);
+        return json(res, 200, { ok: true });
+      }
+      if (part === 'publish' && m === 'POST') return json(res, 200, { skill: publishSkill(id, !!(await readBody<{ enabled?: boolean }>(req)).enabled) });
+      if (part === 'versions' && !version && m === 'GET') return json(res, 200, { versions: skillVersions(id) });
+      if (part === 'versions' && version && m === 'POST') return json(res, 200, { skill: restoreSkill(id, Number(version), user) });
+    }
 
     if (p === '/api/admin/litellm') {
       if (m === 'GET') {
@@ -498,6 +544,6 @@ export function apiHandler() {
   return (req: Req, res: ServerResponse, next: Next) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (!url.pathname.startsWith('/api/')) return next();
-    route(req, res, url).catch((e) => (e instanceof HttpError ? json(res, e.status, { error: e.message, ...e.extra }) : json(res, 500, { error: e instanceof Error ? e.message : String(e) })));
+    route(req, res, url).catch((e) => (e instanceof SkillError ? json(res, e.status, { error: e.message }) : e instanceof HttpError ? json(res, e.status, { error: e.message, ...e.extra }) : json(res, 500, { error: e instanceof Error ? e.message : String(e) })));
   };
 }

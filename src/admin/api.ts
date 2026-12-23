@@ -1,4 +1,5 @@
 import { sessionId } from '../connectors/client';
+import type { SkillContent, SkillDef, SkillSummary } from '../skills/types';
 /** Appels à l'API d'administration du serveur (jeton de session gardé pour l'onglet). */
 const TOKEN = 'inexia.admin.token';
 
@@ -229,3 +230,20 @@ export const connectorLogin = (id: string) => call<{ url: string }>(cpath(id, 'l
 export const connectorLogout = (id: string) => call<{ ok: true }>(cpath(id, 'logout'), { method: 'POST', headers: asMe() });
 export const testConnectorApi = (id: string) =>
   call<{ server: { name?: string; version?: string; protocol?: string; instructions?: string }; tools: McpToolInfo[] }>(cpath(id, 'test'), { method: 'POST', headers: asMe() });
+
+// ——— Skills ———
+
+export const listSkills = () => call<{ skills: SkillSummary[] }>('skills').then((r) => r.skills);
+export const getSkill = (id: string) => call<{ skill: SkillDef }>(`skills/${encodeURIComponent(id)}`).then((r) => r.skill);
+export const createSkill = (skill: SkillContent) => call<{ skill: SkillDef }>('skills', { method: 'POST', body: JSON.stringify({ skill }) }).then((r) => r.skill);
+export const saveSkill = (id: string, skill: SkillContent, version: number) => call<{ skill: SkillDef }>(`skills/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ skill, version }) }).then((r) => r.skill);
+export const publishSkill = (id: string, enabled: boolean) => call<{ skill: SkillDef }>(`skills/${encodeURIComponent(id)}/publish`, { method: 'POST', body: JSON.stringify({ enabled }) }).then((r) => r.skill);
+export const deleteSkill = (id: string) => call<{ ok: true }>(`skills/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export interface SkillVersion {
+  version: number;
+  name: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+export const skillVersions = (id: string) => call<{ versions: SkillVersion[] }>(`skills/${encodeURIComponent(id)}/versions`).then((r) => r.versions);
+export const restoreSkill = (id: string, version: number) => call<{ skill: SkillDef }>(`skills/${encodeURIComponent(id)}/versions/${version}/restore`, { method: 'POST' }).then((r) => r.skill);

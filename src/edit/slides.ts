@@ -471,7 +471,7 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
     planSlide.title = r.title;
     planSlide.message = r.message;
   } else {
-    spec = await writeSlideContent({ settings: ctx.settings, plan: planWithSlide, slide: planSlide, brief: ctx.brief, attachments: ctx.attachments, signal: ctx.signal, tools: ctx.tools, onProgress: ctx.onProgress });
+    spec = await writeSlideContent({ settings: ctx.settings, plan: planWithSlide, slide: planSlide, brief: ctx.brief, attachments: ctx.attachments, signal: ctx.signal, tools: ctx.tools, onProgress: ctx.onProgress, area: ctx.profile.contentArea });
   }
 
   // Visuel de la trame : le suivant pour « autre visuel », sinon le même s'il convient encore
@@ -491,7 +491,7 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
         const at = options.findIndex((v) => v.id === sel.visual);
         visual = at < 0 ? options[0] : options[(at + 1) % options.length];
         if (options.length === 1 && at === 0) note = 'Un seul visuel convient à ce contenu.';
-      } else visual = options.find((v) => v.id === sel.visual) ?? freshVisual(options, uses, sel.id);
+      } else visual = options.find((v) => v.id === sel.visual) ?? freshVisual(options, uses, spec.pattern, sel.index - 1, sel.id);
     }
   }
   if (action.type === 'visual' && action.visual !== 'none' && !visual) throw new Error('visuels de la trame désactivés dans les Réglages');

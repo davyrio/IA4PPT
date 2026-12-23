@@ -20,6 +20,8 @@ export interface VisualBox {
   h: number;
   sz: number;
   paras: number;
+  /** Côté libre où la zone peut s'élargir (calculé au chargement) */
+  side?: 'l' | 'r';
 }
 
 /**
@@ -64,8 +66,8 @@ export interface VisualItem {
 }
 
 const EMU_PER_CM = 360000;
-/** Réduction de texte admise avant de renoncer au visuel */
-const MIN_SHRINK = 0.72;
+/** Réduction de texte admise avant de renoncer au visuel ; MIN_SIZE garantit la lisibilité */
+const MIN_SHRINK = 0.55;
 
 let library: Promise<Visual[]> | undefined;
 
@@ -75,7 +77,7 @@ export function loadVisuals(): Promise<Visual[]> {
       if (!r.ok) throw new Error(`bibliothèque de visuels introuvable (${r.status})`);
       return r.json();
     })
-    .then((j: { visuals: Visual[] }) => j.visuals)
+    .then((j: { visuals: Visual[] }) => j.visuals.map(withSides))
     .catch((e) => {
       library = undefined;
       throw e;
@@ -263,6 +265,36 @@ const boxParas = (fields: string[][], get: (k: string) => string | undefined): F
 /** Échelle du visuel posé dans une zone (cm). */
 export const visualScale = (v: { w: number; h: number }, area?: Rect) => (area ? Math.min(1.08, (area.w * EMU_PER_CM) / v.w, (area.h * EMU_PER_CM) / v.h) : 1);
 
+/** Largeur maximale d'une zone élargie (cm, sur la diapositive) : au-delà, les lignes sont trop longues */
+const WIDE_MAX = 8;
+const WIDE_MAX_ONE = 14;
+
+/** Visuel limité par sa hauteur : de combien ses zones de bord s'élargissent dans les marges (EMU, repère de la trame). */
+function widening(v: Visual, dims: { w: number; h: number }, area?: Rect): { l: number; r: number } {
+  const none = { l: 0, r: 0 };
+  if (!area) return none;
+  const outer = v.boxes.filter((b) => b.side);
+  if (!outer.length) return none;
+  const scale = visualScale(dims, area);
+  const free = (area.w * EMU_PER_CM) / scale - dims.w;
+  if (free < dims.w * 0.08) return none;
+  const l = outer.some((b) => b.side === 'l');
+  const r = outer.some((b) => b.side === 'r');
+  const cap = ((l && r ? WIDE_MAX : WIDE_MAX_ONE) * EMU_PER_CM) / scale - Math.max(...outer.map((b) => b.w));
+  const by = Math.max(0, Math.min(l && r ? free / 2 : free, cap));
+  return { l: l ? by : 0, r: r ? by : 0 };
+}
+
+/** Un visuel réduit garde des textes lisibles : ils remontent jusqu'à ce corps si leur zone le permet. */
+const COMFORT_SIZE = 1000;
+
+function fitFactor(paras: FitPara[], w: number, h: number, sz: number, scale: number, grow: number): number {
+  const f = shrinkNeeded(paras, w, h, sz, grow);
+  if (f < 1 || sz * scale >= COMFORT_SIZE) return f;
+  for (let up = Math.min(1 / scale, COMFORT_SIZE / (sz * scale)); up > 1; up -= 0.04) if (shrinkNeeded(paras, w, h, sz * up, grow) >= 1) return up;
+  return 1;
+}
+
 /** Corps minimal lisible après réduction (centièmes de point) */
 const MIN_SIZE = 880;
 
@@ -271,12 +303,65 @@ export function visualFits(v: Visual, s: AnySpec, area?: Rect): boolean {
   const c = resolve(v, s);
   if (!c) return false;
   const scale = Math.min(1, visualScale(c, area));
+  const wide = v.grid ? { l: 0, r: 0 } : widening(v, c, area);
   return v.boxes.every((b) => {
     // Zones des lignes et colonnes retirées : sans objet
     if (b.fields.some((keys) => keys.some((k) => c.get(k) === undefined))) return true;
-    const f = shrinkNeeded(boxParas(b.fields, c.get), b.w, b.h, b.sz, v.grow);
+    const f = fitFactor(boxParas(b.fields, c.get), b.w + (b.side ? wide[b.side] : 0), b.h, b.sz, scale, v.grow);
     return f >= MIN_SHRINK && b.sz * scale * f >= MIN_SIZE;
   });
+}
+
+/** Longueurs de texte (caractères) qu'un nombre d'éléments peut avoir pour tenir dans un visuel. */
+export interface VisualBudget {
+  n: number;
+  title: number;
+  text: number;
+}
+
+/** Texte d'essai : mots de longueur courante. */
+const sample = (n: number) => 'exemple '.repeat(Math.ceil(n / 8)).slice(0, n).trim();
+
+/** Place qu'offre un visuel à chaque élément ; undefined s'il ne reste rien d'utile. */
+function budgetOf(v: Visual, pattern: AnySpec['pattern'], n: number, area: Rect): VisualBudget | undefined {
+  const scale = Math.min(1, visualScale(v, area));
+  const wide = widening(v, v, area);
+  const fits = (title: number, text: number, min: number) =>
+    v.boxes.every((b) => {
+      const get = (k: string) => (k.endsWith('.text') ? sample(text) : k.endsWith('.value') ? (pattern === 'timeline' ? 'T1 2027' : pattern === 'kpis' ? '+300 %' : '01') : sample(title));
+      const f = fitFactor(boxParas(b.fields, get), b.w + (b.side ? wide[b.side] : 0), b.h, b.sz, scale, v.grow);
+      return f >= MIN_SHRINK && b.sz * scale * f >= min;
+    });
+  // Longueurs visées pour un corps confortable ; à défaut, le plus petit corps admis
+  let min = COMFORT_SIZE;
+  let title = [28, 22, 18].find((t) => fits(t, 36, min));
+  if (!title) {
+    min = MIN_SIZE;
+    title = [28, 22, 18, 14].find((t) => fits(t, 24, min));
+  }
+  if (!title) return undefined;
+  if (!v.boxes.some((b) => b.fields.flat().some((k) => k.endsWith('.text')))) return { n, title, text: 0 };
+  let text = 24;
+  while (text < 200 && fits(title, text + 6, min)) text += 6;
+  return { n, title, text };
+}
+
+/** Pour chaque nombre d'éléments que la bibliothèque sait présenter, les longueurs à respecter. */
+export function visualBudgets(lib: Visual[], pattern: AnySpec['pattern'], area: Rect): VisualBudget[] {
+  const byCount = new Map<number, VisualBudget[]>();
+  for (const v of lib)
+    for (const n of (!v.grid && v.fits[pattern]) || []) {
+      const b = budgetOf(v, pattern, n, area);
+      if (b) byCount.set(n, [...(byCount.get(n) ?? []), b]);
+    }
+  return [...byCount]
+    .sort(([a], [b]) => a - b)
+    .map(([n, list]) => {
+      // Deux visuels possibles au moins, quand la bibliothèque le permet : de quoi varier
+      const sorted = list.sort((a, b) => b.text - a.text);
+      const b = sorted[Math.min(1, sorted.length - 1)];
+      return { n, title: Math.min(b.title, sorted[0].title), text: b.text };
+    });
 }
 
 /** Visuel retenu pour un contenu ; `turn` fait tourner les visuels possibles au fil de la présentation. */
@@ -349,13 +434,17 @@ export function fillVisual(v: Visual, s: AnySpec, area: Rect): { xml: string; bo
   const root = doc.documentElement;
   if (v.grid && c.plan) applyGridPlan(root, v.grid, c.plan);
   const scale = visualScale(c, area);
-  const w = Math.round(c.w * scale);
+  const wide = v.grid ? { l: 0, r: 0 } : widening(v, c, area);
+  if (wide.l || wide.r) widenShapes(root, v, wide);
+  const w = Math.round((c.w + wide.l + wide.r) * scale);
   const h = Math.round(c.h * scale);
   const xfrm = root.getElementsByTagNameNS(NS_A, 'xfrm')[0];
   const off = xfrm.getElementsByTagNameNS(NS_A, 'off')[0];
   const ext = xfrm.getElementsByTagNameNS(NS_A, 'ext')[0];
   const chExt = xfrm.getElementsByTagNameNS(NS_A, 'chExt')[0];
-  chExt.setAttribute('cx', String(Math.round(c.w)));
+  chExt.setAttribute('cx', String(Math.round(c.w + wide.l + wide.r)));
+  const chOff = xfrm.getElementsByTagNameNS(NS_A, 'chOff')[0];
+  if (wide.l && chOff) chOff.setAttribute('x', String(Math.round(Number(chOff.getAttribute('x')) - wide.l)));
   chExt.setAttribute('cy', String(Math.round(c.h)));
   const x = Math.round(area.x * EMU_PER_CM + (area.w * EMU_PER_CM - w) / 2);
   const y = Math.round(area.y * EMU_PER_CM + (area.h * EMU_PER_CM - h) / 2);
@@ -372,7 +461,7 @@ export function fillVisual(v: Visual, s: AnySpec, area: Rect): { xml: string; bo
 
   // Jetons remplacés, forme par forme ; réduction du corps si le texte est long, la même pour
   // toutes les formes de même rôle (tous les textes d'éléments, tous les titres…)
-  const shapes: { sp: Element; f: number; role: string }[] = [];
+  const shapes: { sp: Element; f: number; role: string; sz: number }[] = [];
   for (const sp of Array.from(root.getElementsByTagNameNS(NS_P, 'sp'))) {
     const ts = Array.from(sp.getElementsByTagNameNS(NS_A, 't')).filter((t) => TOKEN.test(t.textContent ?? ''));
     if (!ts.length) continue;
@@ -386,20 +475,115 @@ export function fillVisual(v: Visual, s: AnySpec, area: Rect): { xml: string; bo
     const fields = [...paras.values()];
     const size = trameSize(sp, root);
     const runSz = Number(ts[0].parentElement?.getElementsByTagNameNS(NS_A, 'rPr')[0]?.getAttribute('sz') ?? 1400) / Math.min(1, scale);
-    const f = size ? shrinkNeeded(boxParas(fields, c.get), size.w, size.h, runSz, v.grow) : 1;
-    shapes.push({ sp, f, role: fields.map((k) => k.map(c.role).join('+')).join('|') });
+    const f = size ? fitFactor(boxParas(fields, c.get), size.w, size.h, runSz, Math.min(1, scale), v.grow) : 1;
+    shapes.push({ sp, f, sz: runSz * Math.min(1, scale), role: fields.map((k) => k.map(c.role).join('+')).join('|') });
   }
   const byRole = new Map<string, number>();
-  for (const x of shapes) byRole.set(x.role, Math.min(byRole.get(x.role) ?? 1, x.f));
+  for (const x of shapes) byRole.set(x.role, Math.min(byRole.get(x.role) ?? 9, x.f));
   for (const x of shapes) {
     const f = byRole.get(x.role)!;
-    if (f < 1)
-      for (const r of Array.from(x.sp.getElementsByTagNameNS(NS_A, 'rPr'))) {
-        const sz = Number(r.getAttribute('sz') ?? 0);
-        if (sz) r.setAttribute('sz', String(Math.max(700, Math.round(sz * f))));
-      }
+    // La place est calculée au corps du premier texte (le titre) : les plus petits peuvent monter jusque-là
+    const floor = Math.max(700, Math.min(COMFORT_SIZE, x.sz * f));
+    for (const r of Array.from(x.sp.getElementsByTagNameNS(NS_A, 'rPr'))) {
+      const sz = Number(r.getAttribute('sz') ?? 0);
+      if (sz) r.setAttribute('sz', String(Math.round(Math.max(floor, sz * f))));
+    }
   }
   return { xml: new XMLSerializer().serializeToString(root), box: { x: x / EMU_PER_CM, y: y / EMU_PER_CM, w: w / EMU_PER_CM, h: h / EMU_PER_CM } };
+}
+
+const childOf = (el: Element | undefined, name: string) => el && Array.from(el.children).find((c) => c.localName === name);
+
+/** Formes simples d'un visuel, dans le repère de sa trame, avec l'échelle des groupes qui les contiennent. */
+function leavesOf(root: Element) {
+  const out: { el: Element; x: number; y: number; w: number; h: number; sx: number }[] = [];
+  const walk = (g: Element, sx: number, sy: number, ox: number, oy: number) => {
+    for (const el of Array.from(g.children)) {
+      if (!['sp', 'grpSp', 'cxnSp', 'pic'].includes(el.localName)) continue;
+      const r = shapeXfrm(el);
+      if (!r) continue;
+      const box = { x: ox + r.x * sx, y: oy + r.y * sy, w: r.w * sx, h: r.h * sy };
+      // Quart de tour : largeur et hauteur vues s'échangent autour du centre
+      const quarter = Math.round(Number(r.off.parentElement?.getAttribute('rot') ?? 0) / 5400000) % 2 !== 0;
+      const seen = quarter ? { x: box.x + (box.w - box.h) / 2, y: box.y + (box.h - box.w) / 2, w: box.h, h: box.w } : box;
+      if (el.localName !== 'grpSp') out.push({ el, ...seen, sx });
+      else {
+        const xf = childOf(childOf(el, 'grpSpPr'), 'xfrm');
+        const e = childOf(xf, 'chExt');
+        const o = childOf(xf, 'chOff');
+        const kx = box.w / Math.max(1, Number(e?.getAttribute('cx') ?? r.w));
+        const ky = box.h / Math.max(1, Number(e?.getAttribute('cy') ?? r.h));
+        walk(el, kx, ky, box.x - Number(o?.getAttribute('x') ?? r.x) * kx, box.y - Number(o?.getAttribute('y') ?? r.y) * ky);
+      }
+    }
+  };
+  walk(root, 1, 1, 0, 0);
+  return out;
+}
+
+const tokensOf = (el: Element) => [...(el.textContent ?? '').matchAll(/\{\{(\d+\.\w+)\}\}/g)].map((m) => m[1]);
+const sameKeys = (a: string[], b: string[]) => a.length === b.length && a.every((k) => b.includes(k));
+
+/**
+ * Zones de texte posées au bord du visuel, sans rien au-delà : elles peuvent s'élargir vers les
+ * marges. Seulement si toutes les zones de texte (hors numéros) sont dans ce cas.
+ */
+function withSides(v: Visual): Visual {
+  if (v.grid) return v;
+  try {
+    const root = new DOMParser().parseFromString(v.xml, 'application/xml').documentElement;
+    const leaves = leavesOf(root);
+    const sides = v.boxes.map((b): 'l' | 'r' | undefined | null => {
+      const keys = b.fields.flat();
+      if (keys.every((k) => k.endsWith('.value'))) return undefined;
+      const me = leaves.find((x) => sameKeys(tokensOf(x.el), keys));
+      if (!me || childOf(childOf(me.el, 'spPr'), 'solidFill') || childOf(childOf(me.el, 'spPr'), 'gradFill')) return null;
+      const beside = leaves.filter((x) => x !== me && x.y < me.y + me.h && x.y + x.h > me.y);
+      // Fond sous le texte (panneau, flèche) : la zone ne peut pas en sortir ; un arc a un cadre bien plus grand
+      const tol = me.w * 0.05;
+      if (beside.some((x) => !tokensOf(x.el).length && x.w * x.h < 12 * me.w * me.h && x.x <= me.x + tol && x.x + x.w >= me.x + me.w - tol && x.y <= me.y + me.h / 2 && x.y + x.h >= me.y + me.h / 2)) return null;
+      const right = !beside.some((x) => x.x + x.w / 2 > me.x + me.w);
+      const left = !beside.some((x) => x.x + x.w / 2 < me.x);
+      return right === left ? null : right ? 'r' : 'l';
+    });
+    if (sides.includes(null)) return v;
+    return { ...v, boxes: v.boxes.map((b, i) => ({ ...b, side: sides[i] ?? undefined })) };
+  } catch {
+    return v;
+  }
+}
+
+/** Élargit les zones de bord ; un texte centré s'aligne du côté du dessin pour en rester proche. */
+function widenShapes(root: Element, v: Visual, by: { l: number; r: number }) {
+  for (const leaf of leavesOf(root)) {
+    const keys = tokensOf(leaf.el);
+    const side = keys.length ? v.boxes.find((b) => sameKeys(b.fields.flat(), keys))?.side : undefined;
+    if (!side) continue;
+    const { off, ext, x, w } = shapeXfrm(leaf.el)!;
+    ext.setAttribute('cx', String(Math.round(w + by[side] / leaf.sx)));
+    if (side === 'l') off.setAttribute('x', String(Math.round(x - by.l / leaf.sx)));
+    for (const p of Array.from(leaf.el.getElementsByTagNameNS(NS_A, 'p'))) {
+      let pr = childOf(p, 'pPr');
+      if (!pr) {
+        pr = root.ownerDocument.createElementNS(NS_A, 'a:pPr');
+        p.insertBefore(pr, p.firstChild);
+      }
+      pr.setAttribute('algn', side === 'l' ? 'r' : 'l');
+    }
+    // Sur le fond blanc de la diapositive : texte foncé (certains visuels importés l'ont très pâle)
+    for (const t of Array.from(leaf.el.getElementsByTagNameNS(NS_A, 't'))) {
+      const rPr = /\.text\}\}/.test(t.textContent ?? '') ? childOf(t.parentElement ?? undefined, 'rPr') : undefined;
+      if (!rPr) continue;
+      const fill = root.ownerDocument.createElementNS(NS_A, 'a:solidFill');
+      const color = root.ownerDocument.createElementNS(NS_A, 'a:srgbClr');
+      color.setAttribute('val', '404040');
+      fill.appendChild(color);
+      const old = childOf(rPr, 'solidFill');
+      const line = childOf(rPr, 'ln');
+      if (old) rPr.replaceChild(fill, old);
+      else rPr.insertBefore(fill, line ? line.nextSibling : rPr.firstChild);
+    }
+  }
 }
 
 /** Taille d'une forme dans la trame (EMU), groupes intermédiaires compris (sans le groupe du visuel). */

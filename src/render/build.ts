@@ -356,6 +356,7 @@ export async function buildPresentation(opts: {
           brief: opts.brief,
           attachments: opts.attachments,
           signal: opts.signal,
+          area: profile.contentArea,
           onSources: (s) => result.sources.push(...s),
           onProgress: (p) => {
             const t = lastThought(p.thinking, 140);
@@ -378,6 +379,7 @@ export async function buildPresentation(opts: {
   // Premier visuel et premier dessin tirés au sort : deux présentations ne commencent pas pareil
   const start = Math.floor(Math.random() * 60);
   let looks = start;
+  let lastVisual: string | undefined;
 
   const starter = await emptyStarter();
   const todoTitles = new Set<string>();
@@ -427,9 +429,12 @@ export async function buildPresentation(opts: {
         else {
           const turn = turns.get(spec.pattern) ?? start;
           visual = pickVisual(library, spec, area, turn);
+          // Deux cartes de suite n'ont pas le même visuel : à défaut d'un autre, un dessin composé
+          if (visual && spec.pattern === 'cards' && visual.id === lastVisual) visual = pickVisual(library, spec, area, turn, visual.id);
           if (visual) turns.set(spec.pattern, turn + 1);
         }
       }
+      if (item.kind === 'content') lastVisual = visual?.id;
       r = await renderItem(item, deck, profile, spec, fallback, buildId, visual, spec?.pattern === 'cards' && !visual ? looks++ % CARD_LOOKS : 0);
     } catch (e) {
       // Contenu refusé par PowerPoint : diapositive refaite en texte simple, signalée

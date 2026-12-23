@@ -71,10 +71,14 @@ export function freshAccent(profile: TemplateProfile, uses: SlideUse[], at: numb
   return leastUsed(partAccents(profile), used, [before, after]) ?? '#C00000';
 }
 
-export const freshVisual = (options: Visual[], uses: SlideUse[], self?: string): Visual | undefined => {
-  const id = leastUsed(options.map((v) => v.id), uses.filter((u) => u.id !== self).map((u) => u.visual));
+/** Visuel le moins employé ; pour des cartes, jamais celui d'une voisine (un dessin composé le remplace). */
+export function freshVisual(options: Visual[], uses: SlideUse[], pattern: PatternId, at: number, self?: string): Visual | undefined {
+  const others = uses.filter((u) => u.id !== self);
+  const near = pattern === 'cards' ? [others[at - 1]?.visual, others[at]?.visual] : [];
+  const ids = options.map((v) => v.id).filter((id) => !near.includes(id));
+  const id = leastUsed(ids, others.map((u) => u.visual));
   return options.find((v) => v.id === id);
-};
+}
 
 /** Dessins possibles des cartes quand aucun visuel de la trame ne convient. */
 export const CARD_LOOKS = 4;

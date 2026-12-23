@@ -75,7 +75,7 @@ export async function insertAddition(o: { slide: PlanSlide; spec: AnySpec; headi
   const uses = await readUses().catch(() => [] as SlideUse[]);
   const { item, deck } = contentItem(o.profile, o.slide, o.heading, o.accent ?? freshAccent(o.profile, uses, o.at), o.footer, o.turn);
   const library = o.settings.visuals !== false ? await loadVisuals().catch(() => undefined) : undefined;
-  const visual = library && freshVisual(visualsFor(library, o.spec, reserve(o.profile.contentArea, takeawayOf(o.spec))), uses);
+  const visual = library && freshVisual(visualsFor(library, o.spec, reserve(o.profile.contentArea, takeawayOf(o.spec))), uses, o.spec.pattern, o.at);
   const r = await renderItem(item, deck, o.profile, o.spec, undefined, o.buildId, visual, freshLook(uses));
   await PowerPoint.run(async (ctx) => {
     ctx.presentation.slides.getItem(r.slideId).moveTo(o.at);

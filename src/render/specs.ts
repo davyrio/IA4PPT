@@ -125,7 +125,8 @@ export function normalise(s: AnySpec): AnySpec {
       const bound = (v: number) => Math.min(n, Math.max(1, Math.round(Number.isFinite(v) ? v : 1)));
       const tasks = clip(s.spec.tasks, 1, 12, () => ({ group: '', label: TODO, start: 1, end: 1, tag: '', load: '' })).map((t) => {
         const start = bound(t.start);
-        return { ...t, start, end: Math.max(start, bound(t.end)) };
+        // Charge inconnue : colonne étroite, laissée vide plutôt qu'une mention « à compléter » illisible
+        return { ...t, load: /compléter/i.test(t.load) ? '' : t.load, start, end: Math.max(start, bound(t.end)) };
       });
       return { ...s, spec: { ...s.spec, periods, tasks, legend: s.spec.legend.slice(0, 6) } };
     }

@@ -640,3 +640,9 @@ Un Skill est une méthode réutilisable (consignes, fichiers attendus, trame cib
 - **Hors plan** (`src/render/variety.ts`) : modèle, visuel, dessin et couleur les moins employés dans la présentation ; sous un intercalaire, la couleur de la partie.
 - **Cartes** : quatre dessins (étiquette `INEXIA_LOOK`) quand aucun visuel de la trame ne convient.
 - **Parties** : ordre des couleurs tiré au sort par plan (`PlanDoc.palette`), stable ensuite, sans répétition avant un tour complet. Les anciens plans gardent l'ordre du masque.
+
+## 12. Visuels de la bibliothèque réellement utilisés (fait)
+
+- Le rédacteur reçoit les nombres d'éléments et les longueurs que la bibliothèque active sait présenter (`visualBudgets`, `visualGuide`) ; un texte un peu trop long est resserré une fois, chiffres gardés (`fitToVisuals`). Une reprise « sans perte » n'est jamais resserrée.
+- Visuels limités par leur hauteur : les textes de bord s'élargissent dans les marges (`withSides`, `widening`). Un visuel réduit garde ses textes à 10 pt si la place le permet.
+- Sans visuel possible aujourd'hui : cartes à plus de 6, lignes à 4 ou 5, chiffres clés à 2 ou 4, étapes à 5, frise à 3 ou 6, tableaux de plus de 5 lignes ou sans colonne mise en avant.

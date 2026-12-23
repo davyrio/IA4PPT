@@ -1703,7 +1703,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const n = o.slides.length;
       say(n > 1 ? `Rédaction de ${n} diapositives…` : `Rédaction de « ${o.slides[0].title} »…`);
       const tools = await slideTools(uses, signal, (u) => say(`${u.connectorName} : ${u.title}…`));
-      const drafts = o.slides.map((slide) => writeSlideContent({ settings, plan: context, slide, brief: transcriptOf(history).slice(-12000), attachments, signal, tools, onProgress: think }).then((spec) => ({ spec }), (error) => ({ error })));
+      const drafts = o.slides.map((slide) => writeSlideContent({ settings, area: profile.contentArea, plan: context, slide, brief: transcriptOf(history).slice(-12000), attachments, signal, tools, onProgress: think }).then((spec) => ({ spec }), (error) => ({ error })));
       putChange(change, () => ({ id: change, hostId: host?.id, planBefore: host?.plan, entries: [] }));
       let plan = host?.plan;
       let around = slides.slice(0, o.after);

@@ -232,6 +232,8 @@ export async function draftSource(s: Source, o: Outline, ctx: ActionContext): Pr
       slide: { ...slide, content: `Contenu de la diapositive d'origine, à reprendre en entier : chaque information, chaque chiffre, chaque nom. Reprends seulement ce qui est écrit : ni élément ajouté, ni mention « à compléter » ; un champ sans matière reste vide. Les valeurs sont recopiées exactement.\n${body.join('\n').slice(0, 8000)}${extra}` },
       brief: '',
       signal: ctx.signal,
+      area: ctx.profile.contentArea,
+      whole: true,
     });
   const first = await write('');
   const lost = missingLines(body, `${o.title} ${o.message} ${specText(first)}`);

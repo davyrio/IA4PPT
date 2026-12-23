@@ -1210,7 +1210,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const sl = await readSlide(slideId);
         if (!sl) throw new Error('diapositive introuvable');
         const charter = sl.table || sl.chart;
-        const { texts, tooBig } = await slideMaterial(slideId);
+        const { texts, tooBig, long } = await slideMaterial(slideId);
+        if (long) return setProposal({ slideId, loading: false, charter, pattern: 'table', reason: `Tableau de ${long.rows.length} lignes : toutes reprises, telles quelles, dans le modèle Tableau.` });
         // Un modèle n'aurait gardé qu'une partie des données
         if (tooBig) return setProposal({ slideId, loading: false, charter, reason: `${tooBig} : trop de données pour un modèle, la diapositive est seulement mise à la charte.` });
         if (!texts.length) throw new Error('aucun contenu à mettre en forme sur cette diapositive');
@@ -1242,8 +1243,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const sl = await readSlide(slideId);
         // Images et graphismes ne seraient pas repris : laissée à la décision de l'utilisateur
         if (!sl?.free || (await slideObjects(slideId))) return;
-        const { texts, tooBig } = await slideMaterial(slideId);
-        if (tooBig) await slideAction({ type: 'charter' }, sl);
+        const { texts, tooBig, long } = await slideMaterial(slideId);
+        if (long) await slideAction({ type: 'pattern', pattern: 'table' }, sl);
+        else if (tooBig) await slideAction({ type: 'charter' }, sl);
         else if (texts.length) {
           const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts });
           await slideAction({ type: 'pattern', pattern: p.pattern, title: p.title }, sl);

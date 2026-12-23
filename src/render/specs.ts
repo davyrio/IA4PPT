@@ -73,6 +73,8 @@ const clip = <T,>(a: T[], min: number, max: number, filler: () => T): T[] => {
   return out;
 };
 const TODO = '[à compléter]';
+/** Lignes qu'un tableau peut porter (les longs tableaux collés sont repris en entier). */
+export const LONG_TABLE_ROWS = 20;
 
 /** Ramène le contenu aux bornes du modèle (l'IA peut en donner trop ou trop peu). */
 export function normalise(s: AnySpec): AnySpec {
@@ -129,7 +131,7 @@ export function normalise(s: AnySpec): AnySpec {
     }
     case 'table': {
       const headers = clip(s.spec.headers, 1, 6, () => '');
-      const rows = clip(s.spec.rows, 1, 10, () => []).map((r) => clip(r, headers.length, headers.length, () => ''));
+      const rows = clip(s.spec.rows, 1, LONG_TABLE_ROWS, () => []).map((r) => clip(r, headers.length, headers.length, () => ''));
       const highlight = Math.min(Math.max(0, headers.length - 1), Math.max(0, Math.round(Number(s.spec.highlight) || 0)));
       return { ...s, spec: { ...s.spec, headers, rows, highlight } };
     }

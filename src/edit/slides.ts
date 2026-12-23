@@ -8,7 +8,7 @@ import { availablePatterns, PatternId, patternLabel, PATTERNS } from '../planner
 import { PlanDoc, PlanSlide } from '../planner/plan';
 import { buildDeck, contentItem } from '../render/deck';
 import { writeSlideContent } from '../render/content';
-import { AnySpec, normalise, SPEC_GUIDES, SPEC_SCHEMAS } from '../render/specs';
+import { AnySpec, LONG_TABLE_ROWS, normalise, SPEC_GUIDES, SPEC_SCHEMAS } from '../render/specs';
 import { renderItem, SlideMeta, specText } from '../render/build';
 import { mix, reserve } from '../render/compose';
 import { chartData, charterChartXml } from './chartStyle';
@@ -398,9 +398,12 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
   const plan = ctx.plan && ctx.plan.sections.some((s) => s.slides.some((x) => x.id === planSlide.id)) ? ctx.plan : soloPlan(planSlide);
   const planWithSlide: PlanDoc = { ...plan, sections: plan.sections.map((s) => ({ ...s, slides: s.slides.map((x) => (x.id === planSlide.id ? planSlide : x)) })) };
 
+  const long = !sel.inexia && sel.table && action.type === 'pattern' && action.pattern === 'table' ? (await slideMaterial(sel.id)).long : undefined;
   // Contenu : réécrit, retouché ou repris tel quel
   let spec: AnySpec;
-  if (action.type === 'shorten' || action.type === 'reword') {
+  if (long) {
+    spec = await longTableSpec(long, ctx);
+  } else if (action.type === 'shorten' || action.type === 'reword') {
     if (!sel.spec) throw new Error('contenu d\'origine introuvable sur la diapositive');
     spec = await rewriteSpec(sel.spec, action.type, ctx);
   } else if (action.type === 'visual') {
@@ -655,10 +658,11 @@ export async function stampedTexts(slideId: string): Promise<string[] | undefine
  * vides retirées) et les données de ses graphiques. `tooBig` : trop de données pour qu'un modèle
  * les reprenne toutes.
  */
-export async function slideMaterial(slideId: string): Promise<{ texts: string[]; tooBig?: string }> {
+export async function slideMaterial(slideId: string): Promise<{ texts: string[]; tooBig?: string; long?: LongTable }> {
   // Les tableaux sont relus à part : ceux d'une zone de contenu échappent à la lecture des textes
   const texts = (await slideTexts(slideId)).filter((t) => !t.startsWith('[['));
   let tooBig: string | undefined;
+  let long: LongTable | undefined;
   const { tables, charts } = await PowerPoint.run(async (ctx) => {
     const shapes = ctx.presentation.slides.getItem(slideId).shapes.load('items/type');
     await ctx.sync();
@@ -672,7 +676,14 @@ export async function slideMaterial(slideId: string): Promise<{ texts: string[];
   for (const values of tables) {
     const used = (values[0] ?? []).map((_, k) => values.slice(1).some((row) => row[k]?.trim()));
     const rows = values.map((row) => row.filter((_, k) => used[k]).map((c) => c.replace(/\s+/g, ' ').trim()));
-    if (rows.length > 9) tooBig = `Tableau de ${rows.length - 1} lignes`;
+    // Sans ligne d'en-têtes (collage d'Excel) : la première ligne porte déjà des valeurs
+    const header = !rows[0]?.some((c) => /\d/.test(c) && /^[\d\s.,€%+\-−]+$/.test(c));
+    const data = header ? rows.slice(1) : rows;
+    if (data.length > 8) {
+      // Seul sur sa diapositive et pas démesuré : repris en entier, cellule pour cellule
+      if (tables.length === 1 && !charts && data.length <= LONG_TABLE_ROWS && (rows[0]?.length ?? 0) <= 6) long = { headers: header ? rows[0] : undefined, rows: data };
+      else tooBig = `Tableau de ${data.length} lignes et ${rows[0]?.length ?? 0} colonnes`;
+    }
     texts.push(`Tableau (première ligne : en-têtes) :\n${rows.map((r) => r.join(' | ')).join('\n')}`);
   }
   if (charts) {
@@ -691,7 +702,32 @@ export async function slideMaterial(slideId: string): Promise<{ texts: string[];
       texts.push(`Graphique « ${d.title} » — catégories : ${d.categories.join(' | ')}\n${d.series.map((s) => `${s.name} : ${s.values.join(' | ')}`).join('\n')}`);
     }
   }
-  return { texts, tooBig };
+  return { texts, tooBig, long };
+}
+
+/** Tableau trop long pour être réécrit par l'IA : ses cellules, et ses en-têtes s'il en a. */
+export interface LongTable {
+  headers?: string[];
+  rows: string[][];
+}
+
+/** Modèle « Tableau » avec les cellules telles quelles ; seuls des en-têtes absents sont nommés. */
+async function longTableSpec(t: LongTable, ctx: ActionContext): Promise<AnySpec> {
+  let headers = t.headers;
+  if (!headers) {
+    const n = t.rows[0].length;
+    const out = await new LLMClient(ctx.settings).structured(
+      [
+        { role: 'system', content: `Tu nommes les ${n} colonnes d'un tableau, en français, 1 à 3 mots chacune, d'après ses valeurs. headers : exactement ${n} intitulés.` },
+        { role: 'user', content: t.rows.slice(0, 6).map((r) => r.join(' | ')).join('\n') },
+      ],
+      z.object({ headers: z.array(z.string()) }),
+      'en_tetes_tableau',
+      { signal: ctx.signal, onProgress: ctx.onProgress }
+    );
+    headers = Array.from({ length: n }, (_, i) => out.headers[i] ?? '');
+  }
+  return { pattern: 'table', spec: { headers, rows: t.rows, highlight: 0, takeaway: '' } };
 }
 
 /** Raccourcit, reformule ou modifie selon une consigne les textes d'une diapositive qui n'a pas été créée par InexIA. */
@@ -744,7 +780,35 @@ async function charter(sel: SelectedSlide, ctx: ActionContext): Promise<ActionRe
   let slideId = sel.id;
   if (sel.table) await charterTables();
   if (sel.chart) slideId = await charterCharts();
-  return { slideId, undo, note: 'Les données sont conservées.' };
+  const updated = sel.free ? await addHeadings(slideId) : undefined;
+  return { slideId, undo, note: 'Les données sont conservées.', updated };
+
+  /** Titre et sous-titre posés s'ils manquent, et reportés dans le plan. */
+  async function addHeadings(id: string): Promise<PlanSlideUpdate | undefined> {
+    const item = planned && planned.kind === 'content' ? planned : undefined;
+    const before = { title: item?.slide.title ?? sel.title, message: item?.slide.message ?? sel.message, content: item?.slide.content ?? '' };
+    const meta = await withHeadings(sel, { ...before, heading: item?.title ?? before.title, accent }, undefined, ctx);
+    await PowerPoint.run(async (c) => {
+      const shapes = c.presentation.slides.getItem(id).shapes.load('items/type,items/name');
+      await c.sync();
+      const phs = shapes.items.map((s) => (s.type === PowerPoint.ShapeType.placeholder ? s.placeholderFormat.load('type') : null));
+      await c.sync();
+      const ph = (re: RegExp) => shapes.items.find((_, i) => re.test(String(phs[i]?.type ?? '')));
+      const put = (shape: PowerPoint.Shape | undefined, text: string, box: { x: number; y: number; w: number; h: number }, name: string, font: { size: number; color: string; name: string }) => {
+        const target = shape ?? shapes.addTextBox(text, { left: pt(box.x), top: pt(box.y), width: pt(box.w), height: pt(box.h) });
+        if (shape) target.textFrame.textRange.text = text;
+        else {
+          target.name = name;
+          Object.assign(target.textFrame.textRange.font, { ...font, bold: true });
+        }
+      };
+      if (!sel.title.trim()) put(ph(/^(title|centerTitle)$/i), meta.heading, { x: area.x, y: 0.8, w: area.w, h: 1.6 }, 'inexia-title', { size: 24, color: accent, name: heading });
+      if (!sel.message.trim()) put(shapes.items.find((s) => s.name === 'inexia-message') ?? ph(/subtitle/i), meta.message, ctx.profile.messageArea, 'inexia-message', { size: 15, color: '#1A1A1A', name: body });
+      await c.sync();
+    });
+    if (!sel.planSlideId || !item) return undefined;
+    return { planSlideId: sel.planSlideId, title: meta.title, message: meta.message, pattern: item.slide.pattern, content: before.content, before };
+  }
 
   /** Sur place : en-tête en couleur d'accent, lignes blanches séparées par un filet. */
   async function charterTables() {

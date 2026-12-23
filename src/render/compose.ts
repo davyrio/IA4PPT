@@ -197,7 +197,7 @@ function table(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'table'
   const n = s.headers.length;
   const rowH = Math.min(1.2, rest.h / rows.length);
   const widest = Math.max(...rows.flat().map((c) => c.length), 1);
-  const size = widest > 60 ? 10 : widest > 35 ? 11 : 12;
+  const size = widest > 60 || rows.length > 13 ? 10 : widest > 35 || rows.length > 9 ? 11 : 12;
   const border = { color: st.rule, weight: 0.75 };
   const weight = s.headers.map((_, j) => Math.sqrt(Math.max(6, ...rows.map((r) => r[j].length))));
   const sum = weight.reduce((x, y) => x + y, 0);

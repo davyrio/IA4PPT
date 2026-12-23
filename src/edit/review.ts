@@ -106,12 +106,15 @@ export async function reviewDeck(slideIds: string[], settings: LLMSettings, prof
         if (opts.signal?.aborted) return;
         out.failed++;
         out.error ??= e instanceof Error ? e.message : String(e);
+        // Trois échecs sans une seule réussite : l'IA ne répond pas, inutile d'insister
+        if (out.failed >= 3 && !out.remarks.size) queue.length = 0;
       }
       opts.onProgress?.(++done);
     }
   };
   try {
     await Promise.all([worker(), worker(), worker()]);
+    if (!opts.signal?.aborted) out.failed = slideIds.length - out.remarks.size;
     // Le coût du dernier appel arrive juste après sa réponse (lecture des tarifs)
     if (out.asked) await new Promise((r) => setTimeout(r, 400));
   } finally {

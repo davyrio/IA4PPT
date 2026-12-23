@@ -40,7 +40,7 @@ export default function CheckCard({ message }: { message: Message }) {
       <div className="flex items-start gap-2 px-3 py-2.5">
         {ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />}
         <div className="flex-1">
-          <p className="font-medium text-ink-900 dark:text-ink-50">{ok ? (r.ai ? 'Rien à revoir' : 'Présentation conforme à la charte') : `${r.issues.length} point${r.issues.length > 1 ? 's' : ''} à revoir sur ${slidesWith} diapositive${slidesWith > 1 ? 's' : ''}`}</p>
+          <p className="font-medium text-ink-900 dark:text-ink-50">{ok ? (r.ai?.failed || r.ai?.stopped ? 'Rien à revoir dans ce qui a été contrôlé' : r.ai ? 'Rien à revoir' : 'Présentation conforme à la charte') : `${r.issues.length} point${r.issues.length > 1 ? 's' : ''} à revoir sur ${slidesWith} diapositive${slidesWith > 1 ? 's' : ''}`}</p>
           <p className="text-[11px] text-ink-500">
             {r.slides} diapositives vérifiées{r.ai ? `, ${r.ai.read} relues par l'IA` : ''} · {new Date(r.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
             {!!r.ai?.cost && ` · ${formatDollars(r.ai.cost)}`}
@@ -48,11 +48,11 @@ export default function CheckCard({ message }: { message: Message }) {
           {r.ai?.stopped && <p className="text-[11px] text-amber-700 dark:text-amber-300">Relecture arrêtée avant la fin.</p>}
           {!!r.ai?.failed && (
             <p className="text-[11px] text-amber-700 dark:text-amber-300" title={r.ai.error}>
-              {r.ai.failed} diapositive{r.ai.failed > 1 ? 's' : ''} non relue{r.ai.failed > 1 ? 's' : ''} : {r.ai.error}
+              {r.ai.read ? `${r.ai.failed} diapositive${r.ai.failed > 1 ? 's' : ''} non relue${r.ai.failed > 1 ? 's' : ''} par l'IA` : "L'IA n'a pas répondu ; contrôles sans IA seulement"} : {r.ai.error}
             </p>
           )}
         </div>
-        <button className="icon-btn h-7 w-7" title={r.ai ? "Relire à nouveau (les diapositives inchangées ne sont pas renvoyées à l'IA)" : 'Vérifier à nouveau'} onClick={() => checkDeck(!!r.ai)} disabled={busy}>
+        <button className="icon-btn h-7 w-7" title="Relire à nouveau (les diapositives inchangées ne sont pas renvoyées à l'IA)" onClick={checkDeck} disabled={busy}>
           <RotateCcw className="h-3.5 w-3.5" />
         </button>
         <button className="icon-btn h-7 w-7" title="Fermer" onClick={() => removeCheck(message.id)}>

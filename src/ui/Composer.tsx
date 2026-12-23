@@ -1,7 +1,7 @@
 import ModelPicker from './ModelPicker';
 import UsageLine from './UsageLine';
 import { ClipboardEvent, DragEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronRight, Globe, Paperclip, Plug, Plus, Square, Zap, ShieldCheck, Wand2 } from 'lucide-react';
+import { ArrowUp, Check, ChevronRight, Globe, Paperclip, Plug, Plus, Square, Zap, Wand2 } from 'lucide-react';
 import { useStore } from '../state/store';
 import { ACCEPT, Attachment, MAX_TOTAL_BYTES, readAttachment } from '../llm/attachments';
 import ConnectorsMenu from './ConnectorsMenu';
@@ -16,8 +16,7 @@ interface Pending {
 }
 
 export default function Composer({ draft, onDraftConsumed }: { draft?: string; onDraftConsumed?: () => void }) {
-  const { send, stop, busy, settings, updateSettings, checkDeck, template, modelBlocker, connectors, requestAutoApply } = useStore();
-  const canCheck = template.status === 'ready' && template.source === 'document' && !busy;
+  const { send, stop, busy, settings, updateSettings, template, modelBlocker, connectors, requestAutoApply } = useStore();
   const [text, setText] = useState('');
   const [files, setFiles] = useState<Pending[]>([]);
   const [menu, setMenu] = useState<null | 'main' | 'connectors'>(null);
@@ -232,17 +231,6 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
                       chevron
                       onClick={() => setMenu('connectors')}
                     />
-                    {canCheck && (
-                      <MenuItem
-                        icon={ShieldCheck}
-                        label="Vérifier la présentation"
-                        hint="Polices, couleurs, masque, « à compléter », débordements"
-                        onClick={() => {
-                          setMenu(null);
-                          checkDeck();
-                        }}
-                      />
-                    )}
                   </>
                 ) : (
                   <>

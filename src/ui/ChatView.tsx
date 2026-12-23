@@ -120,7 +120,7 @@ export default function ChatView() {
             </button>
           )}
           {canReview && (
-            <button className={PILL} onClick={() => checkDeck(true)} title={`L'IA regarde l'image de chaque diapositive (${selected?.count}) et signale ce qui gêne la lecture ; rien n'est modifié`}>
+            <button className={PILL} onClick={() => checkDeck()} title={`L'IA regarde l'image de chaque diapositive (${selected?.count}) et signale ce qui gêne la lecture ; rien n'est modifié`}>
               <ScanEye className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" /> Relire la présentation
             </button>
           )}

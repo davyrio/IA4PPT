@@ -182,8 +182,8 @@ interface Store {
   slideAction: (action: SlideAction, target?: SelectedSlide) => Promise<boolean>;
   undoSlideAction: () => Promise<void>;
   dismissSlideTask: () => void;
-  /** Vérifie la conformité de la présentation (carte dans la conversation) */
-  checkDeck: (withAi?: boolean) => Promise<void>;
+  /** Relit la présentation : conformité et mesures, puis regard de l'IA (carte dans la conversation) */
+  checkDeck: () => Promise<void>;
   /** Relit la diapositive sélectionnée : mesures et regard de l'IA sur son image */
   reviewSelected: () => Promise<void>;
   /** Corrige la mise en page d'une diapositive ; `messageId` : relecture de la présentation d'où vient la demande */
@@ -1643,8 +1643,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [selected, busy, configured, template, reviewSettings]);
 
-  const checkDeck = useCallback(async (withAi = false) => {
-    if (busy || (withAi && !configured) || template.status !== 'ready' || template.source !== 'document') return;
+  const checkDeck = useCallback(async () => {
+    if (busy || !configured || template.status !== 'ready' || template.source !== 'document') return;
     setBusy(true);
     const id = newId();
     const msg: Message = { id, role: 'assistant', kind: 'check', content: '', createdAt: new Date().toISOString(), status: 'streaming' };
@@ -1652,17 +1652,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setConversation((c) => ({ ...c, updatedAt: msg.createdAt, messages: [...c.messages.filter((m) => m.kind !== 'check'), msg] }));
     try {
       const check = await checkPresentation(template.profile);
-      if (withAi) {
-        const controller = new AbortController();
-        abortRef.current = controller;
-        const ids = await existingSlideIds();
-        const progress = (n: number) => patchMessage(id, { content: `Relecture par l'IA : ${n} / ${ids.length} diapositives` });
-        progress(0);
-        const r = await reviewDeck(ids, reviewSettings, template.profile, { signal: controller.signal, onProgress: progress });
-        if (r.failed && !r.remarks.size) throw new Error(r.error);
-        ids.forEach((slideId, i) => check.issues.push(...(r.remarks.get(slideId) ?? []).map((x) => ({ ...x, slideId, index: i + 1 }))));
-        check.ai = { read: r.remarks.size, asked: r.asked, failed: r.failed, error: r.error, cost: r.cost, stopped: controller.signal.aborted };
-      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const ids = await existingSlideIds();
+      const progress = (n: number) => patchMessage(id, { content: `Relecture par l'IA : ${n} / ${ids.length} diapositives` });
+      progress(0);
+      // IA indisponible : les contrôles faits sans elle restent affichés
+      const r = await reviewDeck(ids, reviewSettings, template.profile, { signal: controller.signal, onProgress: progress });
+      ids.forEach((slideId, i) => check.issues.push(...(r.remarks.get(slideId) ?? []).map((x) => ({ ...x, slideId, index: i + 1 }))));
+      check.ai = { read: r.remarks.size, asked: r.asked, failed: r.failed, error: r.error, cost: r.cost, stopped: controller.signal.aborted };
       patchMessage(id, { check, content: '', status: 'done' });
     } catch (e) {
       patchMessage(id, { status: 'error', error: e instanceof Error ? e.message : String(e) });

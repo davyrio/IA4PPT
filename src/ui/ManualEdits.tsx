@@ -5,13 +5,14 @@ const LABEL = { cosmetique: 'retouche de forme', ajout: 'ajout', changement: 'ch
 
 /**
  * Diapositives retouchées à la main : ce que l'IA en a compris et reporté dans le plan ; annulable.
- * L'impact sur les autres diapositives reste au choix de l'utilisateur.
+ * L'impact sur les autres diapositives reste au choix de l'utilisateur. Affiché dans la carte de la
+ * diapositive (SlideBar).
  */
 export default function ManualEdits() {
   const { manualEdits, structureNotice } = useStore();
   if (!manualEdits.length && !structureNotice) return null;
   return (
-    <div className="mx-3 mb-1 max-h-48 space-y-1 overflow-y-auto">
+    <div className="my-1 max-h-48 space-y-1 overflow-y-auto">
       {structureNotice && <Structure notice={structureNotice} />}
       {manualEdits.slice(-3).map((e) => (
         <Notice key={e.slideId} edit={e} />

@@ -4,7 +4,6 @@ import { useStore } from '../state/store';
 import MessageItem from './MessageItem';
 import Composer from './Composer';
 import SlideBar from './SlideBar';
-import ManualEdits from './ManualEdits';
 import { Logo } from './Header';
 
 const SUGGESTIONS = [
@@ -99,7 +98,6 @@ export default function ChatView() {
           </button>
         </div>
       )}
-      <ManualEdits />
       <SlideBar />
       <Composer draft={draft} onDraftConsumed={clearDraft} />
     </div>

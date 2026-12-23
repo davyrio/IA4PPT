@@ -5,10 +5,12 @@ import { thumbUrl } from '../state/library';
 import { useStore } from '../state/store';
 import { availablePatterns, patternLabel, PatternId } from '../planner/catalog';
 import PatternThumb from './PatternThumb';
+import ManualEdits from './ManualEdits';
 
 /**
  * Barre au-dessus de la zone de saisie : actions sur la diapositive sélectionnée dans PowerPoint
- * (refaire, changer de modèle ou de visuel, raccourcir, reformuler), puis résultat et annulation.
+ * (refaire, changer de modèle ou de visuel, raccourcir, reformuler), avec dans la même carte le
+ * résultat, l'annulation et les avis sur le plan ; ceux-ci se ferment au premier clic ailleurs.
  */
 /** Action en cours : secondes écoulées et dernière étape connue (consultation, réflexion du modèle). */
 function RunningLine({ since, thought }: { since?: number; thought?: string }) {
@@ -28,7 +30,7 @@ function RunningLine({ since, thought }: { since?: number; thought?: string }) {
 }
 
 export default function SlideBar() {
-  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal } = useStore();
+  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, dismissManualEdit, dismissStructure } = useStore();
   const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
   const [choices, setChoices] = useState<{ id: string; label: string }[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -52,55 +54,89 @@ export default function SlideBar() {
       document.removeEventListener('keydown', esc);
     };
   }, [picking]);
+  // Résultats et avis ignorés : fermés au clic ailleurs, dans le volet ou dans PowerPoint
+  const closeMessages = useRef(() => {});
+  closeMessages.current = () => {
+    if (slideTask && !slideTask.running) dismissSlideTask();
+    if (proposal && !proposal.loading) dismissProposal();
+    if (structureNotice) dismissStructure();
+    manualEdits.filter((e) => !e.pending).forEach((e) => dismissManualEdit(e.slideId));
+  };
+  useEffect(() => {
+    const outside = (e: MouseEvent) => !box.current?.contains(e.target as Node) && closeMessages.current();
+    // Clic sur la diapositive : le volet n'en sait que la perte du focus
+    const blur = () => closeMessages.current();
+    document.addEventListener('mousedown', outside);
+    window.addEventListener('blur', blur);
+    return () => {
+      document.removeEventListener('mousedown', outside);
+      window.removeEventListener('blur', blur);
+    };
+  }, []);
+  // Diapositive quittée : son résultat n'a plus lieu d'être affiché
+  const shown = useRef<string>();
+  useEffect(() => {
+    if (!selected) return;
+    const left = shown.current;
+    shown.current = selected.id;
+    if (left && left !== selected.id && slideTask && !slideTask.running && slideTask.slideId === left) dismissSlideTask();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id]);
   if (!configured || template.status !== 'ready' || template.source !== 'document') return null;
 
-  if (slideTask) {
-    const running = slideTask.running;
-    return (
-      <div className="mx-3 mb-1 flex items-start gap-2 rounded-xl border border-ink-200 bg-ink-50 px-3 py-2 text-[12px] dark:border-ink-700 dark:bg-ink-900">
-        {running ? <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-brand-500" /> : slideTask.error ? <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-600" /> : <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />}
-        <div className="min-w-0 flex-1">
-          <p className="text-ink-800 dark:text-ink-100">
-            {slideTask.label}
-            {!running && slideTask.slideId && !slideTask.error && (
-              <>
-                {' · '}
-                <button className="underline decoration-ink-300 underline-offset-2" onClick={() => goToSlide(slideTask.slideId!)}>
-                  afficher
-                </button>
-              </>
-            )}
-          </p>
-          {running && <RunningLine since={slideTask.since} thought={slideTask.thought} />}
-          {slideTask.error && <p className="text-brand-700 dark:text-brand-100">{slideTask.error}</p>}
-          {!running && selected?.planSlideId && selected.id === slideTask.slideId && isLocked(selected.planSlideId) && (
-            <button className="underline underline-offset-2" onClick={() => setSlideLock(selected.planSlideId!, false)}>
-              Retirer la protection
+  const running = slideTask?.running;
+  const result = slideTask && (
+    <div className="my-1 flex items-start gap-2 rounded-lg bg-ink-50 px-2 py-1.5 dark:bg-ink-900">
+      {running ? <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-brand-500" /> : slideTask.error ? <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-600" /> : <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />}
+      <div className="min-w-0 flex-1">
+        <p className="text-ink-800 dark:text-ink-100">
+          {slideTask.label}
+          {!running && slideTask.slideId && !slideTask.error && slideTask.slideId !== selected?.id && (
+            <>
+              {' · '}
+              <button className="underline decoration-ink-300 underline-offset-2" onClick={() => goToSlide(slideTask.slideId!)}>
+                afficher
+              </button>
+            </>
+          )}
+        </p>
+        {running && <RunningLine since={slideTask.since} thought={slideTask.thought} />}
+        {slideTask.error && <p className="text-brand-700 dark:text-brand-100">{slideTask.error}</p>}
+        {!running && selected?.planSlideId && selected.id === slideTask.slideId && isLocked(selected.planSlideId) && (
+          <button className="underline underline-offset-2" onClick={() => setSlideLock(selected.planSlideId!, false)}>
+            Retirer la protection
+          </button>
+        )}
+        {slideTask.note && <p className="text-ink-500">{slideTask.note}</p>}
+      </div>
+      {running ? (
+        <button className="icon-btn h-6 w-6" title="Arrêter" onClick={stop}>
+          <Square className="h-3 w-3" />
+        </button>
+      ) : (
+        <>
+          {slideTask.undo && (
+            <button className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-ink-600 hover:bg-ink-200 dark:text-ink-300 dark:hover:bg-ink-800" onClick={undoSlideAction} disabled={busy} title="Remettre la diapositive d'avant">
+              <Undo2 className="h-3 w-3" /> Annuler
             </button>
           )}
-          {slideTask.note && <p className="text-ink-500">{slideTask.note}</p>}
-        </div>
-        {running ? (
-          <button className="icon-btn h-6 w-6" title="Arrêter" onClick={stop}>
-            <Square className="h-3 w-3" />
+          <button className="icon-btn h-6 w-6" title="Fermer" onClick={dismissSlideTask}>
+            <X className="h-3 w-3" />
           </button>
-        ) : (
-          <>
-            {slideTask.undo && (
-              <button className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-ink-600 hover:bg-ink-200 dark:text-ink-300 dark:hover:bg-ink-800" onClick={undoSlideAction} disabled={busy} title="Remettre la diapositive d'avant">
-                <Undo2 className="h-3 w-3" /> Annuler
-              </button>
-            )}
-            <button className="icon-btn h-6 w-6" title="Fermer" onClick={dismissSlideTask}>
-              <X className="h-3 w-3" />
-            </button>
-          </>
-        )}
-      </div>
-    );
-  }
+        </>
+      )}
+    </div>
+  );
+  const notices = <ManualEdits />;
 
-  if (!selected) return null;
+  // Aucune diapositive sélectionnée : les messages gardent leur carte
+  if (!selected)
+    return slideTask || structureNotice || manualEdits.length ? (
+      <div ref={box} className="mx-3 mb-1 rounded-xl border border-ink-200 px-2.5 py-0.5 text-[12px] dark:border-ink-700">
+        {notices}
+        {result}
+      </div>
+    ) : null;
   const s = selected;
   const locked = isLocked(s.planSlideId);
   // Protégée : les actions qui réécrivent la diapositive attendent la déprotection
@@ -119,6 +155,8 @@ export default function SlideBar() {
         {s.title ? ` · ${s.title}` : ''}
         {s.inexia && s.pattern ? <span className="text-ink-400"> · {patternLabel(s.pattern)}</span> : null}
       </p>
+      {notices}
+      {result}
       {offer && (
         <div className="my-1 rounded-lg bg-amber-50 px-2 py-1.5 text-[11.5px] dark:bg-amber-900/20">
           {offer.loading ? (

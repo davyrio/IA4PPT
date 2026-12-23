@@ -17,9 +17,13 @@ export interface LayoutIssue {
   /** Geste conseillé par l'IA */
   hint?: string;
   shapeIds: string[];
+  /** Forme qui sert de cadre au texte (débordement) */
+  frame?: string;
+  /** Couleur du fond (contraste) */
+  back?: string;
 }
 
-interface Box {
+export interface Box {
   x: number;
   y: number;
   w: number;
@@ -41,6 +45,8 @@ export interface LayoutShape {
   outlined: boolean;
   text?: {
     lines: { text: string; size: number }[];
+    /** Taille connue pour chaque ligne (sinon elle ne se modifie pas) */
+    exact: boolean;
     font: string;
     bold: boolean;
     color: string;
@@ -54,6 +60,8 @@ export interface LayoutShape {
 
 const FOOTER = /footer|slideNumber|date/i;
 const TITLE = /^(title|centerTitle)$/i;
+export const isFooter = (s: LayoutShape) => FOOTER.test(s.placeholder ?? '');
+export const isTitle = (s: LayoutShape) => TITLE.test(s.placeholder ?? '');
 const OBJECT = /^(Table|Chart|Image|Media|SmartArt|Graphic)$/;
 const LINE = 1.2;
 /** En dessous, un texte projeté ne se lit plus */
@@ -70,7 +78,7 @@ function textWidth(text: string, font: string, size: number, bold: boolean): num
 }
 
 /** Place réellement occupée par le texte dans sa forme, et largeur de son plus long mot. */
-function textBox(s: LayoutShape): { box: Box; word: number; inner: Box } | undefined {
+export function measureText(s: LayoutShape): { box: Box; word: number; inner: Box } | undefined {
   const t = s.text;
   if (!t) return undefined;
   const inner = { x: s.box.x + t.margins.l, y: s.box.y + t.margins.t, w: Math.max(1, s.box.w - t.margins.l - t.margins.r), h: Math.max(1, s.box.h - t.margins.t - t.margins.b) };
@@ -103,7 +111,7 @@ function textBox(s: LayoutShape): { box: Box; word: number; inner: Box } | undef
 const inter = (a: Box, b: Box) => ({ w: Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h: Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) });
 const area = (b: { w: number; h: number }) => Math.max(0, b.w) * Math.max(0, b.h);
 /** Part de `a` recouverte par `b` ; les effleurements de quelques points ne comptent pas. */
-function covered(a: Box, b: Box, slack = 3): number {
+export function covered(a: Box, b: Box, slack = 3): number {
   const i = inter(a, b);
   return i.w <= slack || i.h <= slack ? 0 : area(i) / Math.max(1, area(a));
 }
@@ -127,9 +135,8 @@ export function analyseLayout(shapes: LayoutShape[], slide: { w: number; h: numb
   };
   const add = (kind: LayoutKind, detail: string, ...on: LayoutShape[]) => issues.push({ kind, detail, shapeIds: on.map((s) => s.id) });
   const texts = shapes
-    .map((s, z) => ({ s, z, m: s.rotation % 360 === 0 ? textBox(s) : undefined }))
-    .filter((x): x is { s: LayoutShape; z: number; m: NonNullable<ReturnType<typeof textBox>> } => !!x.m);
-  const isFooter = (s: LayoutShape) => FOOTER.test(s.placeholder ?? '');
+    .map((s, z) => ({ s, z, m: s.rotation % 360 === 0 ? measureText(s) : undefined }))
+    .filter((x): x is { s: LayoutShape; z: number; m: NonNullable<ReturnType<typeof measureText>> } => !!x.m);
   /** Forme visible, sans texte et assez grande pour servir de cadre */
   const frames = shapes.map((s, z) => ({ s, z })).filter(({ s }) => !s.text && !OBJECT.test(s.type) && (s.fill || s.outlined) && s.box.w > 30 && s.box.h > 18 && s.rotation % 360 === 0);
 
@@ -143,7 +150,7 @@ export function analyseLayout(shapes: LayoutShape[], slide: { w: number; h: numb
     const frame = s.fill || s.outlined ? s : under;
     const below = frame ? Math.max(m.box.y + m.box.h - (frame.box.y + frame.box.h), frame.box.y - m.box.y) : 0;
     const fits = /TextToFitShape/i.test(own.autoSize);
-    if (frame && !fits && below > Math.max(4, own.lines[0].size * 0.4)) add('overflow', `${quote(s)} dépasse de son cadre`, s);
+    if (frame && !fits && below > Math.max(4, own.lines[0].size * 0.4)) issues.push({ kind: 'overflow', detail: `${quote(s)} dépasse de son cadre`, shapeIds: [s.id], frame: frame.id });
     else if (!fits && own.wrap && m.word > m.inner.w + 2) add('overflow', `${quote(s)} : un mot est coupé, le cadre est trop étroit`, s);
 
     // Hors de la diapositive (zones du masque exclues : un grand numéro coupé au bord est voulu)
@@ -155,7 +162,7 @@ export function analyseLayout(shapes: LayoutShape[], slide: { w: number; h: numb
     const back = s.fill ?? under?.fill ?? (plain && !under && !shapes.some((o) => OBJECT.test(o.type) && covered(m.box, o.box) > 0) ? '#FFFFFF' : undefined);
     const a = back && luminance(back);
     const b = luminance(own.color);
-    if (typeof a === 'number' && b !== undefined && (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < MIN_CONTRAST) add('contrast', `${quote(s)} se confond avec son fond`, s);
+    if (typeof a === 'number' && b !== undefined && (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < MIN_CONTRAST) issues.push({ kind: 'contrast', detail: `${quote(s)} se confond avec son fond`, shapeIds: [s.id], back });
   }
 
   // Textes entre eux
@@ -252,6 +259,7 @@ export async function readLayout(slideId: string): Promise<{ shapes: LayoutShape
           r && tf && r.text.trim()
             ? {
                 lines: parts[i].map((p) => ({ text: p.text, size: p.font?.size || r.font.size || 14 })),
+                exact: !!r.font.size || parts[i].every((p) => !p.text || !!p.font?.size),
                 font: r.font.name || 'Arial',
                 bold: !!r.font.bold,
                 color: r.font.color ?? '',
@@ -268,16 +276,47 @@ export async function readLayout(slideId: string): Promise<{ shapes: LayoutShape
   });
 }
 
+/** Formes d'une diapositive par identifiant, groupes compris. */
+export async function shapesById(ctx: PowerPoint.RequestContext, slideId: string): Promise<Map<string, PowerPoint.Shape>> {
+  const out = new Map<string, PowerPoint.Shape>();
+  const walk = async (col: PowerPoint.ShapeCollection | PowerPoint.ShapeScopedCollection, depth: number) => {
+    col.load('items/id,items/type');
+    await ctx.sync();
+    for (const shape of col.items) {
+      if (shape.type === 'Group' && depth < 4) await walk(shape.group.shapes, depth + 1);
+      else out.set(shape.id, shape);
+    }
+  };
+  await walk(ctx.presentation.slides.getItem(slideId).shapes, 0);
+  return out;
+}
+
 /** Signature de ce qui se voit : change si un texte, une taille, une couleur ou une position change. */
 export const layoutSignature = (shapes: LayoutShape[]): string =>
-  JSON.stringify(shapes.filter((s) => !FOOTER.test(s.placeholder ?? '')).map((s) => [s.type, ...Object.values(s.box).map(Math.round), s.fill, s.text?.lines, s.text?.color, s.text?.font]));
+  JSON.stringify(shapes.filter((s) => !FOOTER.test(s.placeholder ?? '')).map((s) => [s.type, ...Object.values(s.box).map(Math.round), s.fill, s.text?.lines, s.text?.color, s.text?.font, s.text?.vertical]));
 
 const FULL_BLEED = ['cover', 'agenda', 'section', 'subsection', 'closing'];
 
-/** Mesure une diapositive : ses défauts, et sa signature pour ne pas la relire sans changement. */
-export async function checkLayout(slideId: string, profile: TemplateProfile): Promise<{ issues: LayoutIssue[]; signature: string }> {
+/** Diapositive lue pour être mesurée ou corrigée. */
+export interface SlideLayout {
+  shapes: LayoutShape[];
+  slide: { w: number; h: number };
+  plain: boolean;
+  /** Bas de la zone utile, au-dessus du pied de page */
+  bottom: number;
+}
+
+export async function readSlideLayout(slideId: string, profile: TemplateProfile): Promise<SlideLayout> {
   const { shapes, layoutId } = await readLayout(slideId);
   const role = profile.layouts.find((l) => l.layoutId === layoutId)?.role;
   const pt = 72 / 2.54;
-  return { issues: analyseLayout(shapes, { w: profile.slide.width * pt, h: profile.slide.height * pt }, !!role && !FULL_BLEED.includes(role)), signature: layoutSignature(shapes) };
+  const slide = { w: profile.slide.width * pt, h: profile.slide.height * pt };
+  const footer = Math.min(...shapes.filter((s) => isFooter(s) && s.box.y > slide.h / 2).map((s) => s.box.y), slide.h * 0.92);
+  return { shapes, slide, plain: !!role && !FULL_BLEED.includes(role), bottom: footer - 6 };
+}
+
+/** Mesure une diapositive : ses défauts, et sa signature pour ne pas la relire sans changement. */
+export async function checkLayout(slideId: string, profile: TemplateProfile): Promise<{ issues: LayoutIssue[]; signature: string }> {
+  const { shapes, slide, plain } = await readSlideLayout(slideId, profile);
+  return { issues: analyseLayout(shapes, slide, plain), signature: layoutSignature(shapes) };
 }

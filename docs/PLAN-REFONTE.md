@@ -605,7 +605,7 @@ Un tableau en échec (défaut ci-dessus, corrigé et refait avec « Refaire »).
 ### Relecture visuelle
 - **R1 (fait). Mesures, sans IA** (`src/edit/layout.ts`) : textes mesurés avec leur police ; chevauchements, texte hors de son cadre ou de la diapositive, texte trop petit, texte presque invisible. Contrôle d'une diapositive modifiée quand on la quitte, et dans « Vérifier la présentation ».
 - **R2 (fait, `src/edit/review.ts`). Regard de l'IA à la demande** (une diapositive inchangée n'est pas renvoyée au modèle tant que le volet reste ouvert) : image de la diapositive envoyée au modèle. Bouton « Relire » sur la carte de la diapositive ; relecture de la présentation à côté de « Refaire le plan ».
-- **R3. Corrections** : liste fermée d'actions, annulables, un seul nouveau contrôle après correction.
+- **R3 (fait, `src/edit/layoutFix.ts`). Corrections** : liste fermée d'actions (déplacer, redimensionner, taille, couleur ou centrage vertical d'un texte), annulables, un seul nouveau contrôle après correction. Chaque correction est simulée avant d'être écrite et refusée si elle crée un défaut ; les gestes proposés par l'IA sont pris en bloc ou pas du tout. En mode « Auto », seuls les textes qui débordent sont corrigés sans demander.
 - **R4. Automatisation de R2** : seulement les diapositives modifiées, jamais deux fois le même état, après un temps sans modification, par lots, plafond réglé dans l'administration.
 
 ### Skills

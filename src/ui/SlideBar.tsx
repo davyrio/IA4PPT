@@ -111,8 +111,8 @@ export default function SlideBar() {
         </button>
       ) : (
         <>
-          {slideTask.undo && (
-            <button className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-ink-600 hover:bg-ink-200 dark:text-ink-300 dark:hover:bg-ink-800" onClick={undoSlideAction} disabled={busy} title="Remettre la diapositive d'avant">
+          {(slideTask.undo || slideTask.revert) && (
+            <button className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-ink-600 hover:bg-ink-200 dark:text-ink-300 dark:hover:bg-ink-800" onClick={undoSlideAction} disabled={busy} title={slideTask.revert ? 'Remettre les éléments à leur place' : "Remettre la diapositive d'avant"}>
               <Undo2 className="h-3 w-3" /> Annuler
             </button>
           )}
@@ -245,7 +245,7 @@ export default function SlideBar() {
           <PenLine className="h-3 w-3" /> Reformuler
         </button>
         <button className={btn} disabled={busy} onClick={reviewSelected} title="L'IA regarde l'image de cette diapositive et signale ce qui gêne la lecture ; rien n'est modifié">
-          <ScanEye className="h-3 w-3" /> Relire
+          <ScanEye className="h-3 w-3 text-sky-600 dark:text-sky-400" /> Relire
         </button>
         <button
           className={btn}

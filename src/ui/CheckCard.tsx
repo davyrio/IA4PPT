@@ -1,16 +1,17 @@
 import { useState } from 'react';
-import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Loader2, RotateCcw, ShieldCheck, Type } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Loader2, RotateCcw, ShieldCheck, Type, X } from 'lucide-react';
 import { Message } from '../state/conversation';
 import { useStore } from '../state/store';
+import type { LayoutKind } from '../edit/layout';
 import { formatDollars } from '../llm/usage';
-import { CheckIssue, ISSUE_INFO, ISSUE_ORDER, IssueKind } from '../edit/check';
+import { CheckIssue, ISSUE_INFO, ISSUE_ORDER, IssueKind, FIXABLE } from '../edit/check';
 
 /**
  * Résultat de la vérification de conformité : vert si rien à revoir, orange sinon (tout ce qui est
  * signalé est corrigeable par l'utilisateur, avec la marche à suivre).
  */
 export default function CheckCard({ message }: { message: Message }) {
-  const { goToSlide, fixCheckFonts, checkDeck, busy } = useStore();
+  const { goToSlide, fixCheckFonts, checkDeck, fixLayout, removeCheck, busy } = useStore();
   const [open, setOpen] = useState<IssueKind | null>(null);
   const r = message.check;
 
@@ -23,7 +24,10 @@ export default function CheckCard({ message }: { message: Message }) {
   if (message.status === 'error' || !r)
     return (
       <div className="flex items-start gap-2 rounded-xl border border-brand-100 bg-brand-50 px-3 py-2 text-xs text-brand-700 dark:border-brand-700/40 dark:bg-brand-700/10 dark:text-brand-100">
-        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> Vérification impossible : {message.error ?? 'erreur inconnue'}
+        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span className="min-w-0 flex-1">Vérification impossible : {message.error ?? 'erreur inconnue'}</span>
+        <button className="icon-btn h-6 w-6" title="Fermer" onClick={() => removeCheck(message.id)}>
+          <X className="h-3 w-3" />
+        </button>
       </div>
     );
 
@@ -51,6 +55,9 @@ export default function CheckCard({ message }: { message: Message }) {
         <button className="icon-btn h-7 w-7" title={r.ai ? "Relire à nouveau (les diapositives inchangées ne sont pas renvoyées à l'IA)" : 'Vérifier à nouveau'} onClick={() => checkDeck(!!r.ai)} disabled={busy}>
           <RotateCcw className="h-3.5 w-3.5" />
         </button>
+        <button className="icon-btn h-7 w-7" title="Fermer" onClick={() => removeCheck(message.id)}>
+          <X className="h-3.5 w-3.5" />
+        </button>
       </div>
       {groups.map((g) => {
         const info = ISSUE_INFO[g.kind];
@@ -77,6 +84,20 @@ export default function CheckCard({ message }: { message: Message }) {
                         Diapositive {items[0].index}
                       </button>
                       <span className="text-ink-500"> : {items.map((i) => (i.hint ? `${i.detail}. Conseil : ${i.hint}` : i.detail)).join(' ; ')}</span>
+                      {FIXABLE.includes(g.kind) && (
+                        <button
+                          className="ml-1.5 font-medium text-sky-700 underline underline-offset-2 disabled:opacity-50 dark:text-sky-300"
+                          disabled={busy}
+                          onClick={async () => {
+                            await goToSlide(slideId);
+                            // Tous les défauts de la diapositive ensemble, pas seulement ceux de cette rubrique
+                            await fixLayout(slideId, r.issues.filter((i) => i.slideId === slideId && FIXABLE.includes(i.kind)).map((i) => ({ kind: i.kind as LayoutKind, detail: i.detail, hint: i.hint, shapeIds: i.shapeIds ?? [] })), message.id);
+                          }}
+                          title="Corriger la mise en page de cette diapositive (annulable)"
+                        >
+                          Corriger
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>

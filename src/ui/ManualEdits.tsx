@@ -26,7 +26,7 @@ export default function ManualEdits() {
 
 /** Défauts de mise en page apparus après une modification à la main. */
 function Layout({ notice: n }: { notice: LayoutNotice }) {
-  const { dismissLayout, goToSlide, selected } = useStore();
+  const { dismissLayout, goToSlide, selected, fixLayout, busy } = useStore();
   // Jamais « et 1 autres » : la cinquième ligne prend la même place
   const shown = n.reviewed ? 12 : n.issues.length === 5 ? 5 : 4;
   const clean = !n.issues.length;
@@ -35,7 +35,7 @@ function Layout({ notice: n }: { notice: LayoutNotice }) {
       {clean ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <Ruler className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />}
       <div className="min-w-0 flex-1">
         <p className="text-ink-800 dark:text-ink-100">
-          {clean ? `Relecture : rien à revoir, diapositive ${n.index}` : n.reviewed ? `Relecture, diapositive ${n.index}` : `Mise en page à revoir, diapositive ${n.index}`}
+          {clean ? `Relecture : rien à revoir, diapositive ${n.index}` : n.fixed ? `Reste à voir à la main, diapositive ${n.index}` : n.reviewed ? `Relecture, diapositive ${n.index}` : `Mise en page à revoir, diapositive ${n.index}`}
           {selected?.id !== n.slideId && (
             <>
               {' · '}
@@ -51,6 +51,11 @@ function Layout({ notice: n }: { notice: LayoutNotice }) {
             {i.hint && <span className="text-ink-400"> → {i.hint}</span>}
           </p>
         ))}
+        {!clean && !n.fixed && (
+          <button className={`mt-0.5 ${LINK}`} disabled={busy} onClick={() => fixLayout(n.slideId, n.issues)} title="Déplace, redimensionne ou change la taille des éléments ; aucun texte réécrit, rien de supprimé. Annulable.">
+            Corriger
+          </button>
+        )}
         {n.issues.length > shown && <p className="text-ink-400">et {n.issues.length - shown} autres</p>}
       </div>
       <button className="icon-btn h-6 w-6" title="Fermer" onClick={dismissLayout}>

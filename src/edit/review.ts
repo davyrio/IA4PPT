@@ -42,7 +42,7 @@ export interface SlideReview {
   cached: boolean;
 }
 
-async function slideImage(slideId: string): Promise<string> {
+export async function slideImage(slideId: string): Promise<string> {
   return PowerPoint.run(async (ctx) => {
     const image = ctx.presentation.slides.getItem(slideId).getImageAsBase64({ width: 1200 });
     await ctx.sync();

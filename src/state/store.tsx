@@ -25,9 +25,10 @@ import { actionLabel, actionRunning, ActionResult, manuallyEdited, PlanSlideUpda
 import { availablePatterns, PatternId } from '../planner/catalog';
 import { describeSlide, ignoreSlides, proposeLayout, readStructure, SlideDescription, structureSignature, StructureSync, syncStructure, tagSlides } from '../edit/structure';
 import { applySlideUpdate, planHasSlide, planImpact, EditLevel, EditReview, reviewManualEdit } from '../edit/impact';
-import { checkPresentation, fixFonts } from '../edit/check';
+import { checkPresentation, FIXABLE, fixFonts } from '../edit/check';
 import { checkLayout, LayoutIssue } from '../edit/layout';
 import { reviewDeck, reviewSlide } from '../edit/review';
+import { fixSlide } from '../edit/layoutFix';
 import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
 import { connectorToolkit, toolDataOf, ToolUse } from '../connectors/tools';
 
@@ -75,6 +76,8 @@ export interface LayoutNotice {
   issues: LayoutIssue[];
   /** Relecture demandée (mesures et IA) : affichée même sans remarque */
   reviewed?: boolean;
+  /** Déjà corrigée : ce qui reste est à voir à la main */
+  fixed?: boolean;
 }
 
 /** Dernier message refermé, que l'on peut rouvrir depuis la carte de la diapositive. */
@@ -183,6 +186,10 @@ interface Store {
   checkDeck: (withAi?: boolean) => Promise<void>;
   /** Relit la diapositive sélectionnée : mesures et regard de l'IA sur son image */
   reviewSelected: () => Promise<void>;
+  /** Corrige la mise en page d'une diapositive ; `messageId` : relecture de la présentation d'où vient la demande */
+  fixLayout: (slideId: string, issues: LayoutIssue[], messageId?: string) => Promise<void>;
+  /** Retire une carte de vérification de la conversation */
+  removeCheck: (messageId: string) => void;
   /** Applique la police de la charte aux textes signalés, puis revérifie */
   fixCheckFonts: (messageId: string) => Promise<void>;
   /** Diapositives retouchées à la main, avec proposition de vérifier l'impact sur le plan */
@@ -238,6 +245,8 @@ export interface SlideTask {
   error?: string;
   note?: string;
   undo?: { base64: string; index: number };
+  /** Annule une correction de mise en page (les formes reprennent leur place) */
+  revert?: () => Promise<void>;
   /** Ensemble de modifications à annuler (avec les diapositives mises à jour par ricochet) */
   change?: string;
   /** Début de l'action (compteur de secondes) et dernière étape connue (réflexion, consultation) */
@@ -1086,6 +1095,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [takeManualEdit]
   );
 
+  // Messages refermés (clic ailleurs, croix) : le dernier reste accessible
+  const [closed, setClosed] = useState<ClosedMessages | null>(null);
   // Mise en page : seuls les défauts apparus depuis l'arrivée sur la diapositive sont signalés
   const [layoutNotice, setLayoutNotice] = useState<LayoutNotice | null>(null);
   const layoutSeen = useRef(new Map<string, { signature: string; known: Set<string> }>());
@@ -1106,6 +1117,69 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     [inDocument, template]
   );
+  const reviewSettings = useMemo(() => ({ ...settings, model: reviewModel(models, serverConfig, settings.model) }), [settings, models, serverConfig]);
+  /** `auto` : seulement les textes qui débordent, sans demander ; le résultat va dans « Dernier message » */
+  const runLayoutFix = useCallback(
+    async (slideId: string, issues: LayoutIssue[], opts: { messageId?: string; auto?: boolean } = {}) => {
+      if (busyRef.current || template.status !== 'ready') return false;
+      const sl = await readSlide(slideId).catch(() => undefined);
+      if (!sl) {
+        if (!opts.auto) setSlideTask({ running: false, label: 'Correction impossible', error: "Cette diapositive n'existe plus." });
+        return false;
+      }
+      if (planSlideOf(hostOfSlide(conversationRef.current.messages, sl.planSlideId)?.plan, sl.planSlideId)?.locked) {
+        if (!opts.auto) setSlideTask({ running: false, label: 'Diapositive protégée', slideId, error: 'Retirez la protection (cadenas) pour corriger sa mise en page.' });
+        return false;
+      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setBusy(true);
+      if (!opts.auto) {
+        setLayoutNotice(null);
+        setSlideTask({ running: true, label: 'Correction de la mise en page', slideId, since: Date.now() });
+      }
+      try {
+        const r = await fixSlide(slideId, issues, template.profile, { settings: opts.auto ? undefined : reviewSettings, only: opts.auto ? ['overflow'] : undefined, signal: controller.signal });
+        // La diapositive corrigée devient la référence : la quitter ne redit pas ce qui reste
+        const seen = await checkLayout(slideId, template.profile);
+        layoutSeen.current.set(slideId, { signature: seen.signature, known: new Set(seen.issues.map(issueKey)) });
+        if (opts.auto && !r.changed) return false;
+        const report = opts.messageId ? conversationRef.current.messages.find((m) => m.id === opts.messageId)?.check : undefined;
+        if (report && r.changed)
+          patchMessage(opts.messageId!, {
+            check: { ...report, issues: [...report.issues.filter((i) => i.slideId !== slideId || !FIXABLE.includes(i.kind)), ...r.left.map((i) => ({ ...i, slideId, index: sl.index }))] },
+          });
+        const task: SlideTask = {
+          running: false,
+          label: r.changed ? (opts.auto ? `Texte qui débordait corrigé, diapositive ${sl.index}` : 'Mise en page corrigée') : 'Aucune correction sûre',
+          slideId,
+          note: r.changed ? (r.left.length || opts.auto ? undefined : 'Contrôle après correction : rien à revoir.') : 'Aucun déplacement ne règle ces points sans en gêner un autre : à voir à la main.',
+          revert: r.revert && (async () => {
+            await r.revert!();
+            const back = await checkLayout(slideId, template.profile);
+            layoutSeen.current.set(slideId, { signature: back.signature, known: new Set(back.issues.map(issueKey)) });
+            if (report) patchMessage(opts.messageId!, { check: report });
+          }),
+        };
+        if (opts.auto) setClosed({ task });
+        else {
+          setSlideTask(task);
+          if (r.left.length) setLayoutNotice({ slideId, index: sl.index, issues: r.left, reviewed: true, fixed: true });
+        }
+        return r.changed;
+      } catch (e) {
+        const stopped = controller.signal.aborted;
+        if (!opts.auto) setSlideTask({ running: false, label: stopped ? 'Correction arrêtée' : 'Correction impossible', slideId, error: stopped ? undefined : e instanceof Error ? e.message : String(e) });
+        return false;
+      } finally {
+        abortRef.current = null;
+        setBusy(false);
+      }
+    },
+    [template, reviewSettings]
+  );
+  const fixLayout = useCallback(async (slideId: string, issues: LayoutIssue[], messageId?: string) => void (await runLayoutFix(slideId, issues, { messageId })), [runLayoutFix]);
+
   const reviewLayout = useCallback(
     async (slideId: string) => {
       const seen = layoutSeen.current.get(slideId);
@@ -1116,13 +1190,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const found = issues.filter((i) => !seen.known.has(issueKey(i)));
         layoutSeen.current.set(slideId, { signature, known: new Set(issues.map(issueKey)) });
         const index = (await existingSlideIds()).indexOf(slideId) + 1;
+        if (found.some((i) => i.kind === 'overflow') && settingsRef.current.autoApply && index && (await runLayoutFix(slideId, found, { auto: true }))) {
+          const rest = (await checkLayout(slideId, template.profile)).issues.filter((i) => found.some((f) => issueKey(f) === issueKey(i)));
+          if (rest.length) setLayoutNotice({ slideId, index, issues: rest });
+          return;
+        }
         if (found.length && index) setLayoutNotice({ slideId, index, issues: found });
         else setLayoutNotice((n) => (n?.slideId === slideId && !issues.length ? null : n));
       } catch {
         // Diapositive supprimée entre-temps
       }
     },
-    [template]
+    [template, runLayoutFix]
   );
 
   // Diapositive quittée : vérifiée ; retour dans le volet : la diapositive affichée aussi
@@ -1333,8 +1412,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     })();
   }, [autoQueue, busy, template, settings, slideAction]);
 
-  // Messages refermés (clic ailleurs, croix) : le dernier reste accessible
-  const [closed, setClosed] = useState<ClosedMessages | null>(null);
   const dismissStructure = useCallback(() => {
     if (!structureNotice) return;
     if (structureNotice.pending) declined.current = pendingKey.current;
@@ -1342,7 +1419,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setStructureNotice(null);
   }, [structureNotice]);
   const dismissLayout = useCallback(() => {
-    if (layoutNotice) setClosed({ layout: layoutNotice });
+    if (layoutNotice) setClosed((c) => ({ task: c?.task, layout: layoutNotice }));
     setLayoutNotice(null);
   }, [layoutNotice]);
   const closeMessages = useCallback((keep?: string) => {
@@ -1353,7 +1430,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const layout = layoutNotice && layoutNotice.slideId !== keep ? layoutNotice : undefined;
     if (!task && !structureNotice && !manual.length && !layout) return;
     if (structureNotice?.pending) declined.current = pendingKey.current;
-    setClosed({ task, structure: structureNotice ?? undefined, manual, layout });
+    const onlyLayout = !!layout && !structureNotice && !manual.length;
+    setClosed((c) => ({ task: task ?? (onlyLayout ? c?.task : undefined), structure: structureNotice ?? undefined, manual, layout }));
     if (task) setSlideTask(null);
     if (layout) setLayoutNotice(null);
     setStructureNotice(null);
@@ -1516,6 +1594,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const undoSlideAction = useCallback(async () => {
     if (slideTask?.change && changesRef.current[slideTask.change]) return undoChange(slideTask.change);
+    if (slideTask?.revert && !busy) {
+      try {
+        await slideTask.revert();
+        setLayoutNotice(null);
+        setSlideTask({ running: false, label: "Mise en page d'origine rétablie", slideId: slideTask.slideId });
+      } catch (e) {
+        setSlideTask({ running: false, label: 'Annulation impossible', error: e instanceof Error ? e.message : String(e) });
+      }
+      return;
+    }
     if (!slideTask?.undo || !slideTask.slideId || busy) return;
     try {
       await undoAction(slideTask.slideId, slideTask.undo);
@@ -1531,7 +1619,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSlideTask(null);
   }, [slideTask]);
 
-  const reviewSettings = useMemo(() => ({ ...settings, model: reviewModel(models, serverConfig, settings.model) }), [settings, models, serverConfig]);
+  const removeCheck = useCallback((messageId: string) => setConversation((c) => ({ ...c, messages: c.messages.filter((m) => m.id !== messageId || m.kind !== 'check') })), []);
   const reviewSelected = useCallback(async () => {
     if (!selected || busy || !configured || template.status !== 'ready') return;
     const { id, index } = selected;
@@ -1641,8 +1729,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

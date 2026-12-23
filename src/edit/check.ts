@@ -46,6 +46,9 @@ export const ISSUE_INFO: Record<IssueKind, { label: string; hint: string }> = {
   empty: { label: 'Zone vide', hint: 'Remplissez la zone ou supprimez-la (elle affiche « Cliquez pour ajouter… » en modification).' },
 };
 
+/** Défauts que « Corriger » sait traiter (positions, tailles, couleur de texte). */
+export const FIXABLE: IssueKind[] = ['overlap', 'overflow', 'outside', 'contrast', 'small', 'visual', 'finish'];
+
 /** Ordre d'affichage : ce qui se voit le plus en présentation d'abord. */
 export const ISSUE_ORDER: IssueKind[] = ['overlap', 'overflow', 'outside', 'contrast', 'visual', 'small', 'todo', 'layout', 'font', 'color', 'empty', 'finish'];
 

@@ -542,7 +542,7 @@ Structure (étape C, `src/edit/structure.ts`) : le plan suit les diapositives aj
 
 Une diapositive collée depuis une autre présentation (étiquettes d'une série sans couverture ici) entre aussi dans le plan, sans appel à l'IA ; « Recréer » la copie.
 
-Mise en forme proposée (étape D), au clic seulement : « Proposer une mise en forme » sur une diapositive ajoutée ou portant un tableau. Texte : l'IA propose un modèle (points clés → cartes, dates → frise), appliqué sur accord. Tableau : mis à la charte sur place, contenu inchangé. Les graphiques Excel collés restent à l'étape E.
+Mise en forme proposée (étape D), au clic seulement : « Proposer une mise en forme » sur une diapositive ajoutée ou portant un tableau. Texte : l'IA propose un modèle (points clés → cartes, dates → frise), appliqué sur accord. Tableau : mis à la charte sur place, contenu inchangé.  Graphiques Excel collés (étape E) : même bouton. Le XML du graphique est réécrit (`src/edit/chartStyle.ts`) par export puis réinsertion de la diapositive : couleurs des séries, polices, quadrillage, fonds ; données, type, formats de nombre et classeur incorporé conservés. Hors champ : graphique collé en image, formats récents (cascade, compartimentage).
 
 ### Vérification de conformité (menu « + » → « Vérifier la présentation »)
 

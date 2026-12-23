@@ -125,7 +125,7 @@ export default function SlideBar() {
           ) : (
             <>
               <p className="text-ink-800 dark:text-ink-100">
-                {offer.error ? `Aucune proposition : ${offer.error}` : offer.table ? 'Proposition : tableau à la charte' : `Proposition : ${patternLabel(offer.pattern!)}`}
+                {offer.error ? `Aucune proposition : ${offer.error}` : offer.charter ? 'Proposition : mise à la charte' : `Proposition : ${patternLabel(offer.pattern!)}`}
               </p>
               {offer.reason && <p className="text-ink-500">{offer.reason}</p>}
               {offer.pattern && <p className="text-ink-400">Le texte est repris ; images et graphiques ne le sont pas (« Annuler » les retrouve).</p>}
@@ -144,7 +144,7 @@ export default function SlideBar() {
         </div>
       )}
       <div className="mt-0.5 flex flex-wrap items-center gap-0.5">
-        {(s.added || (s.table && !s.inexia)) && (
+        {(s.added || ((s.table || s.chart) && !s.inexia)) && (
           <button className={btn} disabled={off || offer?.loading} onClick={() => proposeFor(s.id)} title="L'IA propose une mise en forme adaptée au contenu ; rien n'est modifié sans votre accord">
             <Sparkles className="h-3 w-3" /> Proposer une mise en forme
           </button>

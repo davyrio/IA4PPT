@@ -40,7 +40,7 @@ export interface LayoutProposal {
   slideId: string;
   loading: boolean;
   pattern?: PatternId;
-  table?: boolean;
+  charter?: boolean;
   reason?: string;
   error?: string;
 }
@@ -1151,7 +1151,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         const sl = await readSlide(slideId);
         if (!sl) throw new Error('diapositive introuvable');
-        if (sl.table) return setProposal({ slideId, loading: false, table: true, reason: 'La diapositive contient un tableau : mis à la charte, contenu inchangé.' });
+        if (sl.table || sl.chart) {
+          const what = sl.table && sl.chart ? 'un tableau et un graphique' : sl.table ? 'un tableau' : 'un graphique';
+          return setProposal({ slideId, loading: false, charter: true, reason: `La diapositive contient ${what} : mise à la charte, données inchangées.` });
+        }
         const texts = await slideTexts(slideId);
         if (!texts.length) throw new Error('aucun texte à mettre en forme sur cette diapositive');
         const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts });
@@ -1164,11 +1167,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
   const applyProposal = useCallback(async () => {
     const p = proposal;
-    if (!p || (!p.table && !p.pattern)) return;
+    if (!p || (!p.charter && !p.pattern)) return;
     setProposal(null);
     await goToSlide(p.slideId);
     const target = await readSlide(p.slideId).catch(() => undefined);
-    if (target) await slideAction(p.table ? { type: 'table' } : { type: 'pattern', pattern: p.pattern! }, target);
+    if (target) await slideAction(p.charter ? { type: 'charter' } : { type: 'pattern', pattern: p.pattern! }, target);
   }, [proposal, slideAction]);
 
   const dismissStructure = useCallback(() => setStructureNotice(null), []);

@@ -9,8 +9,9 @@ import { buildDeck, contentItem } from '../render/deck';
 import { writeSlideContent } from '../render/content';
 import { AnySpec, normalise, SPEC_GUIDES, SPEC_SCHEMAS } from '../render/specs';
 import { renderItem, SlideMeta, specText } from '../render/build';
-import { reserve } from '../render/compose';
-import { loadVisuals, pickVisual, takeawayOf, Visual, visualsFor } from '../render/visuals';
+import { mix, reserve } from '../render/compose';
+import { charterChartXml } from './chartStyle';
+import { loadVisuals, patchSlide, pickVisual, takeawayOf, Visual, visualsFor } from '../render/visuals';
 import { croppedBase64, orientationOf, searchPhotos, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 
@@ -35,6 +36,8 @@ export interface SelectedSlide {
   added: boolean;
   /** Porte un tableau : il peut être mis à la charte */
   table: boolean;
+  /** Porte un graphique : idem */
+  chart: boolean;
   pattern?: PatternId;
   spec?: AnySpec;
   visual?: string;
@@ -95,6 +98,7 @@ export async function readSlide(slideId: string): Promise<SelectedSlide | undefi
       inexia: kind === 'content' && !!pattern,
       added: kind === 'added',
       table: shapes.items.some((s, i) => String(s.type) === 'Table' || String(phs[i]?.containedType ?? '') === 'Table'),
+      chart: shapes.items.some((s, i) => String(s.type) === 'Chart' || String(phs[i]?.containedType ?? '') === 'Chart'),
       pattern,
       spec: pattern && specRaw ? ({ pattern, spec: specRaw } as AnySpec) : undefined,
       visual: tag(tags.items, 'INEXIA_VISUAL'),
@@ -143,14 +147,14 @@ export type SlideAction =
   | { type: 'visual'; visual?: string }
   | { type: 'shorten' }
   | { type: 'reword' }
-  /** Tableau collé : mis aux couleurs et polices de la charte, contenu conservé */
-  | { type: 'table' }
+  /** Tableau ou graphique collé : mis aux couleurs et polices de la charte, contenu conservé */
+  | { type: 'charter' }
   /** Modification demandée par l'utilisateur (« @diapo5 … ») */
   | { type: 'instruct'; text: string };
 
 export const actionLabel = (a: SlideAction) =>
-  a.type === 'table'
-    ? 'Tableau mis à la charte'
+  a.type === 'charter'
+    ? 'Mise à la charte'
     : a.type === 'regenerate'
     ? 'Diapositive refaite'
     : a.type === 'pattern'
@@ -166,7 +170,7 @@ export const actionLabel = (a: SlideAction) =>
             : 'Modification appliquée';
 
 export const actionRunning = (a: SlideAction) =>
-  a.type === 'table' ? 'Mise à la charte du tableau…' : a.type === 'regenerate' ? 'Rédaction de la diapositive…' : a.type === 'pattern' ? 'Changement de modèle…' : a.type === 'visual' ? 'Changement de visuel…' : a.type === 'shorten' ? 'Raccourcissement des textes…' : a.type === 'reword' ? 'Reformulation des textes…' : 'Modification de la diapositive…';
+  a.type === 'charter' ? 'Mise à la charte…' : a.type === 'regenerate' ? 'Rédaction de la diapositive…' : a.type === 'pattern' ? 'Changement de modèle…' : a.type === 'visual' ? 'Changement de visuel…' : a.type === 'shorten' ? 'Raccourcissement des textes…' : a.type === 'reword' ? 'Reformulation des textes…' : 'Modification de la diapositive…';
 
 /** Modèle demandé dans une consigne (« en frise », « sous forme de tableau »), s'il diffère. */
 export function patternAsked(text: string, profile: TemplateProfile, current?: PatternId): PatternId | undefined {
@@ -634,12 +638,9 @@ async function retouchTexts(sel: SelectedSlide, how: string, ctx: ActionContext,
   return { slideId: sel.id, undo };
 }
 
-/**
- * Tableaux d'une diapositive aux couleurs et polices de la charte, sur place : en-tête en couleur
- * d'accent, lignes blanches séparées par un filet, dans la largeur de la zone de contenu.
- */
-async function charterTables(sel: SelectedSlide, ctx: ActionContext): Promise<ActionResult> {
-  if (!Office.context.requirements.isSetSupported('PowerPointApi', '1.9')) throw new Error('cette version de PowerPoint ne permet pas de mettre un tableau à la charte');
+/** Tableaux et graphiques d'une diapositive aux couleurs et polices de la charte, contenu conservé. */
+async function charter(sel: SelectedSlide, ctx: ActionContext): Promise<ActionResult> {
+  if (sel.table && !Office.context.requirements.isSetSupported('PowerPointApi', '1.9')) throw new Error('cette version de PowerPoint ne permet pas de mettre un tableau à la charte');
   // Couleur de la partie où se trouve la diapositive
   const planned = ctx.plan && buildDeck(ctx.plan, ctx.profile).items.find((i) => i.kind === 'content' && i.slide.id === sel.planSlideId);
   const accent = planned && planned.kind === 'content' ? planned.accent : (ctx.profile.palette.accents[0]?.hex ?? '#C00000');
@@ -648,7 +649,14 @@ async function charterTables(sel: SelectedSlide, ctx: ActionContext): Promise<Ac
   const area = ctx.profile.contentArea;
   const pt = (cm: number) => cm * (72 / 2.54);
   const undo = { base64: await snapshot(sel.id), index: sel.index };
-  const count = await PowerPoint.run(async (c) => {
+  let slideId = sel.id;
+  if (sel.table) await charterTables();
+  if (sel.chart) slideId = await charterCharts();
+  return { slideId, undo, note: 'Les données sont conservées.' };
+
+  /** Sur place : en-tête en couleur d'accent, lignes blanches séparées par un filet. */
+  async function charterTables() {
+    const count = await PowerPoint.run(async (c) => {
     const shapes = c.presentation.slides.getItem(sel.id).shapes.load('items/type,items/left,items/top,items/width');
     await c.sync();
     const phs = shapes.items.map((s) => (s.type === PowerPoint.ShapeType.placeholder ? s.placeholderFormat.load('containedType') : null));
@@ -693,15 +701,49 @@ async function charterTables(sel: SelectedSlide, ctx: ActionContext): Promise<Ac
       }
       await c.sync();
     }
-    return tables.length;
-  });
-  if (!count) throw new Error('aucun tableau sur cette diapositive');
-  return { slideId: sel.id, undo, note: 'Le contenu du tableau est conservé.' };
+      return tables.length;
+    });
+    if (!count) throw new Error('aucun tableau sur cette diapositive');
+  }
+
+  /** Un graphique seul est d'abord ramené dans la zone de contenu, puis son XML est réécrit. */
+  async function charterCharts(): Promise<string> {
+    await PowerPoint.run(async (c) => {
+      const shapes = c.presentation.slides.getItem(sel.id).shapes.load('items/type,items/width,items/height');
+      await c.sync();
+      const charts = shapes.items.filter((s) => String(s.type) === 'Chart');
+      if (charts.length !== 1 || sel.table) return;
+      const [shape] = charts;
+      const ratio = Math.min(1, pt(area.w) / shape.width, pt(area.h) / shape.height);
+      const width = shape.width * ratio;
+      shape.height = shape.height * ratio;
+      shape.width = width;
+      shape.left = pt(area.x + area.w / 2) - width / 2;
+      shape.top = pt(area.y);
+      await c.sync();
+    });
+    const others = ctx.profile.palette.accents.map((a) => a.hex).filter((x) => x.toUpperCase() !== accent.toUpperCase());
+    const style = {
+      colors: [accent, '#8C8C8C', others[0] ?? '#404040', others[1] ?? '#595959', mix(accent, '#FFFFFF', 0.5), '#BFBFBF'],
+      text: '#595959',
+      title: '#1A1A1A',
+      grid: '#D9D9D9',
+      heading,
+      body,
+    };
+    return patchSlide(sel.id, async (zip, _path, slideXml) => {
+      const parts = Object.keys(zip.files).filter((n) => /^ppt\/charts\/chart[^/]*\.xml$/.test(n));
+      // Cascade, compartimentage… : format récent (« chartex ») non pris en charge
+      if (!parts.length) throw new Error('ce type de graphique ne peut pas être mis à la charte');
+      for (const n of parts) zip.file(n, charterChartXml(await zip.file(n)!.async('string'), style));
+      return slideXml;
+    });
+  }
 }
 
 /** Applique une action à la diapositive sélectionnée. */
 export async function runSlideAction(sel: SelectedSlide, action: SlideAction, ctx: ActionContext): Promise<ActionResult> {
-  if (action.type === 'table') return charterTables(sel, ctx);
+  if (action.type === 'charter') return charter(sel, ctx);
   if (sel.inexia || (sel.added && action.type === 'pattern')) return remake(sel, action, ctx);
   if (action.type === 'shorten' || action.type === 'reword') return retouchTexts(sel, REWRITE[action.type], ctx);
   if (action.type === 'instruct')

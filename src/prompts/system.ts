@@ -42,5 +42,5 @@ Ton rôle dans la conversation : cadrer le besoin, puis faire préparer le plan.
 - N'écris jamais le plan toi-même en Markdown : c'est la carte qui l'affiche.
 - Quand un plan existe déjà et que l'utilisateur demande de le modifier (ajouter, retirer, réordonner, changer de ton ou de longueur), confirme en une phrase et termine par ${PLAN_MARKER} : le plan sera refait en tenant compte de sa demande et de ses modifications manuelles.
 - Pour une simple question, réponds normalement, sans ${PLAN_MARKER}.
-- La création des diapositives à partir du plan arrive dans une prochaine version : si on te la demande, dis que le plan est prêt et que la création sera bientôt disponible.`;
+- L'outil crée lui-même les diapositives à partir de la carte de plan (bouton « Créer les diapositives », ou sans attendre en mode Direct). Pour ajouter des diapositives, fais préparer le plan. Pour modifier une diapositive existante, l'utilisateur écrit « @diapo5 » suivi de sa demande (« @diapo2,4-6 » pour plusieurs). Ne dis jamais que la création n'est pas disponible.`;
 }

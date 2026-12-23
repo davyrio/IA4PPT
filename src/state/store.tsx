@@ -21,7 +21,7 @@ import { buildPresentation, BuildProgress, deleteSlides, existingSlides, goToSli
 import { croppedBase64, Photo, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
-import { actionLabel, actionRunning, ActionResult, manuallyEdited, PlanSlideUpdate, readSelectedSlide, readSlide, runSlideAction, scanManualEdits, SelectedSlide, selectedSlideId, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMaterial, slideMention, slideObjects, SlideAction, slideTexts, stampedTexts, stampSlides, undoAction, watchSelection } from '../edit/slides';
+import { actionLabel, actionRunning, ActionResult, manuallyEdited, PlanSlideUpdate, readSelectedSlide, readSlide, runSlideAction, scanManualEdits, SelectedSlide, selectedSlideIds, selectSlides, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMaterial, slideMention, slideObjects, SlideAction, slideTexts, SlideUndo, stampedTexts, stampSlides, undoAction, watchSelection } from '../edit/slides';
 import { availablePatterns, PatternId } from '../planner/catalog';
 import { describeSlide, ignoreSlides, proposeLayout, readStructure, SlideDescription, structureSignature, StructureSync, syncStructure, tagSlides } from '../edit/structure';
 import { applySlideUpdate, planHasSlide, planImpact, EditLevel, EditReview, reviewManualEdit } from '../edit/impact';
@@ -29,6 +29,9 @@ import { checkPresentation, FIXABLE, fixFonts } from '../edit/check';
 import { checkLayout, LayoutIssue } from '../edit/layout';
 import { reviewDeck, reviewSlide } from '../edit/review';
 import { fixSlide } from '../edit/layoutFix';
+import { greeting, scanDeck, structuralRole } from '../edit/scan';
+import { draftSource, outlineSources, planOf, readSource, rewriteSource, Rewritten, Source } from '../edit/convert';
+import type { AnySpec } from '../render/specs';
 import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
 import { connectorToolkit, toolDataOf, ToolUse } from '../connectors/tools';
 
@@ -180,10 +183,16 @@ interface Store {
   /** Action en cours ou dernier résultat sur la diapositive sélectionnée */
   slideTask: SlideTask | null;
   slideAction: (action: SlideAction, target?: SelectedSlide) => Promise<boolean>;
+  /** Diapositives sélectionnées ensemble (deux ou plus) */
+  multi: SelectedSlide[] | null;
+  /** Même action sur plusieurs diapositives ; « convert » : reprise dans les modèles InexIA */
+  batchAction: (type: BatchType, targets: SelectedSlide[], text?: string) => Promise<boolean>;
+  /** Réponse à l'accueil : reprendre le document, ou non */
+  answerWelcome: (messageId: string, yes: boolean) => Promise<void>;
   undoSlideAction: () => Promise<void>;
   dismissSlideTask: () => void;
   /** Relit la présentation : conformité et mesures, puis regard de l'IA (carte dans la conversation) */
-  checkDeck: () => Promise<void>;
+  checkDeck: (only?: string[]) => Promise<void>;
   /** Relit la diapositive sélectionnée : mesures et regard de l'IA sur son image */
   reviewSelected: () => Promise<void>;
   /** Corrige la mise en page d'une diapositive ; `messageId` : relecture de la présentation d'où vient la demande */
@@ -238,13 +247,19 @@ interface Store {
   toggleConnector: (id: string) => void;
 }
 
+export type BatchType = 'convert' | 'regenerate' | 'shorten' | 'reword' | 'instruct';
+
+/** L'action a-t-elle un sens pour cette diapositive ? */
+export const batchable = (type: BatchType, s: SelectedSlide, profile: TemplateProfile) =>
+  type === 'convert' ? s.free && !structuralRole(s, profile) : type === 'regenerate' ? s.inexia : !s.inexia || !!s.spec;
+
 export interface SlideTask {
   running: boolean;
   label: string;
   slideId?: string;
   error?: string;
   note?: string;
-  undo?: { base64: string; index: number };
+  undo?: SlideUndo;
   /** Annule une correction de mise en page (les formes reprennent leur place) */
   revert?: () => Promise<string>;
   /** Ensemble de modifications à annuler (avec les diapositives mises à jour par ricochet) */
@@ -282,7 +297,7 @@ export interface ChangeEntry {
   /** Diapositive actuelle (créée par l'action) */
   slideId: string;
   /** Diapositive d'origine et sa position */
-  undo: { base64: string; index: number };
+  undo: SlideUndo;
   title: string;
   planSlideId?: string;
   /** Empreinte juste après l'action : une diapositive retouchée depuis n'est pas annulée */
@@ -380,6 +395,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
   const [slideTask, setSlideTask] = useState<SlideTask | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const batchEditRef = useRef<((indexes: number[], request: string, content: string) => Promise<void>) | null>(null);
   const slideEditRef = useRef<((index: number, request: string, content: string) => Promise<void>) | null>(null);
 
   const refreshTemplate = useCallback((reanalyse = false) => {
@@ -736,7 +752,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // « @diapo5 … » : modification de cette diapositive, sans repasser par le plan
       const mention = slideMention(content);
       if (mention && slideEditRef.current) {
-        await slideEditRef.current(mention.index, mention.request, content);
+        if (mention.indexes.length > 1 && mention.request) await batchEditRef.current?.(mention.indexes, mention.request, content);
+        else await slideEditRef.current(mention.index, mention.request, content);
         return;
       }
       files?.forEach(rememberAttachment);
@@ -761,6 +778,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const mention = slideMention(msgs[lastUser].content);
     if (mention && slideEditRef.current) {
       setConversation((c) => ({ ...c, messages: c.messages.slice(0, lastUser) }));
+      if (mention.indexes.length > 1 && mention.request) return batchEditRef.current?.(mention.indexes, mention.request, msgs[lastUser].content);
       return slideEditRef.current(mention.index, mention.request, msgs[lastUser].content);
     }
     await respond(msgs.slice(0, lastUser + 1));
@@ -805,10 +823,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // Diapositive sélectionnée : suivie dans PowerPoint uniquement
   const inDocument = template.status === 'ready' && template.source === 'document';
+  const [multi, setMulti] = useState<SelectedSlide[] | null>(null);
   const refreshSelection = useCallback(() => {
     readSelectedSlide()
       .then((s) => setSelected(s ?? null))
       .catch(() => setSelected(null));
+    selectedSlideIds()
+      .then(async (ids) => (ids.length > 1 ? (await Promise.all(ids.map((id) => readSlide(id)))).filter((s): s is SelectedSlide => !!s).sort((a, b) => a.index - b.index) : null))
+      .then(setMulti)
+      .catch(() => setMulti(null));
   }, []);
   useEffect(() => {
     if (!inDocument) return;
@@ -817,9 +840,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // Filet de sécurité : PowerPoint ne signale pas toujours le changement de diapositive
     let last: string | undefined;
     const poll = setInterval(async () => {
-      const id = await selectedSlideId().catch(() => undefined);
+      const id = (await selectedSlideIds().catch(() => [] as string[])).join();
       if (last !== undefined && id !== last) refreshSelection();
-      last = id ?? '';
+      last = id;
     }, 3000);
     return () => {
       clearInterval(poll);
@@ -1593,6 +1616,300 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     slideEditRef.current = editSlideFromChat;
   }, [editSlideFromChat]);
 
+  /** Contenus rédigés à l'avance (trois à la fois), diapositives posées une à une dans l'ordre. */
+  const rewriteAll = useCallback(
+    async (o: {
+      sources: Source[];
+      outline: Awaited<ReturnType<typeof outlineSources>>;
+      signal: AbortSignal;
+      plan: () => PlanDoc | undefined;
+      link: (slideId: string) => { planId?: string; buildId?: string };
+      onStep: (k: number, s: Source) => void;
+      onDone: (s: Source, r: Rewritten) => Promise<void>;
+      onError: (s: Source, e: unknown) => void;
+    }) => {
+      const ctx = () => ({ settings, profile: profile!, plan: o.plan(), brief: '', signal: o.signal });
+      const drafts = new Map<number, Promise<{ spec?: AnySpec; error?: unknown }>>();
+      const draft = (k: number) => {
+        const s = o.sources[k];
+        if (s && !drafts.has(k)) drafts.set(k, draftSource(s, o.outline.slides.get(s.sel.id)!, ctx()).then((spec) => ({ spec }), (error) => ({ error })));
+      };
+      for (const [k, s] of o.sources.entries()) {
+        for (let i = k; i < k + 3; i++) draft(i);
+        if (o.signal.aborted) return;
+        o.onStep(k, s);
+        try {
+          const d = await drafts.get(k)!;
+          if (o.signal.aborted) return;
+          if (d.error) throw d.error;
+          await o.onDone(s, await rewriteSource(s, o.outline.slides.get(s.sel.id)!, d.spec, o.link(s.sel.id), ctx()));
+        } catch (e) {
+          if (o.signal.aborted) return;
+          o.onError(s, e);
+        }
+      }
+    },
+    [settings, profile]
+  );
+
+  const lastBatch = useRef<{ change?: string; done: number }>({ done: 0 });
+  const batchAction = useCallback(
+    async (type: BatchType, targets: SelectedSlide[], text?: string) => {
+      if (busy || !configured || !profile) return false;
+      const messages = conversation.messages;
+      const locked = targets.filter((s) => planSlideOf(hostOfSlide(messages, s.planSlideId)?.plan, s.planSlideId)?.locked);
+      const todo = targets.filter((s) => batchable(type, s, profile) && !locked.includes(s));
+      const verb = { convert: 'Mise à la charte', regenerate: 'Nouvelle rédaction', shorten: 'Raccourcissement', reword: 'Reformulation', instruct: 'Modification' }[type];
+      if (!todo.length) {
+        setSlideTask({ running: false, label: `${verb} : aucune diapositive concernée`, error: locked.length ? 'Les diapositives sont protégées : retirez la protection (cadenas) pour les modifier.' : undefined });
+        return false;
+      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setBusy(true);
+      slideTaskRef.current = true;
+      const since = Date.now();
+      const show = (k: number, index?: number) => setSlideTask({ running: true, label: `${verb} : ${k}/${todo.length}${index ? `, diapositive ${index}` : ''}`, since });
+      show(1);
+      const host = todo.map((s) => hostOfSlide(messages, s.planSlideId)).find((m) => m?.plan);
+      let plan = host?.plan;
+      const change = newId();
+      putChange(change, () => ({ id: change, hostId: host?.id, planBefore: plan, entries: [] }));
+      const ids = new Map(targets.map((s) => [s.id, s.id]));
+      const notes: string[] = [];
+      let done = 0;
+      const finish = async (s: SelectedSlide, r: ActionResult) => {
+        await stampSlides([r.slideId]);
+        ids.set(s.id, r.slideId);
+        await addEntry(change, r, r.updated?.title ?? s.title);
+        const u = r.updated;
+        if (u && host && plan && planHasSlide(plan, u.planSlideId)) {
+          plan = applySlideUpdate(plan, u);
+          patchMessage(host.id, (m) => (m.plan ? { plan: applySlideUpdate(m.plan, u) } : {}));
+        }
+      };
+      const failed = (index: number, e: unknown) => notes.push(`Diapositive ${index} : échec (${e instanceof Error ? e.message : String(e)}).`);
+      let error: string | undefined;
+      try {
+        if (type === 'convert') {
+          const sources = (await Promise.all(todo.map((s) => readSource(s.id, profile)))).filter((x): x is Source => !!x);
+          const writable = sources.filter((s) => !s.kept);
+          const outline = await outlineSources({ settings, profile, sources: writable, signal: controller.signal });
+          // Sans plan d'ensemble : ni couverture ni intercalaire à refaire
+          for (const o of outline.slides.values()) o.role = 'content';
+          for (const s of sources) if (!outline.slides.has(s.sel.id)) outline.slides.set(s.sel.id, { role: 'content', title: s.sel.title, message: '', pattern: 'bullets' });
+          await rewriteAll({
+            sources,
+            outline,
+            signal: controller.signal,
+            plan: () => plan,
+            link: () => ({}),
+            onStep: (k, s) => show(k + 1, s.sel.index),
+            onDone: async (s, r) => {
+              if (r.result) await finish(s.sel, r.result);
+              if (r.kept) notes.push(`Diapositive ${s.sel.index} gardée telle quelle : ${r.kept}.`);
+              else done++;
+              if (r.inNotes) notes.push(`Diapositive ${s.sel.index} : texte d'origine complet dans les commentaires.`);
+              if (r.dropped.length) notes.push(`Diapositive ${s.sel.index}, non repris : ${r.dropped.join(', ')}.`);
+            },
+            onError: (s, e) => failed(s.sel.index, e),
+          });
+        } else {
+          for (const [k, s] of todo.entries()) {
+            if (controller.signal.aborted) break;
+            show(k + 1, s.index);
+            try {
+              const action: SlideAction = type === 'instruct' ? { type, text: text ?? '' } : { type };
+              const tools = type === 'instruct' || type === 'regenerate' ? await slideTools([], controller.signal) : undefined;
+              await finish(s, await runSlideAction(s, action, { settings, profile, plan, brief: transcriptOf(messages).slice(-12000), attachments: conversationAttachments(messages), signal: controller.signal, tools }));
+              done++;
+            } catch (e) {
+              if (!controller.signal.aborted) failed(s.index, e);
+            }
+          }
+        }
+      } catch (e) {
+        if (!controller.signal.aborted) error = e instanceof Error ? e.message : String(e);
+      } finally {
+        const skipped = targets.length - todo.length - locked.length;
+        if (locked.length) notes.push(`${locked.length} protégée${locked.length > 1 ? 's' : ''}, non modifiée${locked.length > 1 ? 's' : ''}.`);
+        if (skipped) notes.push(`${skipped} non concernée${skipped > 1 ? 's' : ''}.`);
+        const entries = changesRef.current[change].entries.length;
+        setSlideTask({ running: false, label: `${verb} : ${done} diapositive${done > 1 ? 's' : ''} sur ${targets.length}${controller.signal.aborted ? ' (arrêtée)' : ''}`, error, note: notes.join(' ') || undefined, ...(entries ? { change, undo: changesRef.current[change].entries[0].undo } : {}) });
+        lastSlideResult.current = null;
+        abortRef.current = null;
+        slideTaskRef.current = false;
+        setBusy(false);
+        await selectSlides([...ids.values()]).catch(() => undefined);
+        refreshSelection();
+        lastBatch.current = { change: entries ? change : undefined, done };
+      }
+      return done > 0;
+    },
+    [busy, configured, profile, conversation.messages, settings, putChange, addEntry, rewriteAll, slideTools, refreshSelection]
+  );
+
+  // Demande sur plusieurs diapositives dans la conversation (« @diapo2,4-6 … »)
+  useEffect(() => {
+    batchEditRef.current = async (indexes, request, content) => {
+      const at = new Date().toISOString();
+      setConversation((c) => ({ ...c, messages: [...c.messages, { id: newId(), role: 'user', content, createdAt: at, status: 'done' }] }));
+      const all = inDocument ? await existingSlideIds() : [];
+      const targets = (await Promise.all(indexes.filter((i) => all[i - 1]).map((i) => readSlide(all[i - 1])))).filter((s): s is SelectedSlide => !!s);
+      const ok = !!targets.length && (await batchAction('instruct', targets, request));
+      const { change, done } = lastBatch.current;
+      const id = newId();
+      const text = `${done} diapositive${done > 1 ? 's' : ''} modifiée${done > 1 ? 's' : ''} sur ${indexes.length} demandée${indexes.length > 1 ? 's' : ''}.`;
+      setConversation((c) => ({
+        ...c,
+        messages: [...c.messages, { id, role: 'assistant', content: ok ? text : '', error: ok ? undefined : "Ces diapositives n'ont pas pu être modifiées : voir le message sous la conversation.", createdAt: new Date().toISOString(), status: ok ? 'done' : 'error', ...(ok && change ? { change } : {}) }],
+      }));
+      if (ok && change) putChange(change, (c) => ({ ...c!, panelId: id }));
+    };
+  }, [inDocument, batchAction, putChange]);
+
+  // Accueil : état du document ouvert, lu une fois à l'ouverture du volet (sans IA)
+  const greeted = useRef(false);
+  useEffect(() => {
+    if (greeted.current || !inDocument || !configured || !profile || busy) return;
+    greeted.current = true;
+    const messages = conversationRef.current.messages;
+    // Travail déjà engagé sur ce document : pas de nouvel accueil
+    if (messages.some((m) => m.plan || m.kind === 'welcome')) return;
+    void scanDeck(profile)
+      .then((scan) => {
+        const g = greeting(scan);
+        // Conversation commencée : seulement s'il y a quelque chose à proposer
+        if (!g || busyRef.current || (conversationRef.current.messages.length && !g.offer)) return;
+        const msg: Message = { id: newId(), role: 'assistant', kind: 'welcome', content: g.text, createdAt: new Date().toISOString(), status: 'done', ...(g.offer ? { offer: {} } : {}) };
+        setConversation((c) => ({ ...c, messages: [...c.messages, msg] }));
+      })
+      .catch((e) => console.warn("Document non examiné à l'ouverture", e));
+  }, [inDocument, configured, profile, busy]);
+
+  const answerWelcome = useCallback(
+    async (messageId: string, yes: boolean) => {
+      if (busy || !profile || !configured) return;
+      const now = () => new Date().toISOString();
+      const id = newId();
+      patchMessage(messageId, { offer: { answer: yes ? 'yes' : 'no' } });
+      setConversation((c) => ({
+        ...c,
+        messages: [
+          ...c.messages,
+          { id: newId(), role: 'user', content: yes ? 'Oui, scanne le document et mets-le à la charte.' : 'Non, pas cette fois.', createdAt: now(), status: 'done' },
+          { id, role: 'assistant', content: yes ? 'Lecture des diapositives…' : "Très bien, j'attends vos instructions.", createdAt: now(), status: yes ? 'streaming' : 'done' },
+        ],
+      }));
+      if (!yes) return;
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setBusy(true);
+      slideTaskRef.current = true;
+      const t0 = performance.now();
+      const say = (content: string) => patchMessage(id, { content });
+      const buildId = `b${Date.now().toString(36)}`;
+      const planMsg = newId();
+      const change = newId();
+      let started = false;
+      let done = 0;
+      const kept: string[] = [];
+      const inNotes: string[] = [];
+      const dropped: string[] = [];
+      const failures: string[] = [];
+      try {
+        const slides = await readStructure();
+        const sources = new Map<string, Source>();
+        const messages = conversationRef.current.messages;
+        for (const s of slides) {
+          if (controller.signal.aborted) throw new DOMException('Arrêté', 'AbortError');
+          if (s.ignored || s.kind === 'content' || (s.kind && s.kind !== 'added') || !s.filled && !s.kind || structuralRole(s, profile)) continue;
+          if (planSlideOf(hostOfSlide(messages, s.planSlideId)?.plan, s.planSlideId)?.locked) continue;
+          say(`Lecture de la diapositive ${s.index} sur ${slides.length}…`);
+          const src = await readSource(s.id, profile);
+          if (src) sources.set(s.id, src);
+        }
+        const list = [...sources.values()];
+        if (!list.length) throw new Error('aucune diapositive à reprendre dans ce document');
+        say(`${list.length} diapositive${list.length > 1 ? 's' : ''} à reprendre. Préparation du plan…`);
+        const outline = await outlineSources({ settings, profile, sources: list, signal: controller.signal });
+        const built = planOf({
+          slides,
+          sources,
+          outline,
+          known: (x) => planSlideOf(hostOfSlide(messages, x)?.plan, x),
+          profile,
+          name: '',
+          buildId,
+          revision: (messages.find((m) => m.id === latestPlanId(messages))?.plan?.revision ?? 0) + 1,
+          model: settings.model,
+        });
+        let plan = built.plan;
+        // Rattachées au plan avant d'être reprises : une diapositive rétablie y reste
+        await tagSlides(built.taggings);
+        await stampSlides(list.map((s) => s.sel.id));
+        started = true;
+        putChange(change, () => ({ id: change, hostId: planMsg, planBefore: plan, entries: [] }));
+        setConversation((c) => ({ ...c, structure: undefined, messages: c.messages.flatMap((m) => (m.id === id ? [{ id: planMsg, role: 'assistant' as const, kind: 'plan' as const, content: '', plan, createdAt: now(), status: 'done' as const, model: settings.model }, m] : [m])) }));
+        await rewriteAll({
+          sources: list,
+          outline,
+          signal: controller.signal,
+          plan: () => plan,
+          link: (x) => ({ planId: built.planIds.get(x), buildId }),
+          onStep: (k, s) => say(`Plan prêt. Reprise de la diapositive ${s.sel.index} (${k + 1} sur ${list.length})…`),
+          onDone: async (s, r) => {
+            const o = outline.slides.get(s.sel.id)!;
+            const label = `diapositive ${s.sel.index} « ${o.title} »`;
+            if (r.result) {
+              await stampSlides([r.result.slideId]);
+              await addEntry(change, r.result, o.title);
+              const u = r.result.updated;
+              if (u) {
+                plan = applySlideUpdate(plan, u);
+                patchMessage(planMsg, (m) => (m.plan ? { plan: applySlideUpdate(m.plan, u) } : {}));
+              }
+            }
+            if (r.kept) kept.push(`- ${label} : ${r.kept}`);
+            else done++;
+            if (r.inNotes) inNotes.push(label);
+            if (r.dropped.length) dropped.push(`- ${label} : ${r.dropped.join(', ')}`);
+          },
+          onError: (s, e) => failures.push(`- diapositive ${s.sel.index} : ${e instanceof Error ? e.message : String(e)}`),
+        });
+        const stopped = controller.signal.aborted;
+        const ids = (await readStructure()).filter((s) => s.buildId === buildId).map((s) => s.id);
+        patchMessage(planMsg, { built: { at: now(), revision: plan.revision, created: done, ms: Math.round(performance.now() - t0), todo: [], failed: [], slideIds: ids } });
+        const rest = list.length - done - kept.length - failures.length;
+        const report = [
+          `${done ? `${done} diapositive${done > 1 ? 's' : ''} reprise${done > 1 ? 's' : ''} dans les modèles InexIA` : 'Aucune diapositive reprise dans les modèles InexIA'}, le plan est à jour.${stopped ? ` Arrêté à votre demande : ${rest} diapositive${rest > 1 ? 's' : ''} inchangée${rest > 1 ? 's' : ''}. Pour continuer, sélectionnez-les ensemble puis « Mettre à la charte ».` : ''}`,
+          kept.length && `**Gardées dans leur forme d'origine**\n${kept.join('\n')}`,
+          inNotes.length && `**Texte résumé**, original complet dans les commentaires du présentateur : ${inNotes.join(', ')}.`,
+          dropped.length && `**Non repris**\n${dropped.join('\n')}`,
+          failures.length && `**Échecs**, diapositives inchangées\n${failures.join('\n')}`,
+          done > 0 && 'Relisez les chiffres avant diffusion.',
+        ];
+        patchMessage(id, { content: report.filter(Boolean).join('\n\n'), status: 'done', change });
+        putChange(change, (c) => ({ ...c!, panelId: id }));
+      } catch (e) {
+        const stopped = controller.signal.aborted;
+        // Rien n'a commencé : la proposition reste ouverte
+        if (!started) patchMessage(messageId, { offer: {} });
+        patchMessage(id, stopped ? { content: "Arrêté : aucune diapositive n'a été modifiée.", status: 'stopped' } : { content: '', status: 'error', error: `Reprise impossible : ${e instanceof Error ? e.message : String(e)}`, ...(started ? { change } : {}) });
+        if (started) putChange(change, (c) => ({ ...c!, panelId: id }));
+      } finally {
+        abortRef.current = null;
+        slideTaskRef.current = false;
+        setBusy(false);
+        const first = changesRef.current[change]?.entries[0];
+        if (first) await goToSlide(first.slideId).catch(() => false);
+        refreshSelection();
+      }
+    },
+    [busy, profile, configured, settings, putChange, addEntry, rewriteAll, refreshSelection]
+  );
+
   const undoSlideAction = useCallback(async () => {
     if (slideTask?.change && changesRef.current[slideTask.change]) return undoChange(slideTask.change);
     if (slideTask?.revert && !busy) {
@@ -1643,7 +1960,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [selected, busy, configured, template, reviewSettings]);
 
-  const checkDeck = useCallback(async () => {
+  const checkDeck = useCallback(async (only?: string[]) => {
     if (busy || !configured || template.status !== 'ready' || template.source !== 'document') return;
     setBusy(true);
     const id = newId();
@@ -1654,12 +1971,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const check = await checkPresentation(template.profile);
       const controller = new AbortController();
       abortRef.current = controller;
-      const ids = await existingSlideIds();
+      const all = await existingSlideIds();
+      const ids = only ? all.filter((x) => only.includes(x)) : all;
+      if (only) {
+        check.only = ids;
+        check.slides = ids.length;
+        check.issues = check.issues.filter((x) => ids.includes(x.slideId));
+      }
       const progress = (n: number) => patchMessage(id, { content: `Relecture par l'IA : ${n} / ${ids.length} diapositives` });
       progress(0);
       // IA indisponible : les contrôles faits sans elle restent affichés
       const r = await reviewDeck(ids, reviewSettings, template.profile, { signal: controller.signal, onProgress: progress });
-      ids.forEach((slideId, i) => check.issues.push(...(r.remarks.get(slideId) ?? []).map((x) => ({ ...x, slideId, index: i + 1 }))));
+      ids.forEach((slideId) => check.issues.push(...(r.remarks.get(slideId) ?? []).map((x) => ({ ...x, slideId, index: all.indexOf(slideId) + 1 }))));
       check.ai = { read: r.remarks.size, asked: r.asked, failed: r.failed, error: r.error, cost: r.cost, stopped: controller.signal.aborted };
       patchMessage(id, { check, content: '', status: 'done' });
     } catch (e) {
@@ -1730,8 +2053,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

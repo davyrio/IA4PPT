@@ -30,6 +30,24 @@ const SUGGESTIONS = [
   },
 ];
 
+/** Idées de départ, sous l'accueil. */
+function Suggestions({ onPick }: { onPick: (prompt: string) => void }) {
+  return (
+    <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
+      {SUGGESTIONS.map(({ icon: Icon, title, prompt }) => (
+        <button
+          key={title}
+          onClick={() => onPick(prompt)}
+          className="flex items-center gap-2 rounded-xl border border-ink-200 px-3 py-2.5 text-left text-xs font-medium text-ink-700 transition-colors hover:border-ink-300 hover:bg-ink-50 dark:border-ink-700 dark:text-ink-200 dark:hover:bg-ink-900"
+        >
+          <Icon className="h-4 w-4 shrink-0 text-brand-500" />
+          {title}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function EmptyState({ onPick }: { onPick: (prompt: string) => void }) {
   return (
     <div className="flex flex-1 flex-col justify-center px-4 py-6">
@@ -40,18 +58,7 @@ function EmptyState({ onPick }: { onPick: (prompt: string) => void }) {
           Décrivez votre sujet et votre public : InexIA vous aide à construire une présentation conforme à la charte.
         </p>
       </div>
-      <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
-        {SUGGESTIONS.map(({ icon: Icon, title, prompt }) => (
-          <button
-            key={title}
-            onClick={() => onPick(prompt)}
-            className="flex items-center gap-2 rounded-xl border border-ink-200 px-3 py-2.5 text-left text-xs font-medium text-ink-700 transition-colors hover:border-ink-300 hover:bg-ink-50 dark:border-ink-700 dark:text-ink-200 dark:hover:bg-ink-900"
-          >
-            <Icon className="h-4 w-4 shrink-0 text-brand-500" />
-            {title}
-          </button>
-        ))}
-      </div>
+      <Suggestions onPick={onPick} />
     </div>
   );
 }
@@ -109,6 +116,7 @@ export default function ChatView() {
           /* Clic dans un message (déplier un plan…) : la vue ne saute plus en bas */
           <div ref={contentRef} className="space-y-5 px-4 py-4" onPointerDown={() => (stickToBottom.current = false)}>
             {messages.map((m) => m !== pinned && <MessageItem key={m.id} message={m} isLast={m === last} />)}
+            {messages.every((m) => m.kind === 'welcome') && <Suggestions onPick={setDraft} />}
           </div>
         )}
       </div>

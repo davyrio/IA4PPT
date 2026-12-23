@@ -27,6 +27,8 @@ export interface CheckReport {
   issues: CheckIssue[];
   /** Relecture par l'IA comprise : diapositives relues, envoyées au modèle, en échec, et coût (dollars) */
   ai?: { read: number; asked: number; failed: number; error?: string; cost: number; stopped?: boolean };
+  /** Relecture limitée à ces diapositives */
+  only?: string[];
   /** Polices de la charte (pour la correction) */
   fonts: { heading: string; body: string };
 }
@@ -97,7 +99,7 @@ export function colorAllowed(hex: string, palette: string[]): boolean {
 const TEXT_TYPES = new Set<string>(['GeometricShape', 'TextBox', 'Placeholder']);
 const FOOTERISH = /footer|slideNumber|date|header/i;
 
-export async function checkPresentation(profile: TemplateProfile, onProgress?: (done: number, total: number) => void): Promise<CheckReport> {
+export async function checkPresentation(profile: TemplateProfile, opts: { layout?: boolean } = {}): Promise<CheckReport> {
   const t0 = performance.now();
   const allowedFonts = new Set([profile.fonts.heading, profile.fonts.body].filter(Boolean).map(norm));
   if (!allowedFonts.size) allowedFonts.add('arial');
@@ -184,11 +186,11 @@ export async function checkPresentation(profile: TemplateProfile, onProgress?: (
         for (const [color, ids2] of badColors) add('color', `couleur de texte ${color}`, ids2);
       });
     });
-    for (const [i, id] of ids.entries()) {
+    // Mesures de mise en page : inutiles au scan d'ouverture
+    if (opts.layout !== false) for (const [i, id] of ids.entries()) {
       const { issues: found } = await checkLayout(id, profile);
       issues.push(...found.map((x) => ({ ...x, slideId: id, index: b + i + 1 })));
     }
-    onProgress?.(Math.min(slides.length, b + BATCH), slides.length);
   }
 
   return { at: new Date().toISOString(), slides: slides.length, ms: Math.round(performance.now() - t0), issues: issues.slice(0, 300), fonts: { heading: profile.fonts.heading || 'Arial', body: profile.fonts.body || 'Arial' } };

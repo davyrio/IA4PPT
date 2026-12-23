@@ -40,7 +40,7 @@ function Thought({ text }: { text: string }) {
 }
 
 export default function MessageItem({ message, isLast }: { message: Message; isLast: boolean }) {
-  const { retry, busy, planProgress } = useStore();
+  const { retry, busy, planProgress, answerWelcome, configured } = useStore();
 
   if (message.role === 'user') {
     return (
@@ -55,6 +55,25 @@ export default function MessageItem({ message, isLast }: { message: Message; isL
         <div className="max-w-[88%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-ink-100 px-3.5 py-2 text-sm leading-relaxed text-ink-900 dark:bg-ink-800 dark:text-ink-100">
           {message.content}
         </div>
+      </div>
+    );
+  }
+
+  if (message.kind === 'welcome') {
+    const open = message.offer && !message.offer.answer;
+    return (
+      <div className="animate-fadein text-sm leading-relaxed text-ink-900 dark:text-ink-100">
+        <p className="whitespace-pre-line">{message.content}</p>
+        {open && (
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            <button className="btn-primary px-3 py-1.5 text-xs" disabled={busy || !configured} onClick={() => void answerWelcome(message.id, true)}>
+              Oui, scanner et mettre à la charte
+            </button>
+            <button className="rounded-lg border border-ink-200 px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-50 disabled:opacity-50 dark:border-ink-700 dark:text-ink-200 dark:hover:bg-ink-800" disabled={busy} onClick={() => void answerWelcome(message.id, false)}>
+              Non, pas cette fois
+            </button>
+          </div>
+        )}
       </div>
     );
   }

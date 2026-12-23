@@ -15,7 +15,7 @@ export interface PlacedPhoto {
 
 type Box = { left: number; top: number; width: number; height: number };
 
-const insertImage = (base64: string, box?: Box) =>
+export const insertImage = (base64: string, box?: Box) =>
   new Promise<void>((resolve, reject) =>
     Office.context.document.setSelectedDataAsync(
       base64,

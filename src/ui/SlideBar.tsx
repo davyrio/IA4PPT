@@ -6,6 +6,7 @@ import { useStore } from '../state/store';
 import { availablePatterns, patternLabel, PatternId } from '../planner/catalog';
 import PatternThumb from './PatternThumb';
 import ManualEdits from './ManualEdits';
+import MultiBar from './MultiBar';
 
 /**
  * Barre au-dessus de la zone de saisie : actions sur la diapositive sélectionnée dans PowerPoint
@@ -30,7 +31,7 @@ function RunningLine({ since, thought }: { since?: number; thought?: string }) {
 }
 
 export default function SlideBar() {
-  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, layoutNotice, closed, closeMessages, reopenMessages, autoAsk, requestAutoApply, reviewSelected } = useStore();
+  const { selected, multi, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, layoutNotice, closed, closeMessages, reopenMessages, autoAsk, requestAutoApply, reviewSelected } = useStore();
   const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
   const [choices, setChoices] = useState<{ id: string; label: string }[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -129,6 +130,16 @@ export default function SlideBar() {
       <History className="h-3 w-3" /> Dernier message
     </button>
   );
+
+  if (multi)
+    return (
+      <div ref={box} className="relative mx-3 mb-1 rounded-xl border border-ink-200 px-2.5 py-1.5 text-[12px] dark:border-ink-700">
+        <MultiBar slides={multi} reopen={reopen}>
+          {notices}
+          {result}
+        </MultiBar>
+      </div>
+    );
 
   // Aucune diapositive sélectionnée : les messages gardent leur carte
   if (!selected)

@@ -19,7 +19,10 @@ export interface Message {
   model?: string;
   error?: string;
   /** Carte de plan : `plan` est rempli une fois le plan prêt (le texte reprend ses notes) */
-  kind?: 'plan' | 'check';
+  /** « welcome » : accueil à l'ouverture d'un document */
+  kind?: 'plan' | 'check' | 'welcome';
+  /** Reprise du document proposée (accueil) et réponse de l'utilisateur */
+  offer?: { answer?: 'yes' | 'no' };
   plan?: PlanDoc;
   /** Vérification de conformité de la présentation (carte « check ») */
   check?: CheckReport;
@@ -103,7 +106,8 @@ export function loadConversation(): Conversation {
 
 export function saveConversation(c: Conversation): void {
   const messages = c.messages
-    .filter((m) => m.status !== 'streaming')
+    // Accueil resté sans suite : refait à la prochaine ouverture, selon l'état du document
+    .filter((m, i) => m.status !== 'streaming' && (m.kind !== 'welcome' || i < c.messages.length - 1))
     .slice(-MAX_MESSAGES)
     .map((m) => (m.attachments?.length ? { ...m, attachments: m.attachments.map(attachmentStub) } : m));
   setDocSetting(KEY, { ...c, messages });

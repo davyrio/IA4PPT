@@ -194,7 +194,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
           placeholder={dragging ? 'Déposez vos fichiers ici' : inDocument ? 'Décrivez la présentation à créer… (@ pour modifier une diapositive)' : 'Décrivez la présentation à créer…'}
           className="block w-full resize-none bg-transparent px-3.5 pt-3 text-sm leading-relaxed text-ink-900 placeholder:text-ink-400 focus:outline-none dark:text-ink-100"
         />
-        <div className="flex items-center gap-1 px-2 pb-2 pt-1">
+        <div className="flex flex-wrap items-center gap-1 px-2 pb-2 pt-1">
           <div className="relative" ref={menuRef}>
             <button className="icon-btn h-8 w-8" title="Fichiers, recherche web, options" onClick={() => setMenu(menu ? null : 'main')} aria-expanded={!!menu}>
               <Plus className="h-4 w-4" />

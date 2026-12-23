@@ -52,7 +52,7 @@ export default function CheckCard({ message }: { message: Message }) {
             </p>
           )}
         </div>
-        <button className="icon-btn h-7 w-7" title="Relire à nouveau (les diapositives inchangées ne sont pas renvoyées à l'IA)" onClick={checkDeck} disabled={busy}>
+        <button className="icon-btn h-7 w-7" title="Relire à nouveau (les diapositives inchangées ne sont pas renvoyées à l'IA)" onClick={() => checkDeck(r.only)} disabled={busy}>
           <RotateCcw className="h-3.5 w-3.5" />
         </button>
         <button className="icon-btn h-7 w-7" title="Fermer" onClick={() => removeCheck(message.id)}>

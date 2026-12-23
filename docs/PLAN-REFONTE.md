@@ -621,3 +621,10 @@ Un Skill est une méthode réutilisable (consignes, fichiers attendus, trame cib
 3. Modèle de relecture dédié, choisi dans l'administration.
 4. Skills créés par les administrateurs d'abord.
 5. Fichiers d'exemple non conservés.
+
+## 9. Accueil, reprise d'un document et sélection multiple (fait)
+
+- **Accueil** (`src/edit/scan.ts`) : à l'ouverture du volet, scan sans IA (moins d'une seconde) : diapositives créées par InexIA, polices, couleurs et masque. Le masque In Extenso est reconnu aux couleurs du thème. Le message propose la reprise (Oui / Non) ; il n'est pas affiché si la conversation a déjà un plan.
+- **Reprise** (`src/edit/convert.ts`) : lecture complète, plan de toute la présentation, réécriture sur place (contenus rédigés trois à la fois). Rien ne se perd : lignes et chiffres absents détectés par le code, second essai, puis texte d'origine dans les commentaires ; commentaires du présentateur et liens conservés (`src/edit/notes.ts`) ; image principale reposée entière. SmartArt, vidéos, objets liés, plusieurs images : diapositive gardée dans sa forme.
+- **Sélection multiple** (`src/ui/MultiBar.tsx`) : actions appliquées aux diapositives concernées, les autres boutons sont grisés ; « @diapo2,4-6 … » dans la conversation.
+- **Limite** : un document entièrement sur un autre masque n'est pas converti sur place (le modèle In Extenso n'est pas sur le serveur) ; l'accueil invite à copier les diapositives dans une présentation In Extenso.

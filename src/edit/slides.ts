@@ -14,7 +14,7 @@ import { mix, reserve } from '../render/compose';
 import { chartData, charterChartXml } from './chartStyle';
 import { loadVisuals, patchSlide, pickVisual, takeawayOf, Visual, visualsFor } from '../render/visuals';
 import { croppedBase64, orientationOf, searchPhotos, trackUse } from '../images/search';
-import { placePhoto } from '../images/insert';
+import { insertImage, placePhoto } from '../images/insert';
 
 /**
  * Lot 2 : actions sur la diapositive sélectionnée (refaire, changer de modèle ou de visuel,
@@ -116,12 +116,20 @@ export async function readSlide(slideId: string): Promise<SelectedSlide | undefi
   });
 }
 
-/** Identifiant de la diapositive affichée (lecture légère). */
-export async function selectedSlideId(): Promise<string | undefined> {
+/** Identifiants des diapositives sélectionnées (lecture légère). */
+export async function selectedSlideIds(): Promise<string[]> {
   return PowerPoint.run(async (ctx) => {
     const sel = ctx.presentation.getSelectedSlides().load('items/id');
     await ctx.sync();
-    return sel.items[0]?.id;
+    return sel.items.map((s) => s.id);
+  });
+}
+
+/** Sélectionne plusieurs diapositives. */
+export async function selectSlides(ids: string[]): Promise<void> {
+  await PowerPoint.run(async (ctx) => {
+    ctx.presentation.setSelectedSlides(ids);
+    await ctx.sync();
   });
 }
 
@@ -213,6 +221,10 @@ export interface ActionContext {
   tools?: ConnectorTools;
   /** Avancement de la rédaction (réflexion du modèle, texte produit) */
   onProgress?: (p: LLMProgress) => void;
+  /** Contenu déjà rédigé (reprise d'un document) */
+  written?: AnySpec;
+  /** Image de la diapositive d'origine, posée dans la zone d'image du modèle */
+  picture?: { base64: string; ratio: number };
 }
 
 /** Diapositive du plan après une action : de quoi mettre le plan à jour. */
@@ -226,10 +238,17 @@ export interface PlanSlideUpdate {
   before: { title: string; message: string; content: string };
 }
 
+/** Diapositive d'origine ; `source` : elle garde son propre masque quand elle est rétablie. */
+export interface SlideUndo {
+  base64: string;
+  index: number;
+  source?: boolean;
+}
+
 export interface ActionResult {
   slideId: string;
   /** Diapositive d'origine, pour annuler */
-  undo?: { base64: string; index: number };
+  undo?: SlideUndo;
   note?: string;
   /** Diapositive rattachée à un plan : nouvel état, pour mettre le plan à jour */
   updated?: PlanSlideUpdate;
@@ -247,14 +266,14 @@ export async function snapshot(slideId: string): Promise<string> {
 }
 
 /** Annule une action : remet la diapositive d'origine à sa place et supprime la nouvelle. */
-export async function undoAction(currentId: string, undo: { base64: string; index: number }): Promise<string> {
+export async function undoAction(currentId: string, undo: SlideUndo): Promise<string> {
   return PowerPoint.run(async (ctx) => {
     const slides = ctx.presentation.slides.load('items/id');
     await ctx.sync();
     const known = new Set(slides.items.map((s) => s.id));
     const at = slides.items.findIndex((s) => s.id === currentId);
     const pos = at >= 0 ? at : Math.min(undo.index - 1, slides.items.length);
-    ctx.presentation.insertSlidesFromBase64(undo.base64, { formatting: PowerPoint.InsertSlideFormatting.useDestinationTheme, targetSlideId: currentId });
+    ctx.presentation.insertSlidesFromBase64(undo.base64, { formatting: undo.source ? PowerPoint.InsertSlideFormatting.keepSourceFormatting : PowerPoint.InsertSlideFormatting.useDestinationTheme, targetSlideId: currentId });
     await ctx.sync();
     const after = ctx.presentation.slides.load('items/id');
     await ctx.sync();
@@ -401,7 +420,9 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
   const long = !sel.inexia && sel.table && action.type === 'pattern' && action.pattern === 'table' ? (await slideMaterial(sel.id)).long : undefined;
   // Contenu : réécrit, retouché ou repris tel quel
   let spec: AnySpec;
-  if (long) {
+  if (ctx.written) {
+    spec = ctx.written;
+  } else if (long) {
     spec = await longTableSpec(long, ctx);
   } else if (action.type === 'shorten' || action.type === 'reword') {
     if (!sel.spec) throw new Error('contenu d\'origine introuvable sur la diapositive');
@@ -456,8 +477,9 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
   const r = await renderItem(item, deck, ctx.profile, spec, undefined, sel.buildId, visual);
   await moveInPlace(r.slideId, sel.id);
 
-  // Images (modèles à photo) : nouvelle recherche
-  if (r.images.length && hasImageKeys(ctx.settings)) {
+  // Image d'origine, sinon (modèles à photo) nouvelle recherche
+  if (ctx.picture && r.images[0]) await placeOwnImage(r.slideId, r.images[0].shapeId, ctx.picture);
+  else if (r.images.length && hasImageKeys(ctx.settings)) {
     const queries = spec.pattern === 'gallery' ? spec.spec.items.map((x) => x.imageQuery) : spec.pattern === 'imageText' ? [spec.spec.imageQuery] : [];
     for (const [i, z] of r.images.entries()) {
       const query = (queries[i] ?? queries[0] ?? meta.title).trim();
@@ -495,7 +517,7 @@ export async function slideObjects(slideId: string): Promise<boolean> {
 }
 
 /** La nouvelle diapositive (créée à la fin) prend la place de l'ancienne, qui est supprimée. */
-async function moveInPlace(newId: string, oldId: string) {
+export async function moveInPlace(newId: string, oldId: string) {
   await PowerPoint.run(async (ctx) => {
     const slides = ctx.presentation.slides.load('items/id');
     await ctx.sync();
@@ -506,6 +528,23 @@ async function moveInPlace(newId: string, oldId: string) {
     ctx.presentation.setSelectedSlides([newId]);
     await ctx.sync();
   });
+}
+
+/** Image entière dans la zone, à ses proportions (rien n'est rogné). */
+async function placeOwnImage(slideId: string, shapeId: string, picture: { base64: string; ratio: number }) {
+  const box = await PowerPoint.run(async (ctx) => {
+    const slide = ctx.presentation.slides.getItem(slideId);
+    const zone = slide.shapes.getItem(shapeId).load('left,top,width,height');
+    await ctx.sync();
+    const width = Math.min(zone.width, zone.height * picture.ratio);
+    const height = width / picture.ratio;
+    const at = { left: zone.left + (zone.width - width) / 2, top: zone.top + (zone.height - height) / 2, width, height };
+    zone.delete();
+    ctx.presentation.setSelectedSlides([slideId]);
+    await ctx.sync();
+    return at;
+  });
+  await insertImage(picture.base64, box);
 }
 
 /** Zones de texte retouchables d'une diapositive quelconque (hors pied de page, numéro, date). */
@@ -955,9 +994,14 @@ export async function slideTitles(): Promise<{ index: number; title: string }[]>
   });
 }
 
-/** Mention « @diapo5 » (ou « @slide5 », « @d5 ») dans un message : numéro et demande sans la mention. */
-export function slideMention(text: string): { index: number; request: string } | undefined {
-  const m = /@(?:diapo(?:sitive)?|slide|d)\s?(\d{1,3})\b/i.exec(text);
+/** Mention « @diapo5 », « @diapo2,4-6 » (ou « @slide5 », « @d5 ») dans un message : numéros et demande sans la mention. */
+export function slideMention(text: string): { index: number; indexes: number[]; request: string } | undefined {
+  const m = /@(?:diapo(?:sitive)?|slide|d)\s?(\d{1,3}(?:[,-]\d{1,3})*)\b/i.exec(text);
   if (!m) return undefined;
-  return { index: Number(m[1]), request: (text.slice(0, m.index) + text.slice(m.index + m[0].length)).replace(/\s+([,;:.])/g, '$1').replace(/^\s*[:,-]\s*/, '').replace(/\s{2,}/g, ' ').trim() };
+  const indexes = new Set<number>();
+  for (const part of m[1].split(',')) {
+    const [a, b = a] = part.split('-').map(Number);
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) indexes.add(i);
+  }
+  return { index: [...indexes][0], indexes: [...indexes].sort((a, b) => a - b), request: (text.slice(0, m.index) + text.slice(m.index + m[0].length)).replace(/\s+([,;:.])/g, '$1').replace(/^\s*[:,-]\s*/, '').replace(/\s{2,}/g, ' ').trim() };
 }

@@ -138,6 +138,13 @@ function luminance(hex: string): number | undefined {
 
 const OBJECT_NAME: Record<string, string> = { Table: 'le tableau', Chart: 'le graphique', Image: 'une image', Media: 'une vidéo', SmartArt: 'un SmartArt', Graphic: 'une icône' };
 
+/** Emprise à l'écran : largeur et hauteur s'échangent quand la forme est tournée d'un quart de tour. */
+function seenBox(s: LayoutShape): LayoutShape['box'] {
+  if (Math.abs((s.rotation % 180) - 90) > 1) return s.box;
+  const { x, y, w, h } = s.box;
+  return { x: x + (w - h) / 2, y: y + (h - w) / 2, w: h, h: w };
+}
+
 /** Défauts de mise en page d'une diapositive. `plain` : fond blanc (ni couverture ni intercalaire). */
 export function analyseLayout(shapes: LayoutShape[], slide: { w: number; h: number }, plain: boolean): LayoutIssue[] {
   const issues: LayoutIssue[] = [];
@@ -171,7 +178,15 @@ export function analyseLayout(shapes: LayoutShape[], slide: { w: number; h: numb
     const small = Math.min(...own.lines.map((l) => l.size));
     if (!s.placeholder && small < MIN_SIZE && !fits) add('small', `${quote(s)} est écrit en ${String(Math.round(small * 10) / 10).replace('.', ',')} points`, s);
 
-    const back = s.fill ?? under?.fill ?? (plain && !under && !shapes.some((o) => OBJECT.test(o.type) && covered(m.box, o.box) > 0) ? '#FFFFFF' : undefined);
+    // Fond du texte : la dernière forme pleine posée dessous, si elle passe sous son centre ; à cheval, on ne sait pas
+    const [cx, cy] = [m.box.x + m.box.w / 2, m.box.y + m.box.h / 2];
+    const behind = shapes
+      .slice(0, z)
+      .filter((o) => o.fill && !o.text && covered(m.box, seenBox(o)) > 0)
+      .pop();
+    const b0 = behind && seenBox(behind);
+    const ground = b0 && cx > b0.x && cx < b0.x + b0.w && cy > b0.y && cy < b0.y + b0.h ? behind.fill : undefined;
+    const back = s.fill ?? (behind ? ground : under?.fill) ?? (plain && !under && !behind && !shapes.some((o) => OBJECT.test(o.type) && covered(m.box, o.box) > 0) ? '#FFFFFF' : undefined);
     const a = back && luminance(back);
     const b = luminance(own.color);
     if (typeof a === 'number' && b !== undefined && (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < MIN_CONTRAST) issues.push({ kind: 'contrast', detail: `${quote(s)} se confond avec son fond`, shapeIds: [s.id], back });

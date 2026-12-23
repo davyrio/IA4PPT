@@ -538,6 +538,8 @@ modèle ≈ 6 s.
 
 Protection (étape B) : un changement de sens à la main protège la diapositive dans le plan (cadenas retirable, aussi posable à la main). Un nouveau plan la reprend telle quelle (les identifiants de diapositive se gardent d'un plan à l'autre), « Recréer » la copie au lieu de la réécrire, les actions InexIA et la mise à jour en cascade la laissent de côté. Limite : une diapositive retouchée sans changement de sens n'est pas protégée.
 
+Structure (étape C, `src/edit/structure.ts`) : le plan suit les diapositives ajoutées, déplacées, dupliquées ou supprimées à la main après la couverture, avec « Annuler dans le plan ». Un intercalaire est reconnu à sa disposition de partie. Une diapositive ajoutée reçoit un modèle à la demande (« Appliquer un modèle ») ; tant qu'elle n'en a pas, « Recréer » la copie telle quelle. Limite : les numéros de partie ne sont pas recalculés dans les diapositives existantes.
+
 ### Vérification de conformité (menu « + » → « Vérifier la présentation »)
 
 Diapositives hors masque, polices et couleurs hors charte (une teinte proche d'une couleur du

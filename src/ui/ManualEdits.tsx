@@ -1,5 +1,5 @@
-import { Loader2, PenLine, X } from 'lucide-react';
-import { ManualEdit, useStore } from '../state/store';
+import { ListTree, Loader2, PenLine, X } from 'lucide-react';
+import { ManualEdit, StructureNotice, useStore } from '../state/store';
 
 const LABEL = { cosmetique: 'retouche de forme', ajout: 'ajout', changement: 'changement de sens' };
 
@@ -8,13 +8,46 @@ const LABEL = { cosmetique: 'retouche de forme', ajout: 'ajout', changement: 'ch
  * L'impact sur les autres diapositives reste au choix de l'utilisateur.
  */
 export default function ManualEdits() {
-  const { manualEdits } = useStore();
-  if (!manualEdits.length) return null;
+  const { manualEdits, structureNotice } = useStore();
+  if (!manualEdits.length && !structureNotice) return null;
   return (
     <div className="mx-3 mb-1 max-h-48 space-y-1 overflow-y-auto">
+      {structureNotice && <Structure notice={structureNotice} />}
       {manualEdits.slice(-3).map((e) => (
         <Notice key={e.slideId} edit={e} />
       ))}
+    </div>
+  );
+}
+
+/** Ajouts, déplacements et suppressions reportés dans le plan. */
+function Structure({ notice: n }: { notice: StructureNotice }) {
+  const { dismissStructure, undoStructure, goToSlide } = useStore();
+  const names = (list: string[]) => list.slice(0, 3).join(', ') + (list.length > 3 ? '…' : '');
+  return (
+    <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] dark:border-amber-700/50 dark:bg-amber-900/20">
+      <ListTree className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+      <div className="min-w-0 flex-1">
+        <p className="text-ink-800 dark:text-ink-100">Plan mis à jour d'après la présentation.</p>
+        {n.added.map((a) => (
+          <p key={a.slideId} className="text-ink-500">
+            Ajouté :{' '}
+            <button className="underline decoration-ink-300 underline-offset-2" onClick={() => goToSlide(a.slideId)}>
+              {a.divider ? 'intercalaire' : 'diapositive'} {a.index}
+            </button>{' '}
+            « {a.title} »
+          </p>
+        ))}
+        {n.moved.length > 0 && <p className="text-ink-500">Déplacé : {names(n.moved)}</p>}
+        {n.removed.length > 0 && <p className="text-ink-500">Retiré : {names(n.removed)}</p>}
+        {n.added.some((a) => !a.divider) && <p className="text-ink-500">Pour mettre un ajout à la charte : affichez-le, puis « Appliquer un modèle ».</p>}
+        <button className="mt-0.5 text-[11.5px] font-medium text-amber-800 underline underline-offset-2 dark:text-amber-300" onClick={undoStructure} title="Remet le plan d'avant (la présentation n'est pas modifiée)">
+          Annuler dans le plan
+        </button>
+      </div>
+      <button className="icon-btn h-6 w-6" title="Fermer" onClick={dismissStructure}>
+        <X className="h-3 w-3" />
+      </button>
     </div>
   );
 }

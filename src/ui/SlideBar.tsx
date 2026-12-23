@@ -116,6 +116,11 @@ export default function SlideBar() {
         {s.inexia && s.pattern ? <span className="text-ink-400"> · {patternLabel(s.pattern)}</span> : null}
       </p>
       <div className="mt-0.5 flex flex-wrap items-center gap-0.5">
+        {s.added && (
+          <button className={btn} disabled={off} onClick={() => setPicking(picking === 'pattern' ? false : 'pattern')} title="Mettre cette diapositive à la charte avec un modèle (son texte est repris)" aria-expanded={picking === 'pattern'}>
+            <Shapes className="h-3 w-3" /> Appliquer un modèle
+          </button>
+        )}
         {s.inexia && (
           <>
             <button className={btn} disabled={off} onClick={() => slideAction({ type: 'regenerate' })} title="Rédiger à nouveau le contenu de cette diapositive">
@@ -131,12 +136,12 @@ export default function SlideBar() {
             )}
           </>
         )}
-        {s.inexia && s.planSlideId && (
+        {(s.inexia || s.added) && s.planSlideId && (
           <button className={btn} disabled={busy} onClick={() => syncSlideToPlan(s.id)} title="Relire cette diapositive et reporter son contenu dans le plan">
             <ListTree className="h-3 w-3" /> Vers le plan
           </button>
         )}
-        {s.inexia && s.planSlideId && (
+        {(s.inexia || s.added) && s.planSlideId && (
           <button
             className={`${btn} ${locked ? 'text-amber-700 dark:text-amber-400' : ''}`}
             disabled={busy}

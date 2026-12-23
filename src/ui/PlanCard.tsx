@@ -29,7 +29,7 @@ import { hasImageKeys } from '../state/settings';
 import { latestPlanId, useStore } from '../state/store';
 import { availablePatterns } from '../planner/catalog';
 import LayoutPicker from './LayoutPicker';
-import { countSlides, emptySection, emptySlide, partialOutline, PlanDoc, planToText, sectionNumbers } from '../planner/plan';
+import { countSlides, emptySection, emptySlide, lockedSlides, partialOutline, PlanDoc, planToText, sectionNumbers } from '../planner/plan';
 import type { LLMProgress } from '../llm/client';
 
 /** Zone de texte qui s'ajuste à son contenu, éditable sur place. */
@@ -315,6 +315,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
   const { total, content } = countSlides(plan);
   const built = building?.messageId === message.id ? undefined : message.built;
   const todoCount = built?.todo.length ?? 0;
+  const protectedCount = lockedSlides(plan).length;
 
   // Toute modification part d'une copie du plan ; les suppressions peuvent être annulées
   const edit = (fn: (p: PlanDoc) => void, undoLabel?: string) => {
@@ -400,6 +401,11 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
             </>
           ) : (
             <>{total} diapositives</>
+          )}
+          {protectedCount > 0 && (
+            <span className="flex items-center gap-0.5 text-amber-700 dark:text-amber-400" title="Diapositives protégées : ni un nouveau plan ni « Recréer » ne les écrasent">
+              · <Lock className="h-3 w-3 shrink-0" /> Protégé {protectedCount}
+            </span>
           )}
         </span>
         {!editable && (

@@ -70,6 +70,8 @@ export interface Conversation {
   createdAt: string;
   updatedAt: string;
   messages: Message[];
+  /** Ordre des diapositives au dernier passage, pour reporter ajouts, déplacements et suppressions */
+  structure?: string[];
   /** Coût estimé des appels au modèle pour cette conversation (dollars) */
   cost?: number;
 }

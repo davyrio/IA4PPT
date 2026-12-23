@@ -241,19 +241,23 @@ export async function renderItem(
   }
 }
 
-/** Diapositives du document correspondant aux diapositives protégées du plan (la dernière de chacune). */
-async function lockedSources(plan: PlanDoc): Promise<Map<string, string>> {
+/** Diapositives à reprendre telles quelles (la dernière de chacune) et intercalaires rattachés au plan. */
+async function keptSources(plan: PlanDoc): Promise<{ slides: Map<string, string>; dividers: string[] }> {
   const locked = new Set(lockedSlides(plan).map((x) => x.id));
-  const out = new Map<string, string>();
-  if (!locked.size) return out;
+  const sections = new Set(plan.sections.map((x) => x.id));
+  const out = { slides: new Map<string, string>(), dividers: [] as string[] };
   await PowerPoint.run(async (ctx) => {
     const slides = ctx.presentation.slides.load('items/id');
     await ctx.sync();
     const tags = slides.items.map((s) => s.tags.load('items/key,items/value'));
     await ctx.sync();
     slides.items.forEach((s, i) => {
-      const id = tags[i].items.find((t) => t.key === 'INEXIA_PLAN_SLIDE')?.value;
-      if (id && locked.has(id)) out.set(id, s.id);
+      const t = (k: string) => tags[i].items.find((x) => x.key === k)?.value;
+      const id = t('INEXIA_PLAN_SLIDE');
+      // Protégées, et ajoutées à la main (images ou tableaux que la rédaction ne saurait pas refaire)
+      if (id && (locked.has(id) || t('INEXIA_KIND') === 'added')) out.slides.set(id, s.id);
+      // Intercalaires rattachés à une partie : remplacés avec l'ancienne série, même ajoutés à la main
+      if (sections.has(t('INEXIA_SECTION') ?? '')) out.dividers.push(s.id);
     });
   });
   return out;
@@ -320,8 +324,9 @@ export async function buildPresentation(opts: {
   const contents = deck.items.filter((i): i is Extract<DeckItem, { kind: 'content' }> => i.kind === 'content');
   const progress: BuildProgress = { phase: 'writing', built: 0, total: deck.items.length, written: 0, toWrite: contents.length };
   // Diapositives protégées déjà présentes : reprises telles quelles, sans nouvelle rédaction
-  const kept = await lockedSources(plan);
-  const replace = [...(opts.replace ?? [])];
+  const sources = await keptSources(plan);
+  const kept = sources.slides;
+  const replace = [...(opts.replace ?? []), ...(opts.replace?.length ? sources.dividers : [])];
   const toWrite = contents.filter((c) => !kept.has(c.slide.id));
   progress.toWrite = toWrite.length;
   const emit = (patch: Partial<BuildProgress>) => opts.onProgress?.({ ...Object.assign(progress, patch) });

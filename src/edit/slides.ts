@@ -5,7 +5,7 @@ import { LLMSettings, hasImageKeys } from '../state/settings';
 import { TemplateProfile } from '../template/profile';
 import { availablePatterns, PatternId, patternLabel, PATTERNS } from '../planner/catalog';
 import { PlanDoc, PlanSlide } from '../planner/plan';
-import { contentItem } from '../render/deck';
+import { buildDeck, contentItem } from '../render/deck';
 import { writeSlideContent } from '../render/content';
 import { AnySpec, normalise, SPEC_GUIDES, SPEC_SCHEMAS } from '../render/specs';
 import { renderItem, SlideMeta, specText } from '../render/build';
@@ -31,6 +31,8 @@ export interface SelectedSlide {
   message: string;
   /** Diapositive de contenu créée par InexIA (refaisable) */
   inexia: boolean;
+  /** Ajoutée à la main puis reportée dans le plan : un modèle peut lui être appliqué */
+  added: boolean;
   pattern?: PatternId;
   spec?: AnySpec;
   visual?: string;
@@ -89,6 +91,7 @@ export async function readSlide(slideId: string): Promise<SelectedSlide | undefi
       title,
       message,
       inexia: kind === 'content' && !!pattern,
+      added: kind === 'added',
       pattern,
       spec: pattern && specRaw ? ({ pattern, spec: specRaw } as AnySpec) : undefined,
       visual: tag(tags.items, 'INEXIA_VISUAL'),
@@ -329,6 +332,11 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
   // Consigne qui demande un autre modèle (« en frise ») : rédaction dans ce modèle, consigne comprise
   const asked = action.type === 'instruct' ? patternAsked(action.text, ctx.profile, sel.pattern) : undefined;
   const pattern = action.type === 'pattern' ? action.pattern : (asked ?? sel.pattern!);
+  // Diapositive ajoutée à la main : numéro, couleur et contenu viennent du plan
+  if (sel.added && ctx.plan) {
+    const planned = buildDeck(ctx.plan, ctx.profile).items.find((i) => i.kind === 'content' && i.slide.id === sel.planSlideId);
+    if (planned?.kind === 'content') meta = { title: planned.slide.title, message: planned.slide.message, content: planned.slide.content, heading: planned.title, accent: planned.accent };
+  }
   // Le contenu actuel sert de matière : un changement de modèle ou une nouvelle rédaction garde le sujet
   const current = sel.spec ? specText(sel.spec).replace(/\n/g, ' ; ') : '';
   const content = [meta.content, current && `Contenu actuel de la diapositive, à reprendre (faits, chiffres, mentions « à compléter ») : ${current}`, action.type === 'instruct' && `Modification demandée par l'utilisateur : ${action.text}`].filter(Boolean).join('\n');
@@ -379,9 +387,10 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
   if (action.type === 'visual' && action.visual !== 'none' && !visual) throw new Error('visuels de la trame désactivés dans les Réglages');
 
   if (ctx.signal?.aborted) throw new DOMException('Arrêté', 'AbortError');
+  if (sel.added && (await slideObjects(sel.id))) note = 'Les images, tableaux et graphiques de la diapositive d\'origine ne sont pas repris : « Annuler » les retrouve.';
   const undo = { base64: await snapshot(sel.id), index: sel.index };
   // Étiquettes de la nouvelle diapositive : le contenu prévu d'origine, sans le texte repris
-  const { item, deck } = contentItem(ctx.profile, { ...planSlide, content: meta.content }, meta.heading, meta.accent, await footerOf(sel.id));
+  const { item, deck } = contentItem(ctx.profile, { ...planSlide, content: meta.content }, meta.heading, meta.accent, (await footerOf(sel.id)) || ctx.plan?.title);
   const r = await renderItem(item, deck, ctx.profile, spec, undefined, sel.buildId, visual);
   await moveInPlace(r.slideId, sel.id);
 
@@ -412,6 +421,15 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
       }
     : undefined;
   return { slideId: r.slideId, undo, note, updated };
+}
+
+/** La diapositive porte-t-elle autre chose que du texte ? */
+async function slideObjects(slideId: string): Promise<boolean> {
+  return PowerPoint.run(async (ctx) => {
+    const shapes = ctx.presentation.slides.getItem(slideId).shapes.load('items/type');
+    await ctx.sync();
+    return shapes.items.some((s) => /image|table|chart|group|media|unsupported|smartArt/i.test(String(s.type)));
+  });
 }
 
 /** La nouvelle diapositive (créée à la fin) prend la place de l'ancienne, qui est supprimée. */
@@ -533,7 +551,7 @@ export async function manuallyEdited(slideId: string): Promise<boolean | undefin
   const saved = await PowerPoint.run(async (ctx) => {
     const tags = ctx.presentation.slides.getItem(slideId).tags.load('items/key,items/value');
     await ctx.sync();
-    return { print: tag(tags.items, PRINT_TAG), content: tag(tags.items, 'INEXIA_KIND') === 'content' && !!tag(tags.items, 'INEXIA_PLAN_SLIDE') };
+    return { print: tag(tags.items, PRINT_TAG), content: /^(content|added)$/.test(tag(tags.items, 'INEXIA_KIND') ?? '') && !!tag(tags.items, 'INEXIA_PLAN_SLIDE') };
   }).catch(() => null);
   if (!saved?.content) return false;
   const now = await slideFingerprint(slideId);
@@ -552,7 +570,7 @@ export async function scanManualEdits(): Promise<string[]> {
     await ctx.sync();
     const tags = slides.items.map((s) => s.tags.load('items/key,items/value'));
     await ctx.sync();
-    return slides.items.filter((_, i) => tag(tags[i].items, 'INEXIA_KIND') === 'content' && tag(tags[i].items, 'INEXIA_PLAN_SLIDE')).map((s) => s.id);
+    return slides.items.filter((_, i) => /^(content|added)$/.test(tag(tags[i].items, 'INEXIA_KIND') ?? '') && tag(tags[i].items, 'INEXIA_PLAN_SLIDE')).map((s) => s.id);
   });
   const out: string[] = [];
   for (const id of ids) if (await manuallyEdited(id)) out.push(id);
@@ -611,7 +629,7 @@ async function retouchTexts(sel: SelectedSlide, how: string, ctx: ActionContext,
 
 /** Applique une action à la diapositive sélectionnée. */
 export async function runSlideAction(sel: SelectedSlide, action: SlideAction, ctx: ActionContext): Promise<ActionResult> {
-  if (sel.inexia) return remake(sel, action, ctx);
+  if (sel.inexia || (sel.added && action.type === 'pattern')) return remake(sel, action, ctx);
   if (action.type === 'shorten' || action.type === 'reword') return retouchTexts(sel, REWRITE[action.type], ctx);
   if (action.type === 'instruct')
     return retouchTexts(sel, `Applique exactement la demande de l'utilisateur et laisse tel quel ce qu'elle ne vise pas : « ${action.text} ». Un texte inchangé est renvoyé à l'identique.`, ctx, true);

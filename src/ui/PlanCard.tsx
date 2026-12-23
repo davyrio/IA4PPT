@@ -284,7 +284,7 @@ export function PendingPlan({ progress }: { progress?: LLMProgress }) {
 export default function PlanCard({ message, isLast }: { message: Message; isLast: boolean }) {
   const { updatePlan, retry, busy, conversation, template, building, buildBlocker, createSlides, builtSlides, stop, settings, library, planProgress } = useStore();
   // Plan replié : par défaut en création directe (les diapositives sont créées sans attendre)
-  const [folded, setFolded] = useState(() => !!settings.directBuild);
+  const [folded, setFolded] = useState(() => !!settings.directBuild || !!message.built?.created);
   const [confirm, setConfirm] = useState<number | null>(null);
   const [undo, setUndo] = useState<{ plan: PlanDoc; label: string } | null>(null);
   const [details, setDetails] = useState<Record<string, boolean>>({});

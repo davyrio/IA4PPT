@@ -70,6 +70,8 @@ export default function ChatView() {
     if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
   };
   const last = messages[messages.length - 1];
+  // Plan en cours (ou en rédaction) : fixé au-dessus de la carte de la diapositive, hors de la conversation
+  const pinned = last?.kind === 'plan' && last.status === 'streaming' ? last : [...messages].reverse().find((m) => m.plan);
   // Nouveau message : retour en bas
   useEffect(() => {
     stickToBottom.current = true;
@@ -96,15 +98,13 @@ export default function ChatView() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div ref={scrollRef} onScroll={onScroll} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div ref={scrollRef} onScroll={onScroll} className="flex min-h-24 flex-1 flex-col overflow-y-auto">
         {messages.length === 0 ? (
           <EmptyState onPick={setDraft} />
         ) : (
           /* Clic dans un message (déplier un plan…) : la vue ne saute plus en bas */
           <div ref={contentRef} className="space-y-5 px-4 py-4" onPointerDown={() => (stickToBottom.current = false)}>
-            {messages.map((m, i) => (
-              <MessageItem key={m.id} message={m} isLast={i === messages.length - 1} />
-            ))}
+            {messages.map((m) => m !== pinned && <MessageItem key={m.id} message={m} isLast={m === last} />)}
           </div>
         )}
       </div>
@@ -113,6 +113,11 @@ export default function ChatView() {
           <button className="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-white px-3 py-1 text-[11px] text-ink-700 shadow-sm hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-200 dark:hover:bg-ink-800" onClick={regeneratePlan}>
             <ListTree className="h-3.5 w-3.5 text-brand-500" /> {hasPlan ? 'Refaire le plan avec cette discussion' : 'Préparer le plan'}
           </button>
+        </div>
+      )}
+      {pinned && (
+        <div className="max-h-[45%] min-h-24 overflow-y-auto border-t border-ink-100 px-3 py-2 dark:border-ink-800">
+          <MessageItem key={pinned.id} message={pinned} isLast={pinned === last} />
         </div>
       )}
       <SlideBar />

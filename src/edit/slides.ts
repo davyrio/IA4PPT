@@ -99,6 +99,15 @@ export async function readSlide(slideId: string): Promise<SelectedSlide | undefi
   });
 }
 
+/** Identifiant de la diapositive affichée (lecture légère). */
+export async function selectedSlideId(): Promise<string | undefined> {
+  return PowerPoint.run(async (ctx) => {
+    const sel = ctx.presentation.getSelectedSlides().load('items/id');
+    await ctx.sync();
+    return sel.items[0]?.id;
+  });
+}
+
 /** Suit la sélection de diapositive dans PowerPoint. Renvoie de quoi arrêter le suivi. */
 export function watchSelection(onChange: () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -438,12 +447,11 @@ async function editableTexts(slideId: string): Promise<{ id: string; text: strin
 }
 
 /**
- * Empreinte d'une diapositive (ses textes et le nombre de formes) : sert à savoir si elle a été
- * retouchée depuis une action, avant de l'annuler. `null` si elle n'existe plus.
+ * Tous les textes d'une diapositive (groupes et tableaux compris, hors numéro, pied de page et date)
+ * et le nombre de formes. Lève une erreur si la diapositive n'existe plus.
  */
-export async function slideFingerprint(slideId: string): Promise<string | null> {
-  try {
-    return await PowerPoint.run(async (ctx) => {
+async function readAllTexts(slideId: string): Promise<{ count: number; parts: string[] }> {
+  return PowerPoint.run(async (ctx) => {
       const textual = new Set<string>([PowerPoint.ShapeType.geometricShape, PowerPoint.ShapeType.textBox, PowerPoint.ShapeType.placeholder, PowerPoint.ShapeType.freeform]);
       const parts: string[] = [];
       let count = 0;
@@ -472,11 +480,21 @@ export async function slideFingerprint(slideId: string): Promise<string | null> 
         }
       };
       await walk(ctx.presentation.slides.getItem(slideId).shapes, 0);
-      const text = parts.join('\u0001');
-      let h = 0;
-      for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
-      return `${PRINT_VERSION}${count}:${text.length}:${h}`;
-    });
+      return { count, parts };
+  });
+}
+
+/**
+ * Empreinte d'une diapositive (ses textes et le nombre de formes) : sert à savoir si elle a été
+ * retouchée depuis une action, avant de l'annuler. `null` si elle n'existe plus.
+ */
+export async function slideFingerprint(slideId: string): Promise<string | null> {
+  try {
+    const { count, parts } = await readAllTexts(slideId);
+    const text = parts.join('\u0001');
+    let h = 0;
+    for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
+    return `${PRINT_VERSION}${count}:${text.length}:${h}`;
   } catch {
     return null;
   }
@@ -487,6 +505,8 @@ const PRINT_VERSION = 'v2:';
 
 /** Étiquette de la diapositive : son empreinte au dernier passage d'InexIA (création, modification). */
 const PRINT_TAG = 'INEXIA_PRINT';
+/** Textes au même moment : pour dire ce qu'une retouche a ajouté ou changé. */
+const TEXTS_TAG = 'INEXIA_TEXTS';
 
 /**
  * Note l'empreinte actuelle des diapositives : toute différence ultérieure sera une retouche
@@ -496,7 +516,9 @@ export async function stampSlides(ids: string[]): Promise<void> {
   for (const id of ids) {
     const print = await slideFingerprint(id);
     if (!print) continue;
+    const texts = await slideTexts(id).catch(() => undefined);
     await PowerPoint.run(async (ctx) => {
+      if (texts) ctx.presentation.slides.getItem(id).tags.add(TEXTS_TAG, JSON.stringify(texts).slice(0, 20000));
       ctx.presentation.slides.getItem(id).tags.add(PRINT_TAG, print);
       await ctx.sync();
     }).catch(() => undefined);
@@ -539,7 +561,16 @@ export async function scanManualEdits(): Promise<string[]> {
 
 /** Textes de la diapositive, dans l'ordre (pour décrire une retouche au modèle). */
 export async function slideTexts(slideId: string): Promise<string[]> {
-  return (await editableTexts(slideId)).map((t) => t.text.trim());
+  return (await readAllTexts(slideId)).parts.map((t) => t.trim()).filter(Boolean);
+}
+
+/** Textes notés au dernier passage d'InexIA (avant retouche) ; absents sur les anciennes diapositives. */
+export async function stampedTexts(slideId: string): Promise<string[] | undefined> {
+  return PowerPoint.run(async (ctx) => {
+    const tags = ctx.presentation.slides.getItem(slideId).tags.load('items/key,items/value');
+    await ctx.sync();
+    return parse<string[]>(tag(tags.items, TEXTS_TAG));
+  });
 }
 
 /** Raccourcit, reformule ou modifie selon une consigne les textes d'une diapositive qui n'a pas été créée par InexIA. */

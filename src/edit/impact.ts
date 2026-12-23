@@ -81,3 +81,46 @@ export async function planImpact(opts: { settings: LLMSettings; plan: PlanDoc; u
     .slice(0, MAX_IMPACTS)
     .map((i) => ({ planSlideId: i.slideId, title: titles.get(i.slideId)!, reason: i.reason.trim(), instruction: i.instruction.trim() }));
 }
+
+export type EditLevel = 'cosmetique' | 'ajout' | 'changement';
+
+/** Ce qu'une retouche à la main change pour le plan. */
+export interface EditReview {
+  level: EditLevel;
+  /** Ce qui a été ajouté ou changé, en une phrase courte pour l'utilisateur */
+  summary: string;
+  /** Phrase à retenir et contenu prévu à reporter dans le plan */
+  message: string;
+  content: string;
+}
+
+/** Classe une retouche (forme, ajout de sens, changement de sens) et rédige la diapositive du plan. */
+export async function reviewManualEdit(opts: {
+  settings: LLMSettings;
+  slide: { title: string; message: string; content: string };
+  before?: string[];
+  after: string[];
+  signal?: AbortSignal;
+}): Promise<EditReview> {
+  const list = (t: string[]) => t.map((x) => `- ${x.replace(/\s+/g, ' ')}`).join('\n').slice(0, 5000);
+  return new LLMClient(opts.settings).structured(
+    [
+      {
+        role: 'system',
+        content: `Tu tiens à jour le plan d'une présentation In Extenso, en français. L'utilisateur a retouché une diapositive à la main. Compare ses textes actuels à l'état précédent et à la diapositive du plan, puis classe la retouche (level) : « cosmetique » (orthographe, reformulation, raccourci, mise en forme : le sens ne change pas), « ajout » (une information, un point, un chiffre, un fait ou une nuance nouvelle), « changement » (le sujet, la conclusion ou la position de la diapositive change, ou des éléments importants sont retirés ou contredits). Dans le doute entre cosmetique et ajout, choisis ajout. summary : une phrase courte qui dit ce qui a été ajouté ou changé. message : la phrase à retenir de la diapositive après retouche (inchangée si elle reste juste). content : le contenu prévu de la diapositive, complet, reprenant tout ce que les textes actuels apportent (points, chiffres, exemples), en une ligne, sans rien inventer.`,
+      },
+      {
+        role: 'user',
+        content: [
+          `Diapositive du plan :\nTitre : ${opts.slide.title}\nMessage : ${opts.slide.message}\nContenu prévu : ${opts.slide.content || '(non précisé)'}`,
+          opts.before ? `Textes avant la retouche :\n${list(opts.before)}` : 'Textes avant la retouche : inconnus (compare avec la diapositive du plan).',
+          `Textes actuels :\n${list(opts.after)}`,
+        ].join('\n\n'),
+      },
+    ],
+    z.object({ level: z.enum(['cosmetique', 'ajout', 'changement']), summary: z.string(), message: z.string(), content: z.string() }),
+    'retouche_diapositive',
+    { signal: opts.signal }
+  );
+}
+

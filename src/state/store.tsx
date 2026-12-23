@@ -21,8 +21,8 @@ import { buildPresentation, BuildProgress, deleteSlides, existingSlides, goToSli
 import { croppedBase64, Photo, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
-import { actionLabel, actionRunning, ActionResult, manuallyEdited, PlanSlideUpdate, readSelectedSlide, readSlide, runSlideAction, scanManualEdits, SelectedSlide, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMention, SlideAction, slideTexts, stampSlides, undoAction, watchSelection } from '../edit/slides';
-import { applySlideUpdate, planHasSlide, planImpact } from '../edit/impact';
+import { actionLabel, actionRunning, ActionResult, manuallyEdited, PlanSlideUpdate, readSelectedSlide, readSlide, runSlideAction, scanManualEdits, SelectedSlide, selectedSlideId, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMention, SlideAction, slideTexts, stampedTexts, stampSlides, undoAction, watchSelection } from '../edit/slides';
+import { applySlideUpdate, planHasSlide, planImpact, EditLevel, EditReview, reviewManualEdit } from '../edit/impact';
 import { checkPresentation, fixFonts } from '../edit/check';
 import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
 import { connectorToolkit, toolDataOf, ToolUse } from '../connectors/tools';
@@ -130,6 +130,12 @@ interface Store {
   manualEdits: ManualEdit[];
   checkManualImpact: (slideId: string) => Promise<void>;
   dismissManualEdit: (slideId: string) => void;
+  /** Relit la diapositive et la reporte dans le plan (même sans retouche détectée) */
+  syncSlideToPlan: (slideId: string) => void;
+  /** Reporte dans le plan une retouche jugée de forme */
+  applyManualEdit: (slideId: string) => void;
+  /** Remet la diapositive du plan dans son état d'avant la retouche */
+  undoManualEdit: (slideId: string) => void;
   /** Avancement de la génération d'un plan (carte en préparation) */
   planProgress: { id: string; p: LLMProgress } | null;
   /** Ensembles de modifications annulables (par identifiant) */
@@ -160,7 +166,7 @@ export interface SlideTask {
   thought?: string;
 }
 
-/** Diapositive retouchée à la main, repérée par son empreinte ; le plan a déjà été mis à jour. */
+/** Diapositive retouchée à la main, repérée par son empreinte et reportée dans le plan. */
 export interface ManualEdit {
   slideId: string;
   index: number;
@@ -170,8 +176,15 @@ export interface ManualEdit {
   buildId?: string;
   /** Plan avant la prise en compte de la retouche */
   planBefore: PlanDoc;
-  /** Plan mis à jour (titre ou message changés) */
+  /** Plan mis à jour */
   planChanged: boolean;
+  /** Analyse de la retouche en cours */
+  pending?: boolean;
+  level?: EditLevel;
+  summary?: string;
+  /** Proposition de l'IA pour le plan (retouche jugée de forme : reportée sur demande) */
+  review?: EditReview;
+  error?: string;
 }
 
 /** Diapositive d'un ensemble de modifications annulable. */
@@ -700,7 +713,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!inDocument) return;
     refreshSelection();
-    return watchSelection(refreshSelection);
+    const stop = watchSelection(refreshSelection);
+    // Filet de sécurité : PowerPoint ne signale pas toujours le changement de diapositive
+    let last: string | undefined;
+    const poll = setInterval(async () => {
+      const id = await selectedSlideId().catch(() => undefined);
+      if (last !== undefined && id !== last) refreshSelection();
+      last = id ?? '';
+    }, 3000);
+    return () => {
+      clearInterval(poll);
+      stop();
+    };
   }, [inDocument, refreshSelection]);
 
   const current = selected;
@@ -873,26 +897,69 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const conversationRef = useRef(conversation);
   conversationRef.current = conversation;
   const [manualEdits, setManualEdits] = useState<ManualEdit[]>([]);
+  const dismissRef = useRef<(slideId: string) => void>(() => undefined);
 
-  /** Prend en compte une retouche : plan mis à jour (titre, message), proposition de vérifier l'impact. */
-  const takeManualEdit = useCallback(async (slideId: string) => {
-    const s = await readSlide(slideId).catch(() => undefined);
-    await stampSlides([slideId]);
-    if (!s?.inexia || !s.planSlideId) return;
-    const host = conversationRef.current.messages.find((m) => m.plan && planHasSlide(m.plan, s.planSlideId!));
-    const before = host?.plan?.sections.flatMap((x) => x.slides).find((x) => x.id === s.planSlideId);
-    if (!host?.plan || !before) return;
-    const title = s.title || before.title;
-    const message = s.message || before.message;
-    const update: PlanSlideUpdate = { planSlideId: before.id, title, message, pattern: before.pattern, content: before.content, before: { title: before.title, message: before.message, content: before.content } };
-    const planChanged = title !== before.title || message !== before.message;
-    if (planChanged) patchMessage(host.id, (m) => (m.plan ? { plan: applySlideUpdate(m.plan, update) } : {}));
-    const planBefore = host.plan;
-    setManualEdits((list) => {
-      const prev = list.find((x) => x.slideId === slideId);
-      return [...list.filter((x) => x.slideId !== slideId), { slideId, index: s.index, title, hostId: host.id, update, buildId: s.buildId, planBefore: prev?.planBefore ?? planBefore, planChanged: planChanged || !!prev?.planChanged }];
-    });
-  }, []);
+  /**
+   * Prend en compte une retouche : l'IA dit si elle ajoute ou change du sens ; le plan suit (titre,
+   * message et, sauf retouche de forme, contenu prévu). `force` : relecture demandée, tout est reporté.
+   */
+  const reviewing_ = useRef(new Set<string>());
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const putManual = useCallback((e: ManualEdit) => setManualEdits((list) => [...list.filter((x) => x.slideId !== e.slideId), e]), []);
+
+  const takeManualEdit = useCallback(
+    async (slideId: string, force = false) => {
+      if (reviewing_.current.has(slideId)) return;
+      reviewing_.current.add(slideId);
+      try {
+        const sl = await readSlide(slideId).catch(() => undefined);
+        const before = await stampedTexts(slideId).catch(() => undefined);
+        const after = await slideTexts(slideId).catch(() => [] as string[]);
+        await stampSlides([slideId]);
+        if (!sl?.inexia || !sl.planSlideId) return;
+        const findHost = () => conversationRef.current.messages.find((m) => m.plan && planHasSlide(m.plan, sl.planSlideId!));
+        const planSlide = (plan?: PlanDoc) => plan?.sections.flatMap((x) => x.slides).find((x) => x.id === sl.planSlideId);
+        const host = findHost();
+        const old = planSlide(host?.plan);
+        if (!host?.plan || !old) return;
+        const planBefore = host.plan;
+        const title = sl.title || old.title;
+        const base: ManualEdit = {
+          slideId,
+          index: sl.index,
+          title,
+          hostId: host.id,
+          buildId: sl.buildId,
+          planBefore,
+          planChanged: false,
+          update: { planSlideId: old.id, title, message: sl.message || old.message, pattern: old.pattern, content: old.content, before: { title: old.title, message: old.message, content: old.content } },
+        };
+        putManual({ ...base, pending: true });
+        let review: EditReview | undefined;
+        let error: string | undefined;
+        try {
+          review = await reviewManualEdit({ settings: settingsRef.current, slide: old, before: force ? undefined : before, after });
+        } catch (e) {
+          error = e instanceof Error ? e.message : String(e);
+        }
+        // Le plan a pu changer pendant l'analyse
+        const now = findHost();
+        const cur = planSlide(now?.plan);
+        if (!now?.plan || !cur) return dismissRef.current(slideId);
+        const apply = !!review && (force || review.level !== 'cosmetique');
+        // Message lu sur la diapositive s'il a été retouché, sinon celui de l'IA
+        const message = sl.message && sl.message !== cur.message ? sl.message : apply ? review!.message || cur.message : cur.message;
+        const update: PlanSlideUpdate = { ...base.update, title, message, content: apply ? review!.content : cur.content, before: { title: cur.title, message: cur.message, content: cur.content } };
+        const planChanged = update.title !== cur.title || update.message !== cur.message || update.content !== cur.content;
+        if (planChanged) patchMessage(now.id, (m) => (m.plan ? { plan: applySlideUpdate(m.plan, update) } : {}));
+        putManual({ ...base, hostId: now.id, planBefore: now.plan, update, planChanged, level: review?.level, summary: review?.summary, review, error });
+      } finally {
+        reviewing_.current.delete(slideId);
+      }
+    },
+    [putManual]
+  );
 
   const checkSlide = useCallback(
     async (slideId: string) => {
@@ -928,6 +995,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [inDocument, takeManualEdit]);
 
   const dismissManualEdit = useCallback((slideId: string) => setManualEdits((list) => list.filter((x) => x.slideId !== slideId)), []);
+  dismissRef.current = dismissManualEdit;
+  const syncSlideToPlan = useCallback((slideId: string) => void takeManualEdit(slideId, true), [takeManualEdit]);
+
+  const applyManualEdit = useCallback(
+    (slideId: string) => {
+      const e = manualEdits.find((x) => x.slideId === slideId);
+      if (!e?.review) return;
+      const update = { ...e.update, message: e.update.message !== e.update.before.message ? e.update.message : e.review.message || e.update.message, content: e.review.content };
+      patchMessage(e.hostId, (m) => (m.plan ? { plan: applySlideUpdate(m.plan, update) } : {}));
+      putManual({ ...e, update, planChanged: true, level: 'ajout' });
+    },
+    [manualEdits, putManual]
+  );
+
+  const undoManualEdit = useCallback(
+    (slideId: string) => {
+      const e = manualEdits.find((x) => x.slideId === slideId);
+      const old = e?.planBefore.sections.flatMap((x) => x.slides).find((x) => x.id === e.update.planSlideId);
+      if (!e || !old) return;
+      patchMessage(e.hostId, (m) => (m.plan ? { plan: { ...m.plan, sections: m.plan.sections.map((sec) => ({ ...sec, slides: sec.slides.map((x) => (x.id === old.id ? old : x)) })) } } : {}));
+      dismissManualEdit(slideId);
+    },
+    [manualEdits, dismissManualEdit]
+  );
 
   /** Vérifie l'impact d'une retouche manuelle sur le reste du plan, et met à jour les diapositives concernées. */
   const checkManualImpact = useCallback(
@@ -940,7 +1031,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const b = e.update.before;
       const request = [
         `Retouche faite à la main par l'utilisateur sur la diapositive ${e.index} « ${e.title} ».`,
-        e.planChanged ? `Avant la retouche : titre « ${b.title} », message « ${b.message} ».` : '',
+        e.summary ? `Ce qui change : ${e.summary}` : '',
+        e.planChanged ? `Avant la retouche : titre « ${b.title} », message « ${b.message} », contenu « ${b.content.slice(0, 800)} ».` : '',
         texts.length ? `Textes actuels de la diapositive :\n${texts.map((t) => `- ${t}`).join('\n')}` : '',
       ]
         .filter(Boolean)
@@ -1104,8 +1196,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

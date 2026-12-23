@@ -524,6 +524,15 @@ fermé). Une retouche met à jour le plan (titre, message) et affiche « Diaposi
 main » avec « Vérifier l'impact sur les autres diapositives », qui lance la même cascade que pour
 une modification « @diapoN » (annulable). Non détectés : déplacements, couleurs, données d'un
 graphique natif. Composant : `src/ui/ManualEdits.tsx`.
+
+**Report dans le plan (étape A)** : à chaque retouche, l'IA compare les textes actuels à ceux notés
+au dernier passage (`INEXIA_TEXTS`, sinon à la diapositive du plan) et la classe « forme », « ajout »
+ou « changement de sens ». Ajout ou changement : contenu prévu et message du plan mis à jour ; forme :
+plan inchangé, report possible sur demande. L'avis donne la décision, avec « Annuler dans le plan ».
+Le bouton « Vers le plan » (barre de diapositive) relit une diapositive à la demande. La diapositive
+affichée est aussi relue toutes les 3 s, PowerPoint ne signalant pas toujours le changement.
+À venir : protection des diapositives (B), structure : ajouts, déplacements, suppressions (C),
+propositions de mise en forme (D), graphiques Excel collés (E).
 Durées mesurées : changement de visuel < 1 s, raccourcir/reformuler ≈ 3 s, refaire ou changer de
 modèle ≈ 6 s.
 

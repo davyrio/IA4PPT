@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Check, Loader2, MessageSquarePlus, Minimize2, PenLine, RotateCcw, Shapes, Square, Undo2, X } from 'lucide-react';
+import { AlertCircle, Check, ListTree, Loader2, MessageSquarePlus, Minimize2, PenLine, RotateCcw, Shapes, Square, Undo2, X } from 'lucide-react';
 import { visualChoices } from '../edit/slides';
 import { thumbUrl } from '../state/library';
 import { useStore } from '../state/store';
@@ -28,7 +28,7 @@ function RunningLine({ since, thought }: { since?: number; thought?: string }) {
 }
 
 export default function SlideBar() {
-  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide } = useStore();
+  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan } = useStore();
   const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
   const [choices, setChoices] = useState<{ id: string; label: string }[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -122,6 +122,11 @@ export default function SlideBar() {
               </button>
             )}
           </>
+        )}
+        {s.inexia && s.planSlideId && (
+          <button className={btn} disabled={busy} onClick={() => syncSlideToPlan(s.id)} title="Relire cette diapositive et reporter son contenu dans le plan">
+            <ListTree className="h-3 w-3" /> Vers le plan
+          </button>
         )}
         <button className={btn} disabled={busy || (s.inexia && !s.spec)} onClick={() => slideAction({ type: 'shorten' })} title="Raccourcir les textes d'environ un tiers">
           <Minimize2 className="h-3 w-3" /> Raccourcir

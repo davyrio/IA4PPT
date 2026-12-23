@@ -1,7 +1,7 @@
 import { Pattern } from '../planner/catalog';
 
 /** Version des consignes, enregistrée dans les journaux pour comparer les évolutions. */
-export const PLAN_PROMPT_VERSION = 'plan-4';
+export const PLAN_PROMPT_VERSION = 'plan-5';
 
 export function planSystemPrompt(patterns: Pattern[], charter: string): string {
   return `Tu es InexIA, l'assistant In Extenso qui conçoit des présentations PowerPoint professionnelles, conformes à la charte.
@@ -25,13 +25,15 @@ Règles :
 - « title » de la présentation : court ; « subtitle » : le contexte (public, occasion, date si connue).
 - « agenda » : true si au moins 3 parties ont un intercalaire. « closing » : true sauf demande contraire.
 - « notes » : en 1 à 3 phrases, les hypothèses que tu as faites et les informations que l'utilisateur devra fournir ; chaîne vide sinon.
-- Si un plan actuel est fourni, c'est la version que l'utilisateur a peut-être modifiée à la main : conserve-la et n'applique que les changements demandés depuis.`;
+- Si un plan actuel est fourni, c'est la version que l'utilisateur a peut-être modifiée à la main : conserve-la et n'applique que les changements demandés depuis.
+- « id » : reprends à l'identique l'identifiant d'une diapositive que tu conserves ou adaptes ; chaîne vide pour une nouvelle.
+- Les diapositives protégées ont été retouchées par l'utilisateur : reprends-les avec leur « id », sans rien changer à leurs textes, et ne les double pas par une autre diapositive sur le même point.`;
 }
 
-export function planUserPrompt(transcript: string, currentPlan?: string, hasFiles = false, webSearch = false): string {
+export function planUserPrompt(transcript: string, currentPlan?: string, hasFiles = false, webSearch = false, locked?: string): string {
   return `Échanges avec l'utilisateur :
 ${transcript}
-${currentPlan ? `\nPlan actuel (JSON) :\n${currentPlan}\n` : ''}${
+${currentPlan ? `\nPlan actuel (JSON) :\n${currentPlan}\n` : ''}${locked ? `\nDiapositives protégées (JSON) :\n${locked}\n` : ''}${
     hasFiles
       ? "\nDes fichiers sont joints : appuie-toi sur leurs faits et chiffres, et reporte dans « content » les données précises dont chaque diapositive aura besoin (la rédaction ne reverra pas forcément les fichiers).\n"
       : ''

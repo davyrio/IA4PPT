@@ -20,7 +20,8 @@ export default function ManualEdits() {
 }
 
 function Notice({ edit: e }: { edit: ManualEdit }) {
-  const { checkManualImpact, dismissManualEdit, applyManualEdit, undoManualEdit, busy, goToSlide } = useStore();
+  const { checkManualImpact, dismissManualEdit, applyManualEdit, undoManualEdit, busy, goToSlide, isLocked, setSlideLock } = useStore();
+  const locked = !e.pending && isLocked(e.update.planSlideId);
   const link = 'text-[11.5px] font-medium text-amber-800 underline underline-offset-2 hover:text-amber-950 disabled:opacity-50 dark:text-amber-300';
   const meaning = !e.pending && e.level !== 'cosmetique' && !e.error;
   return (
@@ -34,6 +35,7 @@ function Notice({ edit: e }: { edit: ManualEdit }) {
           {e.pending ? 'retouchée : analyse…' : e.level ? `: ${LABEL[e.level]}${e.planChanged ? ', plan mis à jour' : ', plan inchangé'}.` : `retouchée${e.planChanged ? ', titre reporté dans le plan' : ''}.`}
         </p>
         {e.summary && !e.pending && <p className="text-ink-500">{e.summary}</p>}
+        {locked && <p className="text-ink-500">Diapositive protégée : ni un nouveau plan ni « Recréer » ne l'écraseront.</p>}
         {e.error && <p className="text-brand-700 dark:text-brand-100">Analyse impossible : {e.error}</p>}
         {!e.pending && (
           <p className="mt-0.5 flex flex-wrap gap-x-3">
@@ -50,6 +52,11 @@ function Notice({ edit: e }: { edit: ManualEdit }) {
             {e.planChanged && (
               <button className={link} onClick={() => undoManualEdit(e.slideId)} title="Remet le plan d'avant (la diapositive n'est pas modifiée)">
                 Annuler dans le plan
+              </button>
+            )}
+            {locked && (
+              <button className={link} onClick={() => setSlideLock(e.update.planSlideId, false)}>
+                Retirer la protection
               </button>
             )}
           </p>

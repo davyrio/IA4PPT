@@ -2,7 +2,7 @@ import { lastThought } from '../llm/client';
 import { LLMSettings } from '../state/settings';
 import type { Attachment } from '../llm/attachments';
 import type { WebSource } from '../llm/client';
-import { PlanDoc } from '../planner/plan';
+import { lockedSlides, PlanDoc } from '../planner/plan';
 import { Rect, TemplateProfile } from '../template/profile';
 import { buildDeck, Deck, DeckItem } from './deck';
 import { writeSlideContent } from './content';
@@ -39,6 +39,8 @@ export interface BuildResult {
   /** Création interrompue : arrêt demandé ou erreur (message) */
   interrupted?: { stopped: boolean; error?: string };
   created: number;
+  /** Diapositives protégées reprises telles quelles */
+  kept: number;
   firstSlideId?: string;
   /** Zones d'image des diapositives créées, avec la photo posée */
   images: (PlacedPhoto & { slideTitle: string })[];
@@ -239,6 +241,43 @@ export async function renderItem(
   }
 }
 
+/** Diapositives du document correspondant aux diapositives protégées du plan (la dernière de chacune). */
+async function lockedSources(plan: PlanDoc): Promise<Map<string, string>> {
+  const locked = new Set(lockedSlides(plan).map((x) => x.id));
+  const out = new Map<string, string>();
+  if (!locked.size) return out;
+  await PowerPoint.run(async (ctx) => {
+    const slides = ctx.presentation.slides.load('items/id');
+    await ctx.sync();
+    const tags = slides.items.map((s) => s.tags.load('items/key,items/value'));
+    await ctx.sync();
+    slides.items.forEach((s, i) => {
+      const id = tags[i].items.find((t) => t.key === 'INEXIA_PLAN_SLIDE')?.value;
+      if (id && locked.has(id)) out.set(id, s.id);
+    });
+  });
+  return out;
+}
+
+/** Copie une diapositive à la fin de la présentation, dans la série `buildId`. */
+async function copyToEnd(sourceId: string, buildId: string): Promise<string> {
+  return PowerPoint.run(async (ctx) => {
+    const slides = ctx.presentation.slides.load('items/id');
+    const file = ctx.presentation.slides.getItem(sourceId).exportAsBase64();
+    await ctx.sync();
+    const known = new Set(slides.items.map((s) => s.id));
+    ctx.presentation.insertSlidesFromBase64(file.value, { formatting: PowerPoint.InsertSlideFormatting.useDestinationTheme, targetSlideId: slides.items[slides.items.length - 1].id });
+    await ctx.sync();
+    const after = ctx.presentation.slides.load('items/id');
+    await ctx.sync();
+    const copy = after.items.find((s) => !known.has(s.id));
+    if (!copy) throw new Error('diapositive protégée non copiée');
+    copy.tags.add('INEXIA_BUILD', buildId);
+    await ctx.sync();
+    return copy.id;
+  });
+}
+
 /** Première diapositive vide d'une présentation neuve : supprimée à la fin. */
 async function emptyStarter(): Promise<string | undefined> {
   try {
@@ -280,10 +319,15 @@ export async function buildPresentation(opts: {
   const deck = buildDeck(plan, profile);
   const contents = deck.items.filter((i): i is Extract<DeckItem, { kind: 'content' }> => i.kind === 'content');
   const progress: BuildProgress = { phase: 'writing', built: 0, total: deck.items.length, written: 0, toWrite: contents.length };
+  // Diapositives protégées déjà présentes : reprises telles quelles, sans nouvelle rédaction
+  const kept = await lockedSources(plan);
+  const replace = [...(opts.replace ?? [])];
+  const toWrite = contents.filter((c) => !kept.has(c.slide.id));
+  progress.toWrite = toWrite.length;
   const emit = (patch: Partial<BuildProgress>) => opts.onProgress?.({ ...Object.assign(progress, patch) });
   emit({});
 
-  const result: BuildResult = { slideIds: [], created: 0, todo: [], failed: [], images: [], sources: [], ms: 0 };
+  const result: BuildResult = { slideIds: [], created: 0, kept: 0, todo: [], failed: [], images: [], sources: [], ms: 0 };
 
   // Rédaction en parallèle (au plus CONCURRENCY appels à la fois), dans l'ordre du déroulé
   const specs = new Map<string, Promise<AnySpec>>();
@@ -291,7 +335,7 @@ export async function buildPresentation(opts: {
   const waiters: (() => void)[] = [];
   let running = 0;
   const slot = () => (running < CONCURRENCY ? Promise.resolve() : new Promise<void>((r) => waiters.push(r)));
-  for (const c of contents) {
+  for (const c of toWrite) {
     const p = (async () => {
       await slot();
       running++;
@@ -328,6 +372,24 @@ export async function buildPresentation(opts: {
   try {
   for (const item of deck.items) {
     if (opts.signal?.aborted) throw new DOMException('Arrêté', 'AbortError');
+    const source = item.kind === 'content' ? kept.get(item.slide.id) : undefined;
+    if (item.kind === 'content' && source) {
+      emit({ phase: 'building', current: item.slide.title });
+      try {
+        const slideId = await copyToEnd(source, buildId);
+        result.firstSlideId ??= slideId;
+        result.slideIds.push(slideId);
+        // En remplacement, l'original disparaît avec l'ancienne série : la copie prend sa place
+        if (opts.replace?.length) replace.push(source);
+        result.created++;
+        result.kept++;
+        emit({ built: result.created });
+      } catch (e) {
+        // Copie refusée : l'original reste en place, rien n'est réécrit
+        result.failed.push({ title: item.title, slideId: source, error: `diapositive protégée laissée à sa place (${e instanceof Error ? e.message : String(e)})` });
+      }
+      continue;
+    }
     let spec: AnySpec | undefined;
     let fallback: string | undefined;
     if (item.kind === 'content') {
@@ -407,7 +469,7 @@ export async function buildPresentation(opts: {
   }
 
   // Série complète : elle prend la place de la précédente
-  if (!result.interrupted && opts.replace?.length) await replaceSeries(opts.replace, result.slideIds).catch((e) => {
+  if (!result.interrupted && replace.length) await replaceSeries(replace, result.slideIds).catch((e) => {
     result.failed.push({ title: 'Ancienne série', error: `non supprimée (${e instanceof Error ? e.message : String(e)})` });
   });
 

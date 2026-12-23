@@ -15,7 +15,7 @@ import { reviewProfile } from '../template/review';
 import { RoleId, TemplateProfile } from '../template/profile';
 import { PLAN_MARKER, systemPrompt } from '../prompts/system';
 import { generatePlan } from '../planner/generate';
-import { PlanDoc, planToText } from '../planner/plan';
+import { PlanDoc, planToText, planSlideOf, setLocked } from '../planner/plan';
 import { transcriptOf } from '../planner/generate';
 import { buildPresentation, BuildProgress, deleteSlides, existingSlides, goToSlide, slim } from '../render/build';
 import { croppedBase64, Photo, trackUse } from '../images/search';
@@ -28,6 +28,11 @@ import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } fr
 import { connectorToolkit, toolDataOf, ToolUse } from '../connectors/tools';
 
 /** Dernier plan de la conversation (celui qui est modifiable). */
+/** Plan le plus récent qui contient la diapositive (les identifiants se gardent d'un plan à l'autre). */
+function hostOfSlide(messages: Message[], planSlideId: string | undefined): Message | undefined {
+  return [...messages].reverse().find((m) => planSlideOf(m.plan, planSlideId));
+}
+
 export function latestPlanId(messages: Message[]): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].plan) return messages[i].id;
   return undefined;
@@ -134,6 +139,8 @@ interface Store {
   syncSlideToPlan: (slideId: string) => void;
   /** Reporte dans le plan une retouche jugée de forme */
   applyManualEdit: (slideId: string) => void;
+  isLocked: (planSlideId?: string) => boolean;
+  setSlideLock: (planSlideId: string, locked: boolean) => void;
   /** Remet la diapositive du plan dans son état d'avant la retouche */
   undoManualEdit: (slideId: string) => void;
   /** Avancement de la génération d'un plan (carte en préparation) */
@@ -358,7 +365,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   /** Prépare un plan (carte) à partir de l'historique donné, qui peut contenir un plan précédent. */
   const runPlan = useCallback(
-    async (history: Message[]) => {
+    async (history: Message[], discarded?: PlanDoc) => {
       const card: Message = { id: newId(), role: 'assistant', kind: 'plan', content: '', createdAt: new Date().toISOString(), status: 'streaming', model: settings.model };
       setConversation((c) => ({ ...c, updatedAt: card.createdAt, messages: [...history, card] }));
       setBusy(true);
@@ -372,6 +379,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           profile,
           messages: history,
           current: history.find((m) => m.id === currentId)?.plan,
+          discarded,
           attachments: conversationAttachments(history),
           signal: controller.signal,
           onSources: (sources) => patchMessage(card.id, { sources }),
@@ -598,6 +606,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             at,
             revision: plan.revision,
             created: r.created,
+            kept: r.kept,
             ms: r.ms,
             todo: r.todo,
             failed: it?.error ? [{ title: 'Création interrompue', error: it.error }, ...r.failed] : r.failed,
@@ -654,7 +663,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (busy) return;
     const msgs = conversation.messages;
     // Dernier message = carte de plan : on refait le plan, pas la réponse précédente
-    if (msgs[msgs.length - 1]?.kind === 'plan') return runPlan(msgs.slice(0, -1));
+    if (msgs[msgs.length - 1]?.kind === 'plan') return runPlan(msgs.slice(0, -1), msgs[msgs.length - 1].plan);
     const lastUser = msgs.map((m) => m.role).lastIndexOf('user');
     if (lastUser < 0) return;
     // Demande « @diapo » : la modification est refaite
@@ -732,6 +741,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     async (action: SlideAction, target?: SelectedSlide) => {
       const selected = target ?? current;
       if (!selected || busy || template.status !== 'ready' || !configured) return false;
+      // Diapositive protégée : l'outil ne la modifie pas tant que la protection est là
+      if (planSlideOf(hostOfSlide(conversation.messages, selected.planSlideId)?.plan, selected.planSlideId)?.locked) {
+        setSlideTask({ running: false, label: 'Diapositive protégée', slideId: selected.id, error: 'Retirez la protection (cadenas) pour la modifier avec InexIA.' });
+        lastSlideResult.current = null;
+        return false;
+      }
       const controller = new AbortController();
       abortRef.current = controller;
       setBusy(true);
@@ -740,7 +755,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       let ok = false;
       lastSlideResult.current = null;
       try {
-        const host = conversation.messages.find((m) => m.plan?.sections.some((s) => s.slides.some((x) => x.id === selected.planSlideId)));
+        const host = hostOfSlide(conversation.messages, selected.planSlideId);
         // Modification ou nouvelle rédaction : l'IA peut consulter les connecteurs
         const uses: ToolUse[] = [];
         const tools = action.type === 'instruct' || action.type === 'regenerate' ? await slideTools(uses, controller.signal, (u) => step(`${u.connectorName} : ${u.title}…`)) : undefined;
@@ -807,6 +822,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const head = `${impacts.length} autre${impacts.length > 1 ? 's' : ''} diapositive${impacts.length > 1 ? 's' : ''} concernée${impacts.length > 1 ? 's' : ''} :`;
         for (const [k, imp] of impacts.entries()) {
           if (controller.signal.aborted) break;
+          if (planSlideOf(plan, imp.planSlideId)?.locked) {
+            lines.push(`- « ${imp.title} » : ${imp.reason} — protégée, non modifiée : à revoir à la main ou après déprotection.`);
+            continue;
+          }
           show('streaming', `${head} mise à jour ${k + 1}/${impacts.length}…`);
           const at = await slideIndexOfPlanSlide(imp.planSlideId, buildId).catch(() => undefined);
           const sel = at ? await selectSlideAt(at).catch(() => undefined) : undefined;
@@ -918,8 +937,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const after = await slideTexts(slideId).catch(() => [] as string[]);
         await stampSlides([slideId]);
         if (!sl?.inexia || !sl.planSlideId) return;
-        const findHost = () => conversationRef.current.messages.find((m) => m.plan && planHasSlide(m.plan, sl.planSlideId!));
-        const planSlide = (plan?: PlanDoc) => plan?.sections.flatMap((x) => x.slides).find((x) => x.id === sl.planSlideId);
+        const findHost = () => hostOfSlide(conversationRef.current.messages, sl.planSlideId);
+        const planSlide = (plan?: PlanDoc) => planSlideOf(plan, sl.planSlideId);
         const host = findHost();
         const old = planSlide(host?.plan);
         if (!host?.plan || !old) return;
@@ -951,8 +970,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // Message lu sur la diapositive s'il a été retouché, sinon celui de l'IA
         const message = sl.message && sl.message !== cur.message ? sl.message : apply ? review!.message || cur.message : cur.message;
         const update: PlanSlideUpdate = { ...base.update, title, message, content: apply ? review!.content : cur.content, before: { title: cur.title, message: cur.message, content: cur.content } };
-        const planChanged = update.title !== cur.title || update.message !== cur.message || update.content !== cur.content;
-        if (planChanged) patchMessage(now.id, (m) => (m.plan ? { plan: applySlideUpdate(m.plan, update) } : {}));
+        // Changement de sens : la diapositive est protégée (cadenas, retirable)
+        const lock = review?.level === 'changement' && !cur.locked;
+        const planChanged = lock || update.title !== cur.title || update.message !== cur.message || update.content !== cur.content;
+        if (planChanged) patchMessage(now.id, (m) => (m.plan ? { plan: lock ? setLocked(applySlideUpdate(m.plan, update), cur.id, true) : applySlideUpdate(m.plan, update) } : {}));
         putManual({ ...base, hostId: now.id, planBefore: now.plan, update, planChanged, level: review?.level, summary: review?.summary, review, error });
       } finally {
         reviewing_.current.delete(slideId);
@@ -993,6 +1014,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }, 1500);
     return () => clearTimeout(t);
   }, [inDocument, takeManualEdit]);
+
+  const isLocked = useCallback((planSlideId?: string) => !!planSlideOf(hostOfSlide(conversation.messages, planSlideId)?.plan, planSlideId)?.locked, [conversation.messages]);
+  const setSlideLock = useCallback(
+    (planSlideId: string, locked: boolean) => {
+      const host = hostOfSlide(conversation.messages, planSlideId);
+      if (host) patchMessage(host.id, (m) => (m.plan ? { plan: setLocked(m.plan, planSlideId, locked) } : {}));
+      if (!locked) setSlideTask((t) => (t?.label === 'Diapositive protégée' ? null : t));
+    },
+    [conversation.messages]
+  );
 
   const dismissManualEdit = useCallback((slideId: string) => setManualEdits((list) => list.filter((x) => x.slideId !== slideId)), []);
   dismissRef.current = dismissManualEdit;
@@ -1196,8 +1227,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

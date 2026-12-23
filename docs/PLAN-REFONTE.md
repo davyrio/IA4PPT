@@ -536,6 +536,8 @@ propositions de mise en forme (D), graphiques Excel collés (E).
 Durées mesurées : changement de visuel < 1 s, raccourcir/reformuler ≈ 3 s, refaire ou changer de
 modèle ≈ 6 s.
 
+Protection (étape B) : un changement de sens à la main protège la diapositive dans le plan (cadenas retirable, aussi posable à la main). Un nouveau plan la reprend telle quelle (les identifiants de diapositive se gardent d'un plan à l'autre), « Recréer » la copie au lieu de la réécrire, les actions InexIA et la mise à jour en cascade la laissent de côté. Limite : une diapositive retouchée sans changement de sens n'est pas protégée.
+
 ### Vérification de conformité (menu « + » → « Vérifier la présentation »)
 
 Diapositives hors masque, polices et couleurs hors charte (une teinte proche d'une couleur du

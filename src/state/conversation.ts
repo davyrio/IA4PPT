@@ -48,6 +48,8 @@ export interface BuildSummary {
   at: string;
   revision: number;
   created: number;
+  /** Diapositives protégées reprises telles quelles */
+  kept?: number;
   ms: number;
   /** Diapositives contenant « [à compléter] » (anciennes versions : titres seuls) */
   todo: (SlideRef | string)[];

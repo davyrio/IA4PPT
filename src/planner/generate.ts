@@ -7,7 +7,7 @@ import { TemplateProfile } from '../template/profile';
 import { describeCharter, PLAN_MARKER } from '../prompts/system';
 import { planSystemPrompt, planUserPrompt } from '../prompts/plan';
 import { availablePatterns } from './catalog';
-import { fromDraft, planSchema, PlanDoc, toDraft } from './plan';
+import { fromDraft, lockedSlides, planSchema, PlanDoc, toDraft } from './plan';
 
 /** Nombre de messages récents transmis pour rédiger le plan. */
 const TRANSCRIPT_MESSAGES = 24;
@@ -25,6 +25,8 @@ export async function generatePlan(opts: {
   profile?: TemplateProfile;
   messages: Message[];
   current?: PlanDoc;
+  /** Plan écarté (« Proposer un autre plan ») : seules ses diapositives protégées sont reprises */
+  discarded?: PlanDoc;
   /** Fichiers joints dans la conversation : transmis au modèle */
   attachments?: Attachment[];
   signal?: AbortSignal;
@@ -35,12 +37,14 @@ export async function generatePlan(opts: {
   const patterns = availablePatterns(opts.profile);
   const charter = opts.profile ? describeCharter(opts.profile) : 'Masque du document inconnu : modèles composés uniquement.';
   const client = new LLMClient(opts.settings);
+  const keep = opts.discarded ?? opts.current;
+  const locked = lockedSlides(keep).map(({ id, title, message, pattern, content }) => ({ id, title, message, pattern, content }));
   const draft = await client.structured(
     [
       { role: 'system', content: planSystemPrompt(patterns, charter) },
       {
         role: 'user',
-        content: planUserPrompt(transcriptOf(opts.messages), opts.current ? JSON.stringify(toDraft(opts.current)) : undefined, !!opts.attachments?.length, opts.settings.webSearch),
+        content: planUserPrompt(transcriptOf(opts.messages), opts.current ? JSON.stringify(toDraft(opts.current)) : undefined, !!opts.attachments?.length, opts.settings.webSearch, locked.length ? JSON.stringify(locked) : undefined),
         attachments: opts.attachments,
       },
     ],
@@ -49,5 +53,5 @@ export async function generatePlan(opts: {
     { signal: opts.signal, webSearch: opts.settings.webSearch, onSources: opts.onSources, onProgress: opts.onProgress }
   );
   if (!draft.sections.some((s) => s.slides.length)) throw new Error('Le plan proposé ne contient aucune diapositive');
-  return fromDraft(draft, (opts.current?.revision ?? 0) + 1, opts.settings.model);
+  return fromDraft(draft, (opts.current?.revision ?? 0) + 1, opts.settings.model, keep);
 }

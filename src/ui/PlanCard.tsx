@@ -13,6 +13,8 @@ import {
   Info,
   ListTree,
   Loader2,
+  Lock,
+  Unlock,
   Play,
   Plus,
   RotateCcw,
@@ -153,6 +155,7 @@ function BuildSummaryView({ messageId, summary: b, current }: { messageId: strin
       ) : ok ? (
         <p className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
           <CheckCircle2 className="h-3.5 w-3.5" /> {b.created} diapositives créées en {Math.round(b.ms / 1000)} s
+          {!!b.kept && <span className="font-normal text-ink-500">· {b.kept} protégée{b.kept > 1 ? 's' : ''} reprise{b.kept > 1 ? 's' : ''} telle{b.kept > 1 ? 's' : ''} quelle{b.kept > 1 ? 's' : ''}</span>}
           {b.revision !== current && <span className="font-normal text-ink-400">(plan v{b.revision})</span>}
         </p>
       ) : (
@@ -467,13 +470,32 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
                     const first = si === 0 && xi === 0;
                     const last = si === plan.sections.length - 1 && xi === s.slides.length - 1;
                     const missing = /\[à compléter/i.test(x.content);
+                    // Protégée : textes et modèle figés tant que le cadenas est là
+                    const frozen = !editable || !!x.locked;
+                    const toggleLock = () => edit((p) => void (p.sections[si].slides[xi].locked = x.locked ? undefined : true));
                     return (
                       <li key={x.id} className="group/slide">
                         <div className="flex items-start gap-1">
                           {num && <span className="mt-px shrink-0 text-xs font-semibold text-ink-400">{num} —</span>}
-                          <AutoText label="Titre de la diapositive" value={x.title} readOnly={!editable} onChange={(v) => edit((p) => void (p.sections[si].slides[xi].title = v))} className="text-xs font-semibold" />
+                          <AutoText label="Titre de la diapositive" value={x.title} readOnly={frozen} onChange={(v) => edit((p) => void (p.sections[si].slides[xi].title = v))} className="text-xs font-semibold" />
+                          {x.locked && (
+                            <button
+                              className="shrink-0 rounded p-0.5 text-amber-600 hover:bg-amber-50 disabled:hover:bg-transparent dark:hover:bg-amber-900/30"
+                              title="Protégée : ni un nouveau plan ni « Recréer » ne l'écrasent. Cliquez pour retirer la protection."
+                              aria-label="Retirer la protection"
+                              disabled={!editable}
+                              onClick={toggleLock}
+                            >
+                              <Lock className="h-3 w-3" />
+                            </button>
+                          )}
                           {editable && (
                             <span className="flex shrink-0 opacity-0 transition group-focus-within/slide:opacity-100 group-hover/slide:opacity-100">
+                              {!x.locked && (
+                                <MiniButton title="Protéger" onClick={toggleLock}>
+                                  <Unlock className="h-3 w-3" />
+                                </MiniButton>
+                              )}
                               <MiniButton title="Monter" disabled={first} onClick={() => moveSlide(si, xi, -1)}>
                                 <ArrowUp className="h-3 w-3" />
                               </MiniButton>
@@ -486,7 +508,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
                             </span>
                           )}
                         </div>
-                        <AutoText label="Message" value={x.message} readOnly={!editable} placeholder="Phrase à retenir" onChange={(v) => edit((p) => void (p.sections[si].slides[xi].message = v))} className="text-xs text-ink-600 dark:text-ink-300" />
+                        <AutoText label="Message" value={x.message} readOnly={frozen} placeholder="Phrase à retenir" onChange={(v) => edit((p) => void (p.sections[si].slides[xi].message = v))} className="text-xs text-ink-600 dark:text-ink-300" />
                         <div className="mt-1 flex items-center gap-2">
                           <LayoutPicker
                             pattern={x.pattern}
@@ -494,7 +516,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
                             patterns={patterns}
                             library={library}
                             visualsOn={settings.visuals !== false}
-                            disabled={!editable}
+                            disabled={frozen}
                             onChange={(pattern, visual) =>
                               edit((p) => {
                                 const s = p.sections[si].slides[xi];
@@ -510,7 +532,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
                           {missing && <span className="text-[10px] text-amber-600" title="Des informations sont à fournir">à compléter</span>}
                         </div>
                         {details[x.id] && (
-                          <AutoText label="Contenu prévu" value={x.content} readOnly={!editable} onChange={(v) => edit((p) => void (p.sections[si].slides[xi].content = v))} className="mt-1 rounded bg-ink-50 text-[11px] text-ink-600 dark:bg-ink-900 dark:text-ink-300" />
+                          <AutoText label="Contenu prévu" value={x.content} readOnly={frozen} onChange={(v) => edit((p) => void (p.sections[si].slides[xi].content = v))} className="mt-1 rounded bg-ink-50 text-[11px] text-ink-600 dark:bg-ink-900 dark:text-ink-300" />
                         )}
                       </li>
                     );
@@ -558,7 +580,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
         <div className="space-y-2 border-t border-ink-100 bg-ink-50 px-3 py-2.5 text-[11px] dark:border-ink-800 dark:bg-ink-900">
           <p className="text-ink-700 dark:text-ink-200">
             <span className="font-medium">Remplacer les {confirm} diapositives créées précédemment ?</span> Les modifications faites à la main sur
-            ces diapositives seront perdues. L'ancienne série n'est supprimée que si la nouvelle va au bout.
+            ces diapositives seront perdues, sauf sur les diapositives protégées. L'ancienne série n'est supprimée que si la nouvelle va au bout.
           </p>
           <div className="flex flex-wrap gap-1.5">
             <button className="btn-primary px-2.5 py-1 text-xs" onClick={() => { setConfirm(null); createSlides(message.id, 'replace'); }}>

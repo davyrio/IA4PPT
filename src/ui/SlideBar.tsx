@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Check, ListTree, Loader2, MessageSquarePlus, Minimize2, PenLine, RotateCcw, Shapes, Square, Undo2, X } from 'lucide-react';
+import { AlertCircle, Check, ListTree, Loader2, Lock, Unlock, MessageSquarePlus, Minimize2, PenLine, RotateCcw, Shapes, Square, Undo2, X } from 'lucide-react';
 import { visualChoices } from '../edit/slides';
 import { thumbUrl } from '../state/library';
 import { useStore } from '../state/store';
@@ -28,7 +28,7 @@ function RunningLine({ since, thought }: { since?: number; thought?: string }) {
 }
 
 export default function SlideBar() {
-  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan } = useStore();
+  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock } = useStore();
   const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
   const [choices, setChoices] = useState<{ id: string; label: string }[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -73,6 +73,11 @@ export default function SlideBar() {
           </p>
           {running && <RunningLine since={slideTask.since} thought={slideTask.thought} />}
           {slideTask.error && <p className="text-brand-700 dark:text-brand-100">{slideTask.error}</p>}
+          {!running && selected?.planSlideId && selected.id === slideTask.slideId && isLocked(selected.planSlideId) && (
+            <button className="underline underline-offset-2" onClick={() => setSlideLock(selected.planSlideId!, false)}>
+              Retirer la protection
+            </button>
+          )}
           {slideTask.note && <p className="text-ink-500">{slideTask.note}</p>}
         </div>
         {running ? (
@@ -97,6 +102,9 @@ export default function SlideBar() {
 
   if (!selected) return null;
   const s = selected;
+  const locked = isLocked(s.planSlideId);
+  // Protégée : les actions qui réécrivent la diapositive attendent la déprotection
+  const off = busy || locked;
   const patterns = template.status === 'ready' ? availablePatterns(template.profile).filter((p) => p.id !== s.pattern) : [];
   const btn = 'inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-ink-600 hover:bg-ink-100 disabled:opacity-40 dark:text-ink-300 dark:hover:bg-ink-800';
 
@@ -110,14 +118,14 @@ export default function SlideBar() {
       <div className="mt-0.5 flex flex-wrap items-center gap-0.5">
         {s.inexia && (
           <>
-            <button className={btn} disabled={busy} onClick={() => slideAction({ type: 'regenerate' })} title="Rédiger à nouveau le contenu de cette diapositive">
+            <button className={btn} disabled={off} onClick={() => slideAction({ type: 'regenerate' })} title="Rédiger à nouveau le contenu de cette diapositive">
               <RotateCcw className="h-3 w-3" /> Refaire
             </button>
-            <button className={btn} disabled={busy} onClick={() => setPicking(picking === 'pattern' ? false : 'pattern')} title="Présenter ce contenu avec un autre modèle" aria-expanded={picking === 'pattern'}>
+            <button className={btn} disabled={off} onClick={() => setPicking(picking === 'pattern' ? false : 'pattern')} title="Présenter ce contenu avec un autre modèle" aria-expanded={picking === 'pattern'}>
               <Shapes className="h-3 w-3" /> Modèle
             </button>
             {s.spec && (
-              <button className={btn} disabled={busy} onClick={() => setPicking(picking === 'visual' ? false : 'visual')} title="Choisir le visuel de la trame graphique pour le même contenu" aria-expanded={picking === 'visual'}>
+              <button className={btn} disabled={off} onClick={() => setPicking(picking === 'visual' ? false : 'visual')} title="Choisir le visuel de la trame graphique pour le même contenu" aria-expanded={picking === 'visual'}>
                 <Shapes className="h-3 w-3" /> Visuel
               </button>
             )}
@@ -128,15 +136,26 @@ export default function SlideBar() {
             <ListTree className="h-3 w-3" /> Vers le plan
           </button>
         )}
-        <button className={btn} disabled={busy || (s.inexia && !s.spec)} onClick={() => slideAction({ type: 'shorten' })} title="Raccourcir les textes d'environ un tiers">
+        {s.inexia && s.planSlideId && (
+          <button
+            className={`${btn} ${locked ? 'text-amber-700 dark:text-amber-400' : ''}`}
+            disabled={busy}
+            onClick={() => setSlideLock(s.planSlideId!, !locked)}
+            aria-pressed={locked}
+            title={locked ? 'Retirer la protection pour la modifier avec InexIA' : "Protéger : ni un nouveau plan ni « Recréer » ne l'écraseront"}
+          >
+            {locked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />} {locked ? 'Protégée' : 'Protéger'}
+          </button>
+        )}
+        <button className={btn} disabled={off || (s.inexia && !s.spec)} onClick={() => slideAction({ type: 'shorten' })} title="Raccourcir les textes d'environ un tiers">
           <Minimize2 className="h-3 w-3" /> Raccourcir
         </button>
-        <button className={btn} disabled={busy || (s.inexia && !s.spec)} onClick={() => slideAction({ type: 'reword' })} title="Reformuler les textes, plus clairs et plus percutants">
+        <button className={btn} disabled={off || (s.inexia && !s.spec)} onClick={() => slideAction({ type: 'reword' })} title="Reformuler les textes, plus clairs et plus percutants">
           <PenLine className="h-3 w-3" /> Reformuler
         </button>
         <button
           className={btn}
-          disabled={busy || (s.inexia && !s.spec)}
+          disabled={off || (s.inexia && !s.spec)}
           onClick={() => window.dispatchEvent(new CustomEvent('inexia:compose', { detail: `@diapo${s.index} ` }))}
           title="Écrire une demande de modification de cette diapositive (« @diapo… » dans la zone de saisie)"
         >

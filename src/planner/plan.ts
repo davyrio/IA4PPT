@@ -13,6 +13,8 @@ export interface PlanSlide {
   visual?: string;
   /** Ce que la diapositive contiendra (points, chiffres, étapes) */
   content: string;
+  /** Protégée : ni un nouveau plan ni « Recréer » ne l'écrasent (retouche à la main qui change le sens, ou choix de l'utilisateur) */
+  locked?: boolean;
 }
 
 export interface PlanSection {
@@ -51,6 +53,7 @@ export function planSchema(patterns: Pattern[]) {
         divider: z.boolean(),
         slides: z.array(
           z.object({
+            id: z.string(),
             title: z.string(),
             message: z.string(),
             pattern: z.enum(ids),
@@ -65,8 +68,31 @@ export function planSchema(patterns: Pattern[]) {
 
 export type PlanDraft = z.infer<ReturnType<typeof planSchema>>;
 
-export function fromDraft(d: PlanDraft, revision: number, model?: string): PlanDoc {
-  return {
+/** Diapositive d'un plan par son identifiant. */
+export const planSlideOf = (p: PlanDoc | undefined, id: string | undefined): PlanSlide | undefined => p?.sections.flatMap((s) => s.slides).find((x) => x.id === id);
+
+export const lockedSlides = (p: PlanDoc | undefined): PlanSlide[] => p?.sections.flatMap((s) => s.slides).filter((x) => x.locked) ?? [];
+
+export function setLocked(p: PlanDoc, id: string, locked: boolean): PlanDoc {
+  return { ...p, sections: p.sections.map((s) => ({ ...s, slides: s.slides.map((x) => (x.id === id ? { ...x, locked: locked || undefined } : x)) })) };
+}
+
+/**
+ * Plan proposé par le modèle. Les diapositives reprises de `previous` (même identifiant) le gardent,
+ * ainsi que leur visuel ; les diapositives protégées restent telles quelles, remises en place si
+ * le modèle les a écartées.
+ */
+export function fromDraft(d: PlanDraft, revision: number, model?: string, previous?: PlanDoc): PlanDoc {
+  const used = new Set<string>();
+  const slide = (x: PlanDraft['sections'][number]['slides'][number]): PlanSlide => {
+    const old = used.has(x.id) ? undefined : planSlideOf(previous, x.id);
+    const id = old?.id ?? newId();
+    used.add(id);
+    if (old?.locked) return old;
+    const visual = old?.visual && old.pattern === x.pattern ? { visual: old.visual } : {};
+    return { id, title: cleanTitle(x.title), message: x.message.trim(), pattern: x.pattern, content: x.content.trim(), ...visual };
+  };
+  return keepLocked(previous, {
     title: d.title.trim(),
     subtitle: d.subtitle.trim(),
     agenda: d.agenda,
@@ -81,9 +107,30 @@ export function fromDraft(d: PlanDraft, revision: number, model?: string): PlanD
         id: newId(),
         title: s.title.trim(),
         divider: s.divider,
-        slides: s.slides.map((x) => ({ id: newId(), title: cleanTitle(x.title), message: x.message.trim(), pattern: x.pattern, content: x.content.trim() })),
+        slides: s.slides.map(slide),
       })),
-  };
+  });
+}
+
+/** Diapositives protégées absentes du nouveau plan : remises dans leur partie, sinon après leur voisine. */
+function keepLocked(previous: PlanDoc | undefined, next: PlanDoc): PlanDoc {
+  if (!previous) return next;
+  const order = previous.sections.flatMap((s) => s.slides.map((x) => x.id));
+  for (const from of previous.sections) {
+    for (const [k, x] of from.slides.entries()) {
+      if (!x.locked || planSlideOf(next, x.id)) continue;
+      const sameTitle = next.sections.find((s) => s.title === from.title);
+      if (sameTitle) {
+        sameTitle.slides.splice(Math.min(k, sameTitle.slides.length), 0, x);
+        continue;
+      }
+      const before = order.slice(0, order.indexOf(x.id)).reverse().find((id) => planSlideOf(next, id));
+      const host = next.sections.find((s) => s.slides.some((y) => y.id === before));
+      if (host) host.slides.splice(host.slides.findIndex((y) => y.id === before) + 1, 0, x);
+      else next.sections.push({ id: newId(), title: from.title, divider: from.divider, slides: [x] });
+    }
+  }
+  return next;
 }
 
 /** Le modèle ajoute parfois lui-même la numérotation : on la retire, le rendu s'en charge. */
@@ -96,7 +143,7 @@ export function toDraft(p: PlanDoc): PlanDraft {
     agenda: p.agenda,
     closing: p.closing,
     notes: p.notes,
-    sections: p.sections.map((s) => ({ title: s.title, divider: s.divider, slides: s.slides.map(({ id: _id, ...x }) => x) })),
+    sections: p.sections.map((s) => ({ title: s.title, divider: s.divider, slides: s.slides.map(({ visual: _visual, locked: _locked, ...x }) => x) })),
   };
 }
 
@@ -124,7 +171,7 @@ export function planToText(p: PlanDoc): string {
   for (const s of p.sections) {
     const num = nums.get(s.id);
     lines.push('', `## ${num ? `${num} — ` : ''}${s.title}${s.divider ? ' (intercalaire)' : ''}`);
-    for (const x of s.slides) lines.push(`- **${num ? `${num} — ` : ''}${x.title}** [${patternLabel(x.pattern)}] : ${x.message}`);
+    for (const x of s.slides) lines.push(`- **${num ? `${num} — ` : ''}${x.title}** [${patternLabel(x.pattern)}] : ${x.message}${x.locked ? ' (protégée)' : ''}`);
   }
   if (p.closing) lines.push('', '- Diapositive de fin');
   if (p.notes) lines.push('', `> ${p.notes}`);

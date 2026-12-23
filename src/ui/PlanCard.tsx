@@ -384,14 +384,14 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
 
   return (
     <div className="overflow-hidden rounded-xl border border-ink-200 dark:border-ink-700">
-      <div className={`flex items-center gap-2 bg-ink-50 px-3 py-2 dark:bg-ink-900 ${folded ? '' : 'border-b border-ink-100 dark:border-ink-800'}`}>
+      <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 bg-ink-50 px-3 py-2 dark:bg-ink-900 ${folded ? '' : 'border-b border-ink-100 dark:border-ink-800'}`}>
         <button className="-ml-1 flex min-w-0 items-center gap-1.5 rounded text-left hover:text-brand-600" onClick={() => setFolded(!folded)} aria-expanded={!folded} title={folded ? 'Afficher le plan' : 'Replier le plan'}>
           {folded ? <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-400" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-400" />}
           <ListTree className="h-3.5 w-3.5 shrink-0 text-brand-500" />
           <span className="text-xs font-semibold">Plan proposé</span>
         </button>
         <span className="text-[11px] text-ink-400">v{plan.revision}</span>
-        <span className="ml-auto flex min-w-0 items-center gap-1.5 truncate text-[11px] text-ink-500" title={`${content} diapositives de contenu, plus couverture, sommaire, intercalaires et fin`}>
+        <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-0.5 whitespace-nowrap text-[11px] text-ink-500" title={`${content} diapositives de contenu, plus couverture, sommaire, intercalaires et fin`}>
           {built && built.created > 0 && !built.interrupted ? (
             <>
               <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400" title="Diapositives créées">
@@ -399,17 +399,17 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
               </span>
               {todoCount > 0 && (
                 <span className="flex items-center gap-0.5 text-amber-700 dark:text-amber-400" title="Données à fournir, marquées « [à compléter] »">
-                  · <PenLine className="h-3 w-3 shrink-0" /> À compléter {todoCount}
+                  <PenLine className="h-3 w-3 shrink-0" /> À compléter {todoCount}
                 </span>
               )}
-              {built.failed.length > 0 && <span className="text-brand-700 dark:text-brand-100">· {built.failed.length} en échec</span>}
+              {built.failed.length > 0 && <span className="text-brand-700 dark:text-brand-100">{built.failed.length} en échec</span>}
             </>
           ) : (
             <>{total} diapositives</>
           )}
           {protectedCount > 0 && (
             <span className="flex items-center gap-0.5 text-amber-700 dark:text-amber-400" title="Diapositives protégées : ni un nouveau plan ni « Recréer » ne les écrasent">
-              · <Lock className="h-3 w-3 shrink-0" /> Protégée(s) {protectedCount}
+              <Lock className="h-3 w-3 shrink-0" /> Protégée(s) {protectedCount}
             </span>
           )}
         </span>

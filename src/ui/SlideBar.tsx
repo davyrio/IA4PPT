@@ -245,7 +245,7 @@ export default function SlideBar() {
           <PenLine className="h-3 w-3" /> Reformuler
         </button>
         <button className={btn} disabled={busy} onClick={reviewSelected} title="L'IA regarde l'image de cette diapositive et signale ce qui gêne la lecture ; rien n'est modifié">
-          <ScanEye className="h-3 w-3 text-sky-600 dark:text-sky-400" /> Relire
+          <ScanEye className="h-3 w-3" /> Relire
         </button>
         <button
           className={btn}

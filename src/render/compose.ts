@@ -24,6 +24,8 @@ export interface Style {
   dark: string;
   /** Couleurs des intercalaires, pour les lignes de synthèse */
   rotation: string[];
+  /** Dessin des cartes, pour varier (0 à 3) */
+  look?: number;
 }
 
 export function mix(hex: string, withHex: string, t: number): string {
@@ -66,7 +68,58 @@ function columnsOf(area: Rect, n: number, gap = GAP): Rect[] {
 
 // ---------- modèles ----------
 
+/** Grille de cartes : sur deux rangées à partir de `two` éléments, la dernière rangée occupe toute la largeur. */
+function gridOf(area: Rect, n: number, two: number, perRow = Math.ceil(n / 2)): Rect[] {
+  if (n < two) return columnsOf(area, n);
+  const rowsN = Math.ceil(n / perRow);
+  const h = (area.h - GAP * (rowsN - 1)) / rowsN;
+  return Array.from({ length: rowsN }, (_, k) => columnsOf({ ...area, y: area.y + k * (h + GAP), h }, Math.min(perRow, n - k * perRow))).flat();
+}
+
+/** Autres dessins des cartes : en-tête plein (1), liste numérotée (2), fond clair et pastille (3). */
+function cardsAlt(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'cards'>, st: Style, look: number): number {
+  const rest = reserve(area, s.takeaway);
+  const n = s.cards.length;
+  const num = (i: number) => String(i + 1).padStart(2, '0');
+  const list = look === 2;
+  const badge = list ? 1.3 : 1.1;
+  // Largeur la plus étroite et hauteur qu'une carte peut prendre
+  const slots = list ? gridOf(rest, n, 4, 2) : gridOf(rest, n, 5);
+  const narrow = Math.min(...slots.map((c) => c.w));
+  const inner = list ? narrow - badge - 1.1 : narrow - 0.9;
+  const headW = look === 1 ? inner - 1.2 : inner;
+  const titles = s.cards.map((c) => c.title);
+  const texts = s.cards.map((c) => c.text);
+  const slotH = slots[0].h;
+  const titleSize = fitSize(longest(titles), headW, 1.3, 14, 10.5, 0.56);
+  const titleH = Math.max(...titles.map((t) => textHeight([t], headW, titleSize, 0.56)));
+  const top = look === 1 ? titleH + 0.6 : look === 3 ? badge + 0.6 + titleH : titleH;
+  const size = fitSize(longest(texts), inner, slotH - top - 0.9, 14, 9.5);
+  const need = top + 0.9 + Math.max(...texts.map((t) => textHeight([t], inner, size)));
+  const h = Math.min(slotH, Math.max(list ? 1.9 : 4.2, need + 0.2));
+  const per = slots.filter((c) => c.y === slots[0].y).length;
+  slots.forEach((c, i) => {
+    const y = rest.y + Math.floor(i / per) * (h + GAP);
+    const card = s.cards[i];
+    if (look === 1) {
+      addBox(shapes, { x: c.x, y, w: c.w, h: top }, [para([{ t: `${num(i)}  `, font: st.heading, italic: true, bold: true, color: st.onAccent }, { t: card.title, bold: true, font: st.heading, color: st.onAccent }])], { fill: st.accent, font: st.heading, size: titleSize, color: st.onAccent, valign: 'Middle', margin: [11, 4, 11, 4], name: `inexia-card-head-${i + 1}` });
+      addBox(shapes, { x: c.x, y: y + top, w: c.w, h: h - top }, [para(card.text)], { fill: st.panel, font: st.body, size, color: st.text, margin: [11, 9, 11, 8], name: `inexia-card-${i + 1}` });
+      return;
+    }
+    if (list) {
+      addBox(shapes, { x: c.x, y: y + 0.1, w: badge, h: badge }, [para(num(i))], { fill: st.accent, shape: 'Ellipse', font: st.heading, size: 13, bold: true, color: st.onAccent, align: 'Center', valign: 'Middle', margin: [0, 0, 0, 0], name: `inexia-card-num-${i + 1}` });
+      addBox(shapes, { x: c.x + badge + 0.35, y, w: c.w - badge - 0.35, h: h }, [para([{ t: card.title, bold: true, size: titleSize, font: st.heading }]), para(card.text)], { font: st.body, size, color: st.text, margin: [4, 3, 4, 3], name: `inexia-card-${i + 1}` });
+      return;
+    }
+    addFill(shapes, { x: c.x, y, w: c.w, h }, st.tint, 'Rectangle', `inexia-card-back-${i + 1}`);
+    addBox(shapes, { x: c.x + 0.4, y: y + 0.35, w: badge, h: badge }, [para(num(i))], { fill: st.accent, shape: 'Ellipse', font: st.heading, size: 11.5, bold: true, color: st.onAccent, align: 'Center', valign: 'Middle', margin: [0, 0, 0, 0], name: `inexia-card-num-${i + 1}` });
+    addBox(shapes, { x: c.x, y: y + badge + 0.45, w: c.w, h: h - badge - 0.45 }, [para([{ t: card.title, bold: true, size: titleSize, font: st.heading }]), para(card.text)], { font: st.body, size, color: st.text, margin: [11, 3, 11, 6], name: `inexia-card-${i + 1}` });
+  });
+  return rest.y + Math.ceil(n / per) * (h + GAP) - GAP;
+}
+
 function cards(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'cards'>, st: Style) {
+  if (st.look) return cardsAlt(shapes, area, s, st, st.look);
   const rest = reserve(area, s.takeaway);
   const n = s.cards.length;
   const gap = n >= 5 ? 0.4 : GAP;

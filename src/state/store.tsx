@@ -195,7 +195,8 @@ interface Store {
   /** Même action sur plusieurs diapositives ; « convert » : reprise dans les modèles InexIA */
   batchAction: (type: BatchType, targets: SelectedSlide[], text?: string) => Promise<boolean>;
   /** Réponse à l'accueil : reprendre le document, ou non */
-  answerWelcome: (messageId: string, yes: boolean) => Promise<void>;
+  /** Sans message d'accueil (null) : reprise demandée par le bouton de la conversation */
+  answerWelcome: (messageId: string | null, yes: boolean) => Promise<void>;
   undoSlideAction: () => Promise<void>;
   dismissSlideTask: () => void;
   /** Relit la présentation : conformité et mesures, puis regard de l'IA (carte dans la conversation) */
@@ -235,6 +236,8 @@ interface Store {
   confirmAutoApply: () => void;
   dismissProposal: () => void;
   isLocked: (planSlideId?: string) => boolean;
+  /** La diapositive figure dans un plan de la conversation */
+  inPlan: (planSlideId?: string) => boolean;
   setSlideLock: (planSlideId: string, locked: boolean) => void;
   /** Remet la diapositive du plan dans son état d'avant la retouche */
   undoManualEdit: (slideId: string) => void;
@@ -1280,6 +1283,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [inDocument, takeManualEdit]);
 
   const isLocked = useCallback((planSlideId?: string) => !!planSlideOf(hostOfSlide(conversation.messages, planSlideId)?.plan, planSlideId)?.locked, [conversation.messages]);
+  const inPlan = useCallback((planSlideId?: string) => !!planSlideOf(hostOfSlide(conversation.messages, planSlideId)?.plan, planSlideId), [conversation.messages]);
   const setSlideLock = useCallback(
     (planSlideId: string, locked: boolean) => {
       const host = hostOfSlide(conversation.messages, planSlideId);
@@ -1414,7 +1418,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // Un modèle n'aurait gardé qu'une partie des données
         if (tooBig) return await offer({ charter, reason: `${tooBig} : trop de données pour un modèle, la diapositive est seulement mise à la charte.` });
         if (!texts.length) throw new Error('aucun contenu à mettre en forme sur cette diapositive');
-        const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts });
+        const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts, slideId });
         await offer({ charter, pattern: p.pattern, reason: p.reason, title: p.title });
       } catch (e) {
         setProposal({ slideId, loading: false, error: e instanceof Error ? e.message : String(e) });
@@ -1446,7 +1450,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (long) await slideAction({ type: 'pattern', pattern: 'table' }, sl);
         else if (tooBig) await slideAction({ type: 'charter' }, sl);
         else if (texts.length) {
-          const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts });
+          const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts, slideId });
           await slideAction({ type: 'pattern', pattern: p.pattern, title: p.title }, sl);
         }
         // Réussi : rangé dans « Dernier message » ; un échec reste affiché
@@ -1677,7 +1681,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         settings,
         profile,
         transcript: transcriptOf(history),
-        deck: slides.map((s, i) => ({ index: s.index, title: titles[i]?.title ?? s.title, kind: KIND[s.kind ?? structuralRole(s, profile) ?? ''], text: (texts[i] ?? []).join(' ; ').replace(/\s+/g, ' ').slice(0, 500) })),
+        deck: slides.map((s, i) => ({ index: s.index, title: titles[i]?.title ?? s.title, kind: KIND[s.kind ?? structuralRole(s, profile) ?? ''], pattern: s.pattern, text: (texts[i] ?? []).join(' ; ').replace(/\s+/g, ' ').slice(0, 500) })),
         selected: sel?.index,
         attachments,
         signal,
@@ -1690,7 +1694,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       let full = host?.plan;
       if (full) o.slides.forEach((s, k) => (full = planWithAdded(full!, s, [...slides.slice(0, o.after), ...o.slides.slice(0, k).map((x) => ({ kind: 'content', planSlideId: x.id }) as DocSlide)], o.after + k)));
       const near = slides[o.after - 1] ?? slides[0];
-      const nearSlide = near && (await readSlide(near.id).catch(() => undefined));
       const buildId = host && (near?.buildId ?? slides.find((s) => s.planSlideId && planSlideOf(host.plan, s.planSlideId))?.buildId);
       let footer = '';
       for (const s of [near, slides[o.after], ...slides.slice(1, 4)]) if (s && !footer) footer = await footerOf(s.id);
@@ -1716,7 +1719,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             slide,
             spec: d.spec,
             heading: item?.kind === 'content' ? item.title : slide.title,
-            accent: (item?.kind === 'content' && item.accent) || nearSlide?.meta?.accent || profile.palette.accents[0]?.hex || '#C00000',
+            accent: item?.kind === 'content' ? item.accent : undefined,
             footer: footer || full?.title || '',
             buildId,
             at,
@@ -1971,16 +1974,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [inDocument, configured, profile, busy]);
 
   const answerWelcome = useCallback(
-    async (messageId: string, yes: boolean) => {
+    async (messageId: string | null, yes: boolean) => {
       if (busy || !profile || !configured) return;
       const now = () => new Date().toISOString();
       const id = newId();
-      patchMessage(messageId, { offer: { answer: yes ? 'yes' : 'no' } });
       setConversation((c) => ({
         ...c,
         messages: [
-          ...c.messages,
-          { id: newId(), role: 'user', content: yes ? 'Oui, scanne le document et mets-le à la charte.' : 'Non, pas cette fois.', createdAt: now(), status: 'done' },
+          // Une proposition restée ouverte plus haut reçoit la même réponse
+          ...c.messages.map((m) => (m.id === messageId || (m.offer && !m.offer.answer) ? { ...m, offer: { answer: yes ? ('yes' as const) : ('no' as const) } } : m)),
+          { id: newId(), role: 'user', content: !messageId ? 'Scanne le document et mets-le à la charte.' : yes ? 'Oui, scanne le document et mets-le à la charte.' : 'Non, pas cette fois.', createdAt: now(), status: 'done' },
           { id, role: 'assistant', content: yes ? 'Lecture des diapositives…' : "Très bien, j'attends vos instructions.", createdAt: now(), status: yes ? 'streaming' : 'done' },
         ],
       }));
@@ -2080,7 +2083,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         const stopped = controller.signal.aborted;
         // Rien n'a commencé : la proposition reste ouverte
-        if (!started) patchMessage(messageId, { offer: {} });
+        if (!started && messageId) patchMessage(messageId, { offer: {} });
         patchMessage(id, stopped ? { content: "Arrêté : aucune diapositive n'a été modifiée.", status: 'stopped' } : { content: '', status: 'error', error: `Reprise impossible : ${e instanceof Error ? e.message : String(e)}`, ...(started ? { change } : {}) });
         if (started) putChange(change, (c) => ({ ...c!, panelId: id }));
       } finally {
@@ -2239,8 +2242,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

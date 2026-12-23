@@ -47,6 +47,26 @@ export function pickLayouts(p: TemplateProfile, inDocument = true) {
 
 export type Layouts = ReturnType<typeof pickLayouts>;
 
+/** Mélange reproductible : le même plan garde les mêmes couleurs. */
+function shuffled<T>(list: T[], seed: number): T[] {
+  const out = [...list];
+  let s = seed >>> 0;
+  for (let i = out.length - 1; i > 0; i--) {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    const j = ((t ^ (t >>> 14)) >>> 0) % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/** Couleurs que peuvent prendre les parties : celles des intercalaires, sinon la palette. */
+export function partAccents(p: TemplateProfile): string[] {
+  const list = pickLayouts(p, true).sections.map((l) => l.accent).filter((a): a is string => !!a);
+  return [...new Set(list.length ? list : fallbackAccents(p))];
+}
+
 /** Couleur d'accent de repli : première couleur saturée de la palette. */
 function fallbackAccents(p: TemplateProfile): string[] {
   const list = p.palette.accents.filter((a) => a.usage > 0).map((a) => a.hex);
@@ -80,8 +100,12 @@ export function contentItem(profile: TemplateProfile, slide: PlanSlide, heading:
 export function buildDeck(plan: PlanDoc, profile: TemplateProfile, inDocument = true): Deck {
   const L = pickLayouts(profile, inDocument);
   const nums = sectionNumbers(plan);
-  const accents = L.sections.map((l) => l.accent).filter((a): a is string => !!a);
-  const rotation = accents.length ? accents : fallbackAccents(profile);
+  // Ordre des couleurs tiré au sort pour chaque plan ; aucune ne revient avant un tour complet
+  const mixed = plan.palette !== undefined;
+  let sections = mixed ? shuffled(L.sections, plan.palette!) : L.sections;
+  if (mixed && sections.length > 1 && L.cover?.accent && sections[0].accent === L.cover.accent) sections = [...sections.slice(1), sections[0]];
+  const accents = sections.map((l) => l.accent).filter((a): a is string => !!a);
+  const rotation = accents.length ? accents : mixed ? shuffled(fallbackAccents(profile), plan.palette!) : fallbackAccents(profile);
   const items: DeckItem[] = [];
 
   items.push({ kind: 'cover', layout: L.cover, title: plan.title, subtitle: plan.subtitle || today() });
@@ -92,10 +116,10 @@ export function buildDeck(plan: PlanDoc, profile: TemplateProfile, inDocument = 
   let images = 0;
   for (const s of plan.sections) {
     const num = nums.get(s.id);
-    // Chaque partie avec intercalaire prend la couleur suivante ; les autres gardent la première
-    const k = num ? dividers++ : 0;
+    // Chaque partie prend la couleur suivante (anciens plans : seulement celles avec intercalaire)
+    const k = num || mixed ? dividers++ : 0;
     const accent = rotation[k % rotation.length];
-    if (num) items.push({ kind: 'section', layout: L.sections.length ? L.sections[k % L.sections.length] : undefined, num, title: s.title, accent });
+    if (num) items.push({ kind: 'section', layout: sections.length ? sections[k % sections.length] : undefined, num, title: s.title, accent });
     for (const slide of s.slides) {
       const zoned = zonedLayout(slide.pattern, L, slide.pattern === 'imageText' ? images++ : 0);
       items.push({ kind: 'content', layout: zoned ?? L.frame, slide, title: num ? `${num} — ${slide.title}` : slide.title, accent, composed: !zoned });

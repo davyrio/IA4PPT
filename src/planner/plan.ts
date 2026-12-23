@@ -35,9 +35,13 @@ export interface PlanDoc {
   notes: string;
   model?: string;
   createdAt: string;
+  /** Tirage de l'ordre des couleurs des parties ; absent : ordre du masque (anciens plans) */
+  palette?: number;
   /** 1 pour le premier plan, puis +1 à chaque nouvelle proposition */
   revision: number;
 }
+
+export const newPalette = () => 1 + Math.floor(Math.random() * 1e6);
 
 /** Schéma demandé au modèle (sans identifiants), avec les seuls modèles disponibles. */
 export function planSchema(patterns: Pattern[]) {
@@ -99,6 +103,7 @@ export function fromDraft(d: PlanDraft, revision: number, model?: string, previo
     closing: d.closing,
     notes: d.notes.trim(),
     model,
+    palette: previous?.palette ?? (previous && lockedSlides(previous).length ? undefined : newPalette()),
     revision,
     createdAt: new Date().toISOString(),
     sections: d.sections

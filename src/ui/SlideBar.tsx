@@ -31,7 +31,7 @@ function RunningLine({ since, thought }: { since?: number; thought?: string }) {
 }
 
 export default function SlideBar() {
-  const { settings, selected, multi, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, layoutNotice, closed, closeMessages, reopenMessages, autoAsk, requestAutoApply, reviewSelected } = useStore();
+  const { settings, selected, multi, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, inPlan, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, layoutNotice, closed, closeMessages, reopenMessages, autoAsk, requestAutoApply, reviewSelected } = useStore();
   const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
   const [choices, setChoices] = useState<{ id: string; label: string }[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -233,12 +233,12 @@ export default function SlideBar() {
             )}
           </>
         )}
-        {(s.inexia || s.added) && s.planSlideId && (
+        {(s.inexia || s.added) && inPlan(s.planSlideId) && (
           <button className={btn} disabled={busy} onClick={() => syncSlideToPlan(s.id)} title="Relire cette diapositive et reporter son contenu dans le plan">
             <ListTree className="h-3 w-3" /> Vers le plan
           </button>
         )}
-        {(s.inexia || s.added) && s.planSlideId && (
+        {(s.inexia || s.added) && inPlan(s.planSlideId) && (
           <button
             className={`${btn} ${locked ? 'text-amber-700 dark:text-amber-400' : ''}`}
             disabled={busy}

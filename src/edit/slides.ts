@@ -12,7 +12,8 @@ import { AnySpec, LONG_TABLE_ROWS, normalise, SPEC_GUIDES, SPEC_SCHEMAS } from '
 import { renderItem, RenderedSlide, SlideMeta, specText } from '../render/build';
 import { mix, reserve } from '../render/compose';
 import { chartData, charterChartXml } from './chartStyle';
-import { loadVisuals, patchSlide, pickVisual, takeawayOf, Visual, visualsFor } from '../render/visuals';
+import { freshAccent, freshLook, freshVisual, readUses, SlideUse } from '../render/variety';
+import { loadVisuals, patchSlide, takeawayOf, Visual, visualsFor } from '../render/visuals';
 import { croppedBase64, orientationOf, searchPhotos, trackUse } from '../images/search';
 import { insertImage, placePhoto } from '../images/insert';
 
@@ -423,14 +424,18 @@ export async function fillPhotos(r: RenderedSlide, spec: AnySpec, title: string,
 
 /** Refait une diapositive InexIA (même place, mêmes étiquettes de série). */
 async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContext): Promise<ActionResult> {
+  const uses = await readUses().catch(() => [] as SlideUse[]);
   let meta = sel.meta ?? { title: sel.title.replace(/^\d{1,2}\s*[—–-]\s*/, ''), message: sel.message, content: '', heading: sel.title, accent: ctx.profile.palette.accents[0]?.hex ?? '#C00000' };
   // Consigne qui demande un autre modèle (« en frise ») : rédaction dans ce modèle, consigne comprise
   const asked = action.type === 'instruct' ? patternAsked(action.text, ctx.profile, sel.pattern) : undefined;
   const pattern = action.type === 'pattern' ? action.pattern : (asked ?? sel.pattern!);
   // Diapositive ajoutée à la main : numéro, couleur et contenu viennent du plan
-  if (sel.added && ctx.plan) {
-    const planned = buildDeck(ctx.plan, ctx.profile).items.find((i) => i.kind === 'content' && i.slide.id === sel.planSlideId);
-    if (planned?.kind === 'content') meta = { title: planned.slide.title, message: planned.slide.message, content: planned.slide.content, heading: planned.title, accent: planned.accent };
+  const planned = ctx.plan && buildDeck(ctx.plan, ctx.profile).items.find((i) => i.kind === 'content' && i.slide.id === sel.planSlideId);
+  if (sel.added && planned?.kind === 'content') {
+    meta = { title: planned.slide.title, message: planned.slide.message, content: planned.slide.content, heading: planned.title, accent: planned.accent };
+  } else if (!planned && (!sel.inexia || action.type === 'pattern' || action.type === 'regenerate')) {
+    // Hors plan : la couleur la moins employée dans la présentation
+    meta = { ...meta, accent: freshAccent(ctx.profile, uses, sel.index - 1, sel.id, sel.inexia ? meta.accent : undefined) };
   }
   // Une diapositive mise au modèle a toujours un titre et un sous-titre (reportés dans le plan)
   if (action.type === 'pattern') meta = await withHeadings(sel, meta, action.title, ctx);
@@ -486,7 +491,7 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
         const at = options.findIndex((v) => v.id === sel.visual);
         visual = at < 0 ? options[0] : options[(at + 1) % options.length];
         if (options.length === 1 && at === 0) note = 'Un seul visuel convient à ce contenu.';
-      } else visual = options.find((v) => v.id === sel.visual) ?? pickVisual(lib, spec, area);
+      } else visual = options.find((v) => v.id === sel.visual) ?? freshVisual(options, uses, sel.id);
     }
   }
   if (action.type === 'visual' && action.visual !== 'none' && !visual) throw new Error('visuels de la trame désactivés dans les Réglages');
@@ -501,7 +506,11 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
   const undo = { base64: await snapshot(sel.id), index: sel.index };
   // Étiquettes de la nouvelle diapositive : le contenu prévu d'origine, sans le texte repris
   const { item, deck } = contentItem(ctx.profile, { ...planSlide, content: meta.content }, meta.heading, meta.accent, (await footerOf(sel.id)) || ctx.plan?.title);
-  const r = await renderItem(item, deck, ctx.profile, spec, undefined, sel.buildId, visual);
+  // Même dessin après une simple retouche ; un autre quand la mise en forme est refaite
+  const drawn = uses.find((u) => u.id === sel.id);
+  const same = drawn?.pattern === 'cards' && !drawn.visual && action.type !== 'pattern' && action.type !== 'regenerate';
+  const look = same ? (drawn.look ?? 0) : freshLook(uses, sel.id);
+  const r = await renderItem(item, deck, ctx.profile, spec, undefined, sel.buildId, visual, look);
   await moveInPlace(r.slideId, sel.id);
 
   // Image d'origine, sinon (modèles à photo) nouvelle recherche
@@ -823,7 +832,7 @@ async function charter(sel: SelectedSlide, ctx: ActionContext): Promise<ActionRe
   if (sel.table && !Office.context.requirements.isSetSupported('PowerPointApi', '1.9')) throw new Error('cette version de PowerPoint ne permet pas de mettre un tableau à la charte');
   // Couleur de la partie où se trouve la diapositive
   const planned = ctx.plan && buildDeck(ctx.plan, ctx.profile).items.find((i) => i.kind === 'content' && i.slide.id === sel.planSlideId);
-  const accent = planned && planned.kind === 'content' ? planned.accent : (ctx.profile.palette.accents[0]?.hex ?? '#C00000');
+  const accent = planned && planned.kind === 'content' ? planned.accent : freshAccent(ctx.profile, await readUses().catch(() => []), sel.index - 1, sel.id, sel.meta?.accent);
   const heading = ctx.profile.fonts.heading || 'Arial';
   const body = ctx.profile.fonts.body || 'Arial';
   const area = ctx.profile.contentArea;

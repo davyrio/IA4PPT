@@ -3,7 +3,7 @@ import { LLMClient } from '../llm/client';
 import type { LLMSettings } from '../state/settings';
 import { newId } from '../state/conversation';
 import { availablePatterns, PatternId } from '../planner/catalog';
-import { PlanDoc, PlanSlide } from '../planner/plan';
+import { newPalette, PlanDoc, PlanSlide } from '../planner/plan';
 import { TemplateProfile } from '../template/profile';
 import { writeSlideContent } from '../render/content';
 import { buildDeck } from '../render/deck';
@@ -137,7 +137,7 @@ export async function outlineSources(opts: { settings: LLMSettings; profile: Tem
 /** Plan de toute la présentation, dans son ordre ; les diapositives d'InexIA gardent leur description. */
 export function planOf(opts: { slides: DocSlide[]; sources: Map<string, Source>; outline: Awaited<ReturnType<typeof outlineSources>>; known: (planSlideId: string) => PlanSlide | undefined; profile: TemplateProfile; name: string; buildId: string; revision: number; model?: string }): { plan: PlanDoc; taggings: SlideTagging[]; planIds: Map<string, string> } {
   const { outline, buildId } = opts;
-  const plan: PlanDoc = { title: outline.title || opts.name || 'Présentation', subtitle: outline.subtitle, agenda: false, closing: false, notes: '', model: opts.model, revision: opts.revision, createdAt: new Date().toISOString(), sections: [] };
+  const plan: PlanDoc = { title: outline.title || opts.name || 'Présentation', subtitle: outline.subtitle, agenda: false, closing: false, notes: '', model: opts.model, palette: newPalette(), revision: opts.revision, createdAt: new Date().toISOString(), sections: [] };
   const taggings: SlideTagging[] = [];
   const planIds = new Map<string, string>();
   const used = new Set<string>();

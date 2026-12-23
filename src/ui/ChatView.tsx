@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Presentation, ScanEye, ListTree, FileText, Lightbulb } from 'lucide-react';
+import { Palette, Presentation, ScanEye, ListTree, FileText, Lightbulb } from 'lucide-react';
 import { useStore } from '../state/store';
 import MessageItem from './MessageItem';
 import Composer from './Composer';
@@ -66,7 +66,7 @@ function EmptyState({ onPick }: { onPick: (prompt: string) => void }) {
 const PILL = 'inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-white px-3 py-1 text-[11px] text-ink-700 shadow-sm hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-200 dark:hover:bg-ink-800';
 
 export default function ChatView() {
-  const { conversation, busy, configured, regeneratePlan, checkDeck, selected } = useStore();
+  const { conversation, busy, configured, regeneratePlan, checkDeck, selected, answerWelcome } = useStore();
   const [draft, setDraft] = useState<string | undefined>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -106,6 +106,8 @@ export default function ChatView() {
   const canPlan = configured && !busy && messages.some((m) => m.role === 'user') && last?.kind !== 'plan' && (hasPlan || !last?.change);
   // `selected` n'existe que dans PowerPoint
   const canReview = configured && !busy && !!selected;
+  // Sans plan : reprise de tout le document, sauf si l'accueil la propose déjà juste au-dessus
+  const canConvert = canReview && !hasPlan && !(last?.offer && !last.offer.answer);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -130,6 +132,11 @@ export default function ChatView() {
           {canReview && (
             <button className={PILL} onClick={() => checkDeck()} title={`L'IA regarde l'image de chaque diapositive (${selected?.count}) et signale ce qui gêne la lecture ; rien n'est modifié`}>
               <ScanEye className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" /> Relire la présentation
+            </button>
+          )}
+          {canConvert && (
+            <button className={PILL} onClick={() => void answerWelcome(null, true)} title="Lit les diapositives, prépare le plan et reprend leur contenu dans les modèles InexIA ; annulable">
+              <Palette className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" /> Scanner et mettre à la charte
             </button>
           )}
         </div>

@@ -369,7 +369,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
                 else createSlides(message.id, 'append');
               }}
             >
-              <Play className="h-3 w-3" /> {message.built?.created ? 'Recréer' : 'Créer'}{folded ? '' : ' les diapositives'}
+              <Play className="h-3 w-3" /> {message.built?.created ? 'Recréer' : 'Créer'} les diapositives
             </button>
           </div>
   );
@@ -385,7 +385,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
   return (
     <div className="overflow-hidden rounded-xl border border-ink-200 dark:border-ink-700">
       <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 bg-ink-50 px-3 py-2 dark:bg-ink-900 ${folded ? '' : 'border-b border-ink-100 dark:border-ink-800'}`}>
-        <button className="-ml-1 flex min-w-0 items-center gap-1.5 rounded text-left hover:text-brand-600" onClick={() => setFolded(!folded)} aria-expanded={!folded} title={folded ? 'Afficher le plan' : 'Replier le plan'}>
+        <button className="-ml-1 flex min-w-0 items-center gap-1.5 rounded text-left hover:text-brand-600" onClick={() => setFolded(!folded)} aria-expanded={!folded} title={folded ? `${plan.title} : afficher le plan` : 'Replier le plan'}>
           {folded ? <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-400" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-400" />}
           <ListTree className="h-3.5 w-3.5 shrink-0 text-brand-500" />
           <span className="text-xs font-semibold">Plan proposé</span>
@@ -420,15 +420,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
         )}
       </div>
 
-      {folded ? (
-        <div className="flex items-center gap-2 px-3 py-2">
-          <button className="block min-w-0 flex-1 text-left hover:text-brand-600" onClick={() => setFolded(false)} title="Afficher le plan et le détail de la création">
-            <p className="truncate text-[13px] font-semibold text-ink-900 dark:text-ink-50">{plan.title}</p>
-            <p className="truncate text-[11px] text-ink-500">{plan.sections.map((sec) => sec.title).join(' · ')}</p>
-          </button>
-          {editable && actions}
-        </div>
-      ) : (
+      {!folded && (
       <div className="space-y-3 px-3 py-3">
         <div>
           <AutoText label="Titre de la présentation" value={plan.title} readOnly={!editable} onChange={(v) => edit((p) => void (p.title = v))} className="text-sm font-semibold" />

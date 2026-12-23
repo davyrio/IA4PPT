@@ -20,10 +20,10 @@ function ranges(list: number[], sep = ', '): string {
  * qu'elles concernent (nombre entre parenthèses si ce n'est pas toutes) ; les autres sont grisées.
  */
 export default function MultiBar({ slides, children, reopen }: { slides: SelectedSlide[]; children: ReactNode; reopen: ReactNode }) {
-  const { busy, template, batchAction, isLocked, setSlideLock, checkDeck } = useStore();
+  const { busy, template, batchAction, isLocked, inPlan, setSlideLock, checkDeck } = useStore();
   if (template.status !== 'ready') return null;
   const free = slides.filter((s) => !isLocked(s.planSlideId));
-  const planned = slides.filter((s) => (s.inexia || s.added) && s.planSlideId);
+  const planned = slides.filter((s) => (s.inexia || s.added) && inPlan(s.planSlideId));
   const locked = planned.length > 0 && planned.every((s) => isLocked(s.planSlideId));
   const btn = 'inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-ink-600 hover:bg-ink-100 disabled:opacity-40 disabled:hover:bg-transparent dark:text-ink-300 dark:hover:bg-ink-800';
   const count = (n: number) => (n && n < slides.length ? ` (${n})` : '');
@@ -52,13 +52,17 @@ export default function MultiBar({ slides, children, reopen }: { slides: Selecte
         <button className={btn} disabled title={single}>
           <Shapes className="h-3 w-3" /> Visuel
         </button>
+        {planned.length > 0 && (
         <button className={btn} disabled title="Une diapositive à la fois">
           <ListTree className="h-3 w-3" /> Vers le plan
         </button>
-        <button className={`${btn} ${locked ? 'text-amber-700 dark:text-amber-400' : ''}`} disabled={busy || !planned.length} onClick={() => planned.forEach((s) => setSlideLock(s.planSlideId!, !locked))} aria-pressed={locked} title={planned.length ? (locked ? 'Retirer leur protection' : "Protéger : ni un nouveau plan ni « Recréer » ne les écraseront") : 'Seulement pour les diapositives du plan'}>
+        )}
+        {planned.length > 0 && (
+        <button className={`${btn} ${locked ? 'text-amber-700 dark:text-amber-400' : ''}`} disabled={busy} onClick={() => planned.forEach((s) => setSlideLock(s.planSlideId!, !locked))} aria-pressed={locked} title={locked ? 'Retirer leur protection' : "Protéger : ni un nouveau plan ni « Recréer » ne les écraseront"}>
           {locked ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />} {locked ? 'Protégées' : 'Protéger'}
           {count(planned.length)}
         </button>
+        )}
         {batch('shorten', <Minimize2 className="h-3 w-3" />, 'Raccourcir', "Raccourcir leurs textes d'environ un tiers", 'Diapositives protégées')}
         {batch('reword', <PenLine className="h-3 w-3" />, 'Reformuler', 'Reformuler leurs textes, plus clairs et plus percutants', 'Diapositives protégées')}
         <button className={btn} disabled={busy} onClick={() => void checkDeck(slides.map((s) => s.id))} title="L'IA regarde l'image de ces diapositives et signale ce qui gêne la lecture ; rien n'est modifié">

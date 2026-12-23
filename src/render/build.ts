@@ -9,6 +9,7 @@ import { writeSlideContent } from './content';
 import { AnySpec, SpecOf } from './specs';
 import { placeChart } from './chart';
 import { chartAsTable, chartBoxes, readableAccent, compose, hasTodo, labelledParas, mix, reserve, Style, takeaway } from './compose';
+import { CARD_LOOKS } from './variety';
 import { fillVisual, loadVisuals, pickVisual, placeVisual, takeawayOf, Visual, visualFits } from './visuals';
 import { addBox, addSlide, fitSize, KEEP_ZONES, mapZones, para, Para, setZone } from './office';
 import { croppedBase64, orientationOf, Photo, searchPhotos, trackUse } from '../images/search';
@@ -138,7 +139,8 @@ export async function renderItem(
   spec: AnySpec | undefined,
   fallbackText?: string,
   buildId?: string,
-  visual?: Visual
+  visual?: Visual,
+  look = 0
 ): Promise<RenderedSlide> {
   let pending: { xml: string } | undefined;
   let chart: { spec: SpecOf<'chart'>; box: Rect; st: Style } | undefined;
@@ -155,7 +157,7 @@ export async function renderItem(
     for (const [key, shape] of zones) if (!filled.has(key) && !KEEP_ZONES.test(key)) shape.delete();
 
     if (item.kind === 'content' && composed) {
-      const st = styleFor(profile, item.accent, deck);
+      const st = { ...styleFor(profile, item.accent, deck), look };
       const m = profile.messageArea;
       if (item.slide.message)
         addBox(slide.shapes, m, [para(item.slide.message)], { font: st.body, size: fitSize([item.slide.message], m.w, m.h - 0.2, 15, 11), bold: true, color: st.text, name: 'inexia-message' });
@@ -169,6 +171,7 @@ export async function renderItem(
         slide.tags.add('INEXIA_VISUAL', visual.id);
       } else if (spec) {
         compose(slide.shapes, profile.contentArea, spec, st);
+        if (spec.pattern === 'cards') slide.tags.add('INEXIA_LOOK', String(look));
         // Graphique natif : posé après coup, comme les visuels
         if (spec.pattern === 'chart') chart = { spec: spec.spec, box: chartBoxes(profile.contentArea, spec.spec).chart, st };
       }
@@ -232,7 +235,8 @@ export async function renderItem(
         const notes = slide.shapes.load('items/name');
         await ctx.sync();
         notes.items.filter((s) => s.name === 'inexia-takeaway').forEach((s) => s.delete());
-        compose(slide.shapes, profile.contentArea, spec, styleFor(profile, accent, deck));
+        compose(slide.shapes, profile.contentArea, spec, { ...styleFor(profile, accent, deck), look });
+        if (spec.pattern === 'cards') slide.tags.add('INEXIA_LOOK', String(look));
       }
       await ctx.sync();
     });
@@ -371,6 +375,9 @@ export async function buildPresentation(opts: {
   // Visuels de la trame : bibliothèque chargée une fois ; les visuels possibles tournent par modèle
   const library = opts.settings.visuals !== false ? await loadVisuals().catch(() => undefined) : undefined;
   const turns = new Map<string, number>();
+  // Premier visuel et premier dessin tirés au sort : deux présentations ne commencent pas pareil
+  const start = Math.floor(Math.random() * 60);
+  let looks = start;
 
   const starter = await emptyStarter();
   const todoTitles = new Set<string>();
@@ -418,12 +425,12 @@ export async function buildPresentation(opts: {
         const chosen = library.find((v) => v.id === item.slide.visual);
         if (chosen && visualFits(chosen, spec, area)) visual = chosen;
         else {
-          const turn = turns.get(spec.pattern) ?? 0;
+          const turn = turns.get(spec.pattern) ?? start;
           visual = pickVisual(library, spec, area, turn);
           if (visual) turns.set(spec.pattern, turn + 1);
         }
       }
-      r = await renderItem(item, deck, profile, spec, fallback, buildId, visual);
+      r = await renderItem(item, deck, profile, spec, fallback, buildId, visual, spec?.pattern === 'cards' && !visual ? looks++ % CARD_LOOKS : 0);
     } catch (e) {
       // Contenu refusé par PowerPoint : diapositive refaite en texte simple, signalée
       if (item.kind !== 'content' || !spec) throw e;

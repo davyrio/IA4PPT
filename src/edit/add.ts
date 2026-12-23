@@ -7,7 +7,8 @@ import { renderItem } from '../render/build';
 import { reserve } from '../render/compose';
 import { contentItem } from '../render/deck';
 import { AnySpec } from '../render/specs';
-import { loadVisuals, pickVisual, takeawayOf } from '../render/visuals';
+import { freshAccent, freshLook, freshVisual, readUses, SlideUse } from '../render/variety';
+import { loadVisuals, takeawayOf, visualsFor } from '../render/visuals';
 import { newId } from '../state/conversation';
 import type { LLMSettings } from '../state/settings';
 import { TemplateProfile } from '../template/profile';
@@ -25,6 +26,7 @@ export interface DeckLine {
   index: number;
   title: string;
   kind?: string;
+  pattern?: PatternId;
   text?: string;
 }
 
@@ -44,13 +46,13 @@ export async function outlineAdditions(opts: { settings: LLMSettings; profile: T
         content: `Tu prépares l'ajout de diapositives dans une présentation In Extenso déjà ouverte, en français. Tu traites seulement la DERNIÈRE demande de l'utilisateur ; ce qui a déjà été ajouté ou créé ne se refait pas.
 slides : exactement les diapositives demandées, une seule s'il n'en demande qu'une, ${MAX_ADDED} au plus. Jamais de couverture, de sommaire, d'intercalaire ni de conclusion qu'il n'a pas demandés.
 title : 2 à 6 mots, sans numéro. message : la phrase à retenir, 20 mots au plus. content : tout ce que la diapositive doit dire (faits, chiffres et noms donnés par l'utilisateur ou lus dans la présentation, recopiés exactement) ; n'invente aucun chiffre.
-pattern : si l'utilisateur en demande un, celui-là ; sinon le plus adapté parmi :
+pattern : si l'utilisateur en demande un, celui-là ; sinon le plus adapté ; à qualité égale, un autre que ceux des diapositives voisines (notés entre accolades) et des autres ajouts, parmi :
 ${patterns.map((p) => `- ${p.id} : ${p.label} — ${p.when}`).join('\n')}
 after : numéro de la diapositive après laquelle insérer. Suis la demande (« après la 3 » : 3 ; « au début » : 1 s'il y a une couverture, sinon 0 ; « à la fin » : ${last}, ou juste avant une diapositive de clôture). Sans indication : ${opts.selected ? `${opts.selected} (la diapositive affichée), sauf si c'est une diapositive de clôture` : last}.`,
       },
       {
         role: 'user',
-        content: `Présentation ouverte :\n${opts.deck.map((d) => `${d.index}. ${d.title || '(sans titre)'}${d.kind ? ` [${d.kind}]` : ''}${d.text ? `\n   ${d.text}` : ''}`).join('\n') || '(vide)'}\n\nConversation :\n${opts.transcript}`,
+        content: `Présentation ouverte :\n${opts.deck.map((d) => `${d.index}. ${d.title || '(sans titre)'}${d.kind ? ` [${d.kind}]` : ''}${d.pattern ? ` {${d.pattern}}` : ''}${d.text ? `\n   ${d.text}` : ''}`).join('\n') || '(vide)'}\n\nConversation :\n${opts.transcript}`,
         attachments: opts.attachments,
       },
     ],
@@ -69,11 +71,12 @@ after : numéro de la diapositive après laquelle insérer. Suis la demande (« 
 export const additionPlan = (title: string, slides: PlanSlide[]): PlanDoc => ({ title, subtitle: '', agenda: false, closing: false, notes: '', revision: 1, createdAt: new Date().toISOString(), sections: [{ id: 's', title: '', divider: false, slides }] });
 
 /** Pose une diapositive rédigée à la position voulue (0 = première). */
-export async function insertAddition(o: { slide: PlanSlide; spec: AnySpec; heading: string; accent: string; footer: string; buildId?: string; at: number; turn: number; profile: TemplateProfile; settings: LLMSettings }): Promise<string> {
-  const { item, deck } = contentItem(o.profile, o.slide, o.heading, o.accent, o.footer, o.turn);
+export async function insertAddition(o: { slide: PlanSlide; spec: AnySpec; heading: string; accent?: string; footer: string; buildId?: string; at: number; turn: number; profile: TemplateProfile; settings: LLMSettings }): Promise<string> {
+  const uses = await readUses().catch(() => [] as SlideUse[]);
+  const { item, deck } = contentItem(o.profile, o.slide, o.heading, o.accent ?? freshAccent(o.profile, uses, o.at), o.footer, o.turn);
   const library = o.settings.visuals !== false ? await loadVisuals().catch(() => undefined) : undefined;
-  const visual = library && pickVisual(library, o.spec, reserve(o.profile.contentArea, takeawayOf(o.spec)), o.turn);
-  const r = await renderItem(item, deck, o.profile, o.spec, undefined, o.buildId, visual);
+  const visual = library && freshVisual(visualsFor(library, o.spec, reserve(o.profile.contentArea, takeawayOf(o.spec))), uses);
+  const r = await renderItem(item, deck, o.profile, o.spec, undefined, o.buildId, visual, freshLook(uses));
   await PowerPoint.run(async (ctx) => {
     ctx.presentation.slides.getItem(r.slideId).moveTo(o.at);
     await ctx.sync();

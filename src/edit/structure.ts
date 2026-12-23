@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { LLMClient } from '../llm/client';
 import type { LLMSettings } from '../state/settings';
 import type { Pattern, PatternId } from '../planner/catalog';
+import { freshPattern } from '../render/variety';
 import { PlanDoc, PlanSection, PlanSlide, planSlideOf, sectionNumbers } from '../planner/plan';
 import { newId } from '../state/conversation';
 
@@ -117,20 +118,27 @@ export async function describeSlide(opts: { settings: LLMSettings; patterns: Pat
 }
 
 /** Mise en forme proposée pour une diapositive ajoutée à la main. */
-export async function proposeLayout(opts: { settings: LLMSettings; patterns: Pattern[]; title: string; texts: string[]; signal?: AbortSignal }): Promise<{ pattern: PatternId; reason: string; title: string }> {
+export async function proposeLayout(opts: { settings: LLMSettings; patterns: Pattern[]; title: string; texts: string[]; slideId?: string; signal?: AbortSignal }): Promise<{ pattern: PatternId; reason: string; title: string }> {
   const ids = opts.patterns.map((p) => p.id) as [PatternId, ...PatternId[]];
-  return new LLMClient(opts.settings).structured(
+  const out = await new LLMClient(opts.settings).structured(
     [
       {
         role: 'system',
-        content: `Tu proposes la mise en forme d'une diapositive In Extenso, en français. Choisis le modèle qui sert le mieux son contenu : des points clés de même nature → cartes ; des dates ou des jalons → frise ; des étapes successives → étapes ; des chiffres marquants → chiffres clés ; des données en lignes et colonnes → tableau, ou comparaison s'il s'agit d'options face à face ; des séries chiffrées → graphique. Modèles possibles :\n${opts.patterns.map((p) => `- ${p.id} : ${p.label} — ${p.when}`).join('\n')}\nreason : une phrase courte qui dit ce que contient la diapositive et pourquoi ce modèle. title : le titre de la diapositive ; s'il n'y en a pas, un titre court tiré du contenu.`,
+        content: `Tu proposes la mise en forme d'une diapositive In Extenso, en français. Choisis le modèle qui sert le mieux son contenu : des points clés de même nature → cartes, ou lignes si chacun se résume à un libellé et son explication, ou colonnes s'ils se regroupent en 2 ou 3 thèmes ; des dates ou des jalons → frise ; des étapes successives → étapes ; des chiffres marquants → chiffres clés ; des données en lignes et colonnes → tableau, ou comparaison s'il s'agit d'options face à face ; des séries chiffrées → graphique. Modèles possibles :\n${opts.patterns.map((p) => `- ${p.id} : ${p.label} — ${p.when}`).join('\n')}\nchoices : 1 à 3 modèles différents qui conviennent vraiment à ce contenu, le meilleur d'abord ; un seul s'il s'impose (dates, données chiffrées, étapes). Pour chacun, reason : une phrase courte qui dit ce que contient la diapositive et pourquoi ce modèle. title : le titre de la diapositive ; s'il n'y en a pas, un titre court tiré du contenu.`,
       },
       { role: 'user', content: `Titre : ${opts.title || '(aucun)'}\nTextes :\n${opts.texts.map((t) => `- ${t}`).join('\n').slice(0, 5000)}` },
     ],
-    z.object({ pattern: z.enum(ids), reason: z.string(), title: z.string() }),
+    z.object({ choices: z.array(z.object({ pattern: z.enum(ids), reason: z.string() })), title: z.string() }),
     'proposition_mise_en_forme',
     { signal: opts.signal }
   );
+  if (!out.choices.length) throw new Error('aucun modèle ne convient à ce contenu');
+  // Plusieurs modèles conviennent : le moins employé dans la présentation
+  const fits = out.choices.map((c) => c.pattern);
+  // La liste à puces ne change rien à l'original : seulement si rien d'autre ne convient
+  const drawn = fits.filter((p) => p !== 'bullets');
+  const pattern = await freshPattern(drawn.length ? drawn : fits, opts.slideId);
+  return { pattern, reason: out.choices.find((c) => c.pattern === pattern)!.reason, title: out.title };
 }
 
 /** Étiquette à poser sur une diapositive pour la rattacher au plan. */

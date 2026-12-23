@@ -634,3 +634,9 @@ Un Skill est une méthode réutilisable (consignes, fichiers attendus, trame cib
 - L'assistant reçoit la liste des diapositives ouvertes et choisit une action (`src/prompts/system.ts`) : plan (présentation complète, plus de 5 diapositives, ou plan demandé), ajout de 1 à 5 diapositives, modification d'une ou plusieurs diapositives sans écrire « @diapo ».
 - **Ajout** (`src/edit/add.ts`) : rédigé et posé après la diapositive affichée ou à l'endroit demandé, sans couverture ni plan, annulable. Si les diapositives viennent d'un plan, il est complété (et non refait) ; l'annulation l'en retire.
 - « Recréer » remplace aussi les diapositives refaites ou ajoutées depuis dans la même série.
+
+## 11. Variété des mises en forme (fait)
+
+- **Hors plan** (`src/render/variety.ts`) : modèle, visuel, dessin et couleur les moins employés dans la présentation ; sous un intercalaire, la couleur de la partie.
+- **Cartes** : quatre dessins (étiquette `INEXIA_LOOK`) quand aucun visuel de la trame ne convient.
+- **Parties** : ordre des couleurs tiré au sort par plan (`PlanDoc.palette`), stable ensuite, sans répétition avant un tour complet. Les anciens plans gardent l'ordre du masque.

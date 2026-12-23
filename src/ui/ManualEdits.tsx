@@ -52,7 +52,7 @@ function Layout({ notice: n }: { notice: LayoutNotice }) {
           </p>
         ))}
         {!clean && !n.fixed && (
-          <button className={`mt-0.5 ${LINK}`} disabled={busy} onClick={() => fixLayout(n.slideId, n.issues)} title="Déplace, redimensionne ou change la taille des éléments ; aucun texte réécrit, rien de supprimé. Annulable.">
+          <button className={`mt-0.5 ${LINK}`} disabled={busy} onClick={() => fixLayout(n.slideId, n.issues)} title="Déplace, redimensionne ou change la taille des éléments ; aucun texte réécrit. Un texte n'est supprimé que si le conseil le demande. Annulable.">
             Corriger
           </button>
         )}

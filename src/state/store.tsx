@@ -246,7 +246,7 @@ export interface SlideTask {
   note?: string;
   undo?: { base64: string; index: number };
   /** Annule une correction de mise en page (les formes reprennent leur place) */
-  revert?: () => Promise<void>;
+  revert?: () => Promise<string>;
   /** Ensemble de modifications à annuler (avec les diapositives mises à jour par ricochet) */
   change?: string;
   /** Début de l'action (compteur de secondes) et dernière étape connue (réflexion, consultation) */
@@ -1153,12 +1153,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           running: false,
           label: r.changed ? (opts.auto ? `Texte qui débordait corrigé, diapositive ${sl.index}` : 'Mise en page corrigée') : 'Aucune correction sûre',
           slideId,
-          note: r.changed ? (r.left.length || opts.auto ? undefined : 'Contrôle après correction : rien à revoir.') : 'Aucun déplacement ne règle ces points sans en gêner un autre : à voir à la main.',
+          note: r.changed ? [r.removed.length ? `Supprimé : ${r.removed.map((t) => `« ${t.slice(0, 60)} »`).join(', ')}.` : '', r.left.length || opts.auto ? '' : 'Contrôle après correction : rien à revoir.'].filter(Boolean).join(' ') || undefined : 'Aucun déplacement ne règle ces points sans en gêner un autre : à voir à la main.',
           revert: r.revert && (async () => {
-            await r.revert!();
-            const back = await checkLayout(slideId, template.profile);
-            layoutSeen.current.set(slideId, { signature: back.signature, known: new Set(back.issues.map(issueKey)) });
-            if (report) patchMessage(opts.messageId!, { check: report });
+            const id = await r.revert!();
+            const back = await checkLayout(id, template.profile);
+            layoutSeen.current.set(id, { signature: back.signature, known: new Set(back.issues.map(issueKey)) });
+            if (report) patchMessage(opts.messageId!, { check: { ...report, issues: report.issues.map((i) => (i.slideId === slideId ? { ...i, slideId: id } : i)) } });
+            return id;
           }),
         };
         if (opts.auto) setClosed({ task });
@@ -1596,9 +1597,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (slideTask?.change && changesRef.current[slideTask.change]) return undoChange(slideTask.change);
     if (slideTask?.revert && !busy) {
       try {
-        await slideTask.revert();
+        const slideId = await slideTask.revert();
         setLayoutNotice(null);
-        setSlideTask({ running: false, label: "Mise en page d'origine rétablie", slideId: slideTask.slideId });
+        setSlideTask({ running: false, label: "Mise en page d'origine rétablie", slideId });
+        refreshSelection();
       } catch (e) {
         setSlideTask({ running: false, label: 'Annulation impossible', error: e instanceof Error ? e.message : String(e) });
       }
@@ -1646,7 +1648,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setBusy(true);
     const id = newId();
     const msg: Message = { id, role: 'assistant', kind: 'check', content: '', createdAt: new Date().toISOString(), status: 'streaming' };
-    setConversation((c) => ({ ...c, updatedAt: msg.createdAt, messages: [...c.messages, msg] }));
+    // La nouvelle vérification remplace la précédente
+    setConversation((c) => ({ ...c, updatedAt: msg.createdAt, messages: [...c.messages.filter((m) => m.kind !== 'check'), msg] }));
     try {
       const check = await checkPresentation(template.profile);
       if (withAi) {

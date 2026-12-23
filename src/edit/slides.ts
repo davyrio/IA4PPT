@@ -238,7 +238,7 @@ export interface ActionResult {
 const sys = (base: string, ctx: ActionContext) => (ctx.tools?.prompt ? `${base}\n\n${ctx.tools.prompt}` : base);
 
 /** Copie d'une diapositive (pour annuler une action). */
-async function snapshot(slideId: string): Promise<string> {
+export async function snapshot(slideId: string): Promise<string> {
   return PowerPoint.run(async (ctx) => {
     const r = ctx.presentation.slides.getItem(slideId).exportAsBase64();
     await ctx.sync();

@@ -30,6 +30,14 @@ export interface Box {
   h: number;
 }
 
+export interface TableShape {
+  /** Taille de texte de chaque cellule ; absente pour une cellule fusionnée */
+  sizes: (number | undefined)[][];
+  /** Hauteur demandée et hauteur réelle (le texte peut l'agrandir) de chaque ligne */
+  rows: { min: number; now: number }[];
+  cols: number[];
+}
+
 /** Forme lue sur la diapositive (points) ; celles des groupes sont mises à plat, dans l'ordre d'empilement. */
 export interface LayoutShape {
   id: string;
@@ -43,6 +51,10 @@ export interface LayoutShape {
   /** Couleur de fond unie ; absente si transparent, image ou dégradé */
   fill?: string;
   outlined: boolean;
+  /** Détail d'un tableau, lu seulement pour le corriger */
+  table?: TableShape;
+  /** Retirée par une correction */
+  gone?: boolean;
   text?: {
     lines: { text: string; size: number }[];
     /** Taille connue pour chaque ligne (sinon elle ne se modifie pas) */
@@ -296,6 +308,31 @@ export const layoutSignature = (shapes: LayoutShape[]): string =>
   JSON.stringify(shapes.filter((s) => !FOOTER.test(s.placeholder ?? '')).map((s) => [s.type, ...Object.values(s.box).map(Math.round), s.fill, s.text?.lines, s.text?.color, s.text?.font, s.text?.vertical]));
 
 const FULL_BLEED = ['cover', 'agenda', 'section', 'subsection', 'closing'];
+
+/** Complète les tableaux d'une diapositive : tailles de texte, lignes et colonnes. */
+export async function readTables(slideId: string, shapes: LayoutShape[]): Promise<LayoutShape[]> {
+  if (!shapes.some((s) => s.type === 'Table')) return shapes;
+  return PowerPoint.run(async (ctx) => {
+    const byId = await shapesById(ctx, slideId);
+    const out = [...shapes];
+    for (const [i, s] of shapes.entries()) {
+      const shape = s.type === 'Table' && byId.get(s.id);
+      if (!shape) continue;
+      const table = shape.getTable().load('rowCount,columnCount');
+      const rows = table.rows.load('items/height,items/currentHeight');
+      const cols = table.columns.load('items/width');
+      await ctx.sync();
+      const cells = rows.items.map((_, r) => cols.items.map((_c, k) => table.getCellOrNullObject(r, k).load('rowIndex')));
+      await ctx.sync();
+      const fonts = cells.map((row) => row.map((c) => (c.isNullObject ? undefined : c.font.load('size'))));
+      await ctx.sync();
+      // Tailles mélangées dans une cellule : le tableau garde les siennes
+      if (fonts.flat().some((f) => f && !f.size)) continue;
+      out[i] = { ...s, table: { sizes: fonts.map((row) => row.map((f) => f?.size ?? undefined)), rows: rows.items.map((r) => ({ min: r.height, now: r.currentHeight })), cols: cols.items.map((c) => c.width) } };
+    }
+    return out;
+  });
+}
 
 /** Diapositive lue pour être mesurée ou corrigée. */
 export interface SlideLayout {

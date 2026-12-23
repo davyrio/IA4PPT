@@ -30,6 +30,8 @@ export async function generatePlan(opts: {
   /** Fichiers joints dans la conversation : transmis au modèle */
   attachments?: Attachment[];
   signal?: AbortSignal;
+  /** Consignes du Skill choisi */
+  skill?: string;
   onSources?: (s: WebSource[]) => void;
   /** Avancement : réflexion du modèle et JSON du plan produit jusqu'ici */
   onProgress?: (p: LLMProgress) => void;
@@ -41,7 +43,7 @@ export async function generatePlan(opts: {
   const locked = lockedSlides(keep).map(({ id, title, message, pattern, content }) => ({ id, title, message, pattern, content }));
   const draft = await client.structured(
     [
-      { role: 'system', content: planSystemPrompt(patterns, charter) },
+      { role: 'system', content: planSystemPrompt(patterns, charter) + (opts.skill ?? '') },
       {
         role: 'user',
         content: planUserPrompt(transcriptOf(opts.messages), opts.current ? JSON.stringify(toDraft(opts.current)) : undefined, !!opts.attachments?.length, opts.settings.webSearch, locked.length ? JSON.stringify(locked) : undefined),

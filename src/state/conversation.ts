@@ -73,6 +73,8 @@ export interface Conversation {
   createdAt: string;
   updatedAt: string;
   messages: Message[];
+  /** Skill choisi pour cette conversation (`code` : brouillon à l'essai) */
+  skill?: { id: string; name: string; code?: string };
   /** Ordre des diapositives au dernier passage, pour reporter ajouts, déplacements et suppressions */
   structure?: string[];
   /** Coût estimé des appels au modèle pour cette conversation (dollars) */

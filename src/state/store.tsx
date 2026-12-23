@@ -38,6 +38,9 @@ import { hasMaster, installCharter, removeStarter } from '../office/charter';
 import { draftSource, outlineSources, planOf, readSource, rewriteSource, Rewritten, Source } from '../edit/convert';
 import type { AnySpec } from '../render/specs';
 import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
+import { fetchSkill, fetchSkills } from '../skills/client';
+import { skillChatPrompt, skillPlanPrompt, skillWritePrompt } from '../skills/prompt';
+import type { SkillDef, SkillSummary } from '../skills/types';
 import { connectorToolkit, toolDataOf, ToolUse } from '../connectors/tools';
 
 /** Identifiants des diapositives, dans l'ordre de la présentation. */
@@ -143,6 +146,12 @@ interface Store {
   setView: (v: View) => void;
   settings: LLMSettings;
   configured: boolean;
+  /** Skills publiés (null : serveur injoignable ; undefined : en lecture) */
+  skills: SkillSummary[] | null | undefined;
+  refreshSkills: () => Promise<void>;
+  /** Skill de la conversation ; `error` : il n'est plus proposé, ou serveur injoignable */
+  skill: { ref: NonNullable<Conversation['skill']>; def?: SkillDef; error?: string } | null;
+  pickSkill: (s: Pick<SkillSummary, 'id' | 'name' | 'code' | 'enabled'> | null) => void;
   updateSettings: (s: LLMSettings) => void;
   conversation: Conversation;
   busy: boolean;
@@ -354,6 +363,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [budget, setBudget] = useState<Budget | null | undefined>(undefined);
   const [serverConfig, setServerConfig] = useState<ServerConfig | null | undefined>(undefined);
   const [library, setLibrary] = useState<LibrarySummary | null | undefined>(undefined);
+  const conversationRef = useRef(conversation);
+  conversationRef.current = conversation;
+  const [skills, setSkills] = useState<SkillSummary[] | null | undefined>(undefined);
+  const refreshSkills = useCallback(() => fetchSkills().then(setSkills, () => setSkills(null)), []);
+  // Skill de la conversation : relu quand il change et avant chaque réponse (l'administrateur a pu le modifier)
+  const skillRef = conversation.skill;
+  const [skillDef, setSkillDef] = useState<{ id: string; def?: SkillDef; error?: string } | null>(null);
+  const activeSkill = useRef<SkillDef | undefined>();
+  const loadSkill = useCallback(async (ref: Conversation['skill']): Promise<SkillDef | undefined> => {
+    if (!ref) {
+      activeSkill.current = undefined;
+      setSkillDef(null);
+      return undefined;
+    }
+    if (activeSkill.current?.id !== ref.id) activeSkill.current = undefined;
+    try {
+      const def = await fetchSkill(ref.id, ref.code);
+      activeSkill.current = def;
+      setSkillDef({ id: ref.id, def });
+    } catch (e) {
+      // Serveur momentanément injoignable : la version déjà lue reste utilisée
+      setSkillDef({ id: ref.id, def: activeSkill.current, error: e instanceof Error ? e.message : String(e) });
+    }
+    return activeSkill.current;
+  }, []);
+  useEffect(() => {
+    void loadSkill(skillRef);
+  }, [skillRef?.id, skillRef?.code, loadSkill]); // eslint-disable-line react-hooks/exhaustive-deps
+  const skill = useMemo<Store['skill']>(() => (skillRef ? { ref: skillRef, def: skillDef?.id === skillRef.id ? skillDef.def : undefined, error: skillDef?.id === skillRef.id ? skillDef.error : undefined } : null), [skillRef, skillDef]);
+  const pickSkill = useCallback<Store['pickSkill']>((s) => setConversation((c) => ({ ...c, updatedAt: new Date().toISOString(), skill: s ? { id: s.id, name: s.name, ...(s.enabled ? {} : { code: s.code }) } : undefined })), []);
+  /** Demande de l'utilisateur donnée au rédacteur, précédée de la méthode du Skill. */
+  const briefOf = useCallback((messages: Message[], max: number) => (activeSkill.current ? skillWritePrompt(activeSkill.current) : '') + transcriptOf(messages).slice(-max), []);
   const [userModels, setUserModels] = useState<LLMModel[] | null>(null);
 
   // Configuration du serveur (modèles autorisés) : au démarrage puis toutes les 5 minutes
@@ -361,11 +402,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const load = () => {
       fetchServerConfig().then(setServerConfig);
       fetchLibrary().then(setLibrary);
+      void refreshSkills();
     };
     load();
     const every = window.setInterval(load, 5 * 60000);
     return () => window.clearInterval(every);
-  }, []);
+  }, [refreshSkills]);
   // Modèles de la clé de l'utilisateur
   useEffect(() => {
     if (!isConfigured(settings)) return setUserModels(null);
@@ -491,6 +533,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           messages: history,
           current: history.find((m) => m.id === currentId)?.plan,
           discarded,
+          skill: activeSkill.current && skillPlanPrompt(activeSkill.current),
           attachments: conversationAttachments(history),
           signal: controller.signal,
           onSources: (sources) => patchMessage(card.id, { sources }),
@@ -582,7 +625,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       let open: OpenDeck | undefined;
       if (template.status === 'ready' && template.source === 'document') open = await Promise.all([slideTitles(), readSelectedSlide().catch(() => undefined)]).then(([slides, sel]) => ({ slides, selected: sel?.index })).catch(() => ({ slides: [] }));
 
-      const system = systemPrompt(template, open) + (kit?.prompt ? `\n\n${kit.prompt}` : '');
+      const method = await loadSkill(conversationRef.current.skill);
+      const offline = (method?.connectors ?? []).filter((id) => !active.some((c) => c.id === id && c.connected)).map((id) => fresh.find((c) => c.id === id)?.name ?? id);
+      const system = systemPrompt(template, open) + (method ? `\n\n${skillChatPrompt(method, conversationAttachments(history).map((a) => a.name), offline)}` : '') + (kit?.prompt ? `\n\n${kit.prompt}` : '');
       const messages: ChatMessage[] = [{ role: 'system', content: system }, ...toChatMessages(history)];
 
       let full = '';
@@ -636,7 +681,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (action?.type === 'plan') await runPlan([...history, { ...answer, content: readAnswer(full).text, status: 'done' }]);
       else if (action && open) setPendingAction(action);
     },
-    [settings, template, runPlan, connectors, markLoggedOut]
+    [settings, template, runPlan, connectors, markLoggedOut, loadSkill]
   );
 
   const regeneratePlan = useCallback(async () => {
@@ -721,7 +766,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           plan,
           profile: template.profile,
           settings,
-          brief: transcriptOf(conversation.messages).slice(-6000),
+          brief: briefOf(conversation.messages, 6000),
           attachments: conversationAttachments(conversation.messages),
           signal: controller.signal,
           replace,
@@ -758,7 +803,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setBusy(false);
       }
     },
-    [conversation.messages, busy, buildBlocker, template, settings]
+    [conversation.messages, busy, buildBlocker, template, settings, briefOf]
   );
 
   useEffect(() => {
@@ -770,7 +815,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const send = useCallback(
     async (text: string, attachments?: Attachment[]) => {
       const files = attachments?.length ? attachments : undefined;
-      const content = text.trim() || (files ? 'Voici les fichiers joints.' : '');
+      const content = text.trim() || (files ? 'Voici les fichiers joints.' : conversationRef.current.skill && !conversationRef.current.messages.some((m) => m.role === 'user') ? `Applique le Skill « ${conversationRef.current.skill.name} ».` : '');
       if (!content || busy) return;
       // « @diapo5 … » : modification de cette diapositive, sans repasser par le plan
       const mention = slideMention(content);
@@ -902,7 +947,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           settings,
           profile: template.profile,
           plan: host?.plan,
-          brief: transcriptOf(conversation.messages).slice(-12000),
+          brief: briefOf(conversation.messages, 12000),
           attachments: conversationAttachments(conversation.messages),
           signal: controller.signal,
           tools,
@@ -929,7 +974,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       return ok;
     },
-    [current, busy, template, configured, conversation.messages, settings, refreshSelection, slideTools, putChange, addEntry]
+    [current, busy, template, configured, conversation.messages, settings, refreshSelection, slideTools, putChange, addEntry, briefOf]
   );
 
   // Modification d'une diapositive demandée dans la conversation (« @diapo5 … »)
@@ -984,7 +1029,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               settings,
               profile: profile,
               plan,
-              brief: transcriptOf(conversation.messages).slice(-12000),
+              brief: briefOf(conversation.messages, 12000),
               attachments: conversationAttachments(conversation.messages),
               signal: controller.signal,
               tools,
@@ -1014,7 +1059,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         refreshSelection();
       }
     },
-    [profile, settings, conversation.messages, slideTools, refreshSelection, addEntry, putChange]
+    [profile, settings, conversation.messages, slideTools, refreshSelection, addEntry, putChange, briefOf]
   );
 
   const editSlideFromChat = useCallback(
@@ -1053,8 +1098,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // Retouches faites à la main : repérées par l'empreinte des diapositives InexIA
   const busyRef = useRef(busy);
   busyRef.current = busy;
-  const conversationRef = useRef(conversation);
-  conversationRef.current = conversation;
   const [manualEdits, setManualEdits] = useState<ManualEdit[]>([]);
   const dropManual = useCallback((slideId: string) => setManualEdits((list) => list.filter((x) => x.slideId !== slideId)), []);
 
@@ -1680,7 +1723,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const o = await outlineAdditions({
         settings,
         profile,
-        transcript: transcriptOf(history),
+        transcript: briefOf(history, 60000),
         deck: slides.map((s, i) => ({ index: s.index, title: titles[i]?.title ?? s.title, kind: KIND[s.kind ?? structuralRole(s, profile) ?? ''], pattern: s.pattern, text: (texts[i] ?? []).join(' ; ').replace(/\s+/g, ' ').slice(0, 500) })),
         selected: sel?.index,
         attachments,
@@ -1703,7 +1746,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const n = o.slides.length;
       say(n > 1 ? `Rédaction de ${n} diapositives…` : `Rédaction de « ${o.slides[0].title} »…`);
       const tools = await slideTools(uses, signal, (u) => say(`${u.connectorName} : ${u.title}…`));
-      const drafts = o.slides.map((slide) => writeSlideContent({ settings, area: profile.contentArea, plan: context, slide, brief: transcriptOf(history).slice(-12000), attachments, signal, tools, onProgress: think }).then((spec) => ({ spec }), (error) => ({ error })));
+      const drafts = o.slides.map((slide) => writeSlideContent({ settings, area: profile.contentArea, plan: context, slide, brief: briefOf(history, 12000), attachments, signal, tools, onProgress: think }).then((spec) => ({ spec }), (error) => ({ error })));
       putChange(change, () => ({ id: change, hostId: host?.id, planBefore: host?.plan, entries: [] }));
       let plan = host?.plan;
       let around = slides.slice(0, o.after);
@@ -1765,7 +1808,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (first) await goToSlide(first.slideId).catch(() => false);
       refreshSelection();
     }
-  }, [busy, configured, profile, inDocument, conversation.messages, settings, slideTools, putChange, addEntry, refreshSelection]);
+  }, [busy, configured, profile, inDocument, conversation.messages, settings, slideTools, putChange, addEntry, refreshSelection, briefOf]);
 
   useEffect(() => {
     if (!pendingAction || busy) return;
@@ -1906,7 +1949,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             try {
               const action: SlideAction = type === 'instruct' ? { type, text: text ?? '' } : { type };
               const tools = type === 'instruct' || type === 'regenerate' ? await slideTools([], controller.signal) : undefined;
-              await finish(s, await runSlideAction(s, action, { settings, profile, plan, brief: transcriptOf(messages).slice(-12000), attachments: conversationAttachments(messages), signal: controller.signal, tools }));
+              await finish(s, await runSlideAction(s, action, { settings, profile, plan, brief: briefOf(messages, 12000), attachments: conversationAttachments(messages), signal: controller.signal, tools }));
               done++;
             } catch (e) {
               if (!controller.signal.aborted) failed(s.index, e);
@@ -1932,7 +1975,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       return done > 0;
     },
-    [busy, configured, profile, conversation.messages, settings, putChange, addEntry, rewriteAll, ensureCharter, slideTools, refreshSelection]
+    [busy, configured, profile, conversation.messages, settings, putChange, addEntry, rewriteAll, ensureCharter, slideTools, refreshSelection, briefOf]
   );
 
   // Demande sur plusieurs diapositives dans la conversation (« @diapo2,4-6 … »)
@@ -2242,8 +2285,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
+    () => ({ view, setView, settings, configured, skills, refreshSkills, skill, pickSkill, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
+    [view, settings, configured, skills, refreshSkills, skill, pickSkill, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

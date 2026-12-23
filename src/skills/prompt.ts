@@ -1,0 +1,62 @@
+import { matchInputs } from './client';
+import type { SkillDef } from './types';
+
+/** Consignes d'un Skill données au modèle, selon l'étape. */
+
+const FRAME = `Un Skill est une méthode préparée par un administrateur d'In Extenso. Suis ses consignes et ses règles de fond : elles priment sur tes habitudes (structure, vocabulaire, ton, contrôles).
+Il a pu être écrit pour un autre assistant. Tu n'exécutes pas de script et tu n'écris pas de fichier : ce que le Skill confie à un script ou à un « agent PPT » est fait par l'application (calculs, charte, mise en page). Ne parle pas de ces scripts à l'utilisateur.
+Le Skill ne change ni le format de réponse demandé, ni les marqueurs, ni la règle de ne jamais inventer un chiffre.`;
+
+const CHAT_REFS = 40_000;
+const WRITE_REFS = 14_000;
+
+const refs = (s: SkillDef, max: number) => {
+  let left = max;
+  const out: string[] = [];
+  for (const r of s.references) {
+    if (left < 300) break;
+    const t = r.text.slice(0, left);
+    left -= t.length;
+    out.push(`### ${r.name}\n${t}${t.length < r.text.length ? '\n…(suite non reprise)' : ''}`);
+  }
+  return out.length ? `\n\nAnnexes du Skill :\n${out.join('\n\n')}` : '';
+};
+
+const block = (s: SkillDef, max: number) => `<skill nom="${s.name.replace(/"/g, "'")}">\n${s.description ? `${s.description}\n\n` : ''}${s.instructions}${refs(s, max)}\n</skill>`;
+
+/** Ce que l'utilisateur doit fournir, avec ce qui est déjà joint. */
+function inputsText(s: SkillDef, files: string[], offline: string[]): string {
+  const lines = matchInputs(s.inputs, files).map(({ input, file }) => `- ${input.label}${input.hint ? ` (${input.hint})` : ''} — ${input.kind === 'text' ? 'information à demander si elle manque dans la conversation' : file ? `fichier joint : ${file}` : 'fichier NON joint'}${input.required ? '' : ', facultatif'}`);
+  if (offline.length) lines.push(`- Connecteur ${offline.join(', ')} : utile à ce Skill mais non utilisable (utilisateur non connecté, ou connecteur désactivé dans le menu « + »).`);
+  return lines.length ? `\n\nDonnées attendues :\n${lines.join('\n')}` : '';
+}
+
+export function skillChatPrompt(s: SkillDef, files: string[], offline: string[] = []): string {
+  return `## Skill choisi par l'utilisateur
+${FRAME}
+
+${block(s, CHAT_REFS)}${inputsText(s, files, offline)}
+
+Déroulé avec un Skill :
+- Si des données obligatoires manquent, demande-les toutes en un seul message court, et attends. Si l'utilisateur préfère avancer sans, continue : ce qui manque sera marqué « à compléter ».
+- Dès que tu as l'essentiel (données collectées avec les outils si le Skill le demande), déclenche le plan, sans demander d'autre confirmation.
+- Signale en une ou deux phrases les contrôles en écart et ce que tu n'as pas pu obtenir.`;
+}
+
+export const skillPlanPrompt = (s: SkillDef) => `
+
+Skill à appliquer.
+${FRAME}
+
+${block(s, CHAT_REFS)}
+
+Le plan suit ce Skill : ses diapositives, leur ordre, leurs conditions et ses commentaires types passent avant les règles générales ci-dessus (volume, variété des modèles, structure en pyramide). Ce qui est omis faute de données est signalé dans « notes ».`;
+
+/** Pour la rédaction d'une diapositive : les règles de fond, sans la collecte. */
+export const skillWritePrompt = (s: SkillDef) => `Méthode à suivre (Skill « ${s.name} »).
+${FRAME}
+
+${block(s, WRITE_REFS)}
+
+Fin de la méthode. Échanges avec l'utilisateur :
+`;

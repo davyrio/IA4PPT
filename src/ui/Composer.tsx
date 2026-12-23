@@ -1,12 +1,15 @@
 import ModelPicker from './ModelPicker';
 import UsageLine from './UsageLine';
 import { ClipboardEvent, DragEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronRight, Globe, Paperclip, Plug, Plus, Square, Zap, Wand2 } from 'lucide-react';
+import { ArrowUp, BookOpenCheck, Check, ChevronRight, Globe, Paperclip, Plug, Plus, Square, Zap, Wand2 } from 'lucide-react';
 import { useStore } from '../state/store';
 import { ACCEPT, Attachment, MAX_TOTAL_BYTES, readAttachment } from '../llm/attachments';
 import ConnectorsMenu from './ConnectorsMenu';
 import AttachmentChip from './AttachmentChip';
 import { slideTitles } from '../edit/slides';
+import { SkillChip, SkillList } from './SkillPicker';
+import { useSkillSearch } from './useSkillSearch';
+import type { SkillSummary } from '../skills/types';
 
 interface Pending {
   key: string;
@@ -16,10 +19,10 @@ interface Pending {
 }
 
 export default function Composer({ draft, onDraftConsumed }: { draft?: string; onDraftConsumed?: () => void }) {
-  const { send, stop, busy, settings, updateSettings, template, modelBlocker, connectors, requestAutoApply } = useStore();
+  const { send, stop, busy, settings, updateSettings, template, modelBlocker, connectors, requestAutoApply, skill, skills, pickSkill, conversation } = useStore();
   const [text, setText] = useState('');
   const [files, setFiles] = useState<Pending[]>([]);
-  const [menu, setMenu] = useState<null | 'main' | 'connectors'>(null);
+  const [menu, setMenu] = useState<null | 'main' | 'connectors' | 'skills'>(null);
   const [dragging, setDragging] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -41,6 +44,25 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
       ref.current?.focus();
       ref.current?.setSelectionRange(t.length, t.length);
     });
+  };
+
+  // « / » en début de saisie : liste des Skills, filtrée au fil de la frappe
+  const [slashClosed, setSlashClosed] = useState(false);
+  const slash = !slashClosed && /^\/[^\n]{0,60}$/.test(text) ? text.slice(1) : null;
+  const slashSearch = useSkillSearch(slash);
+  const [skillQuery, setSkillQuery] = useState('');
+  const menuSearch = useSkillSearch(menu === 'skills' ? skillQuery : null);
+  const [at, setAt] = useState(0);
+  useEffect(() => setAt(0), [slash]);
+  useEffect(() => {
+    if (!text.startsWith('/')) setSlashClosed(false);
+  }, [text]);
+  const choose = (s: SkillSummary) => {
+    pickSkill(s);
+    if (slash !== null) setText('');
+    setMenu(null);
+    setSkillQuery('');
+    requestAnimationFrame(() => ref.current?.focus());
   };
 
   // « Modifier… » dans la barre de diapositive : la mention est posée dans la zone de saisie
@@ -109,7 +131,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
 
   const reading = files.some((f) => !f.attachment && !f.error);
   const ready = files.filter((f) => f.attachment).map((f) => f.attachment!);
-  const canSend = !busy && !reading && !modelBlocker && (text.trim() || ready.length > 0);
+  const canSend = !busy && !reading && !modelBlocker && (text.trim() || ready.length > 0 || (!!skill?.def && !conversation.messages.some((m) => m.role === 'user')));
 
   const submit = () => {
     if (!canSend) return;
@@ -120,6 +142,23 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slash !== null) {
+      const n = slashSearch.list.length;
+      if (e.key === 'Escape') {
+        setSlashClosed(true);
+        return;
+      }
+      if (n && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        setAt((i) => (i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n);
+        return;
+      }
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+        e.preventDefault();
+        if (n) choose(slashSearch.list[Math.min(at, n - 1)]);
+        return;
+      }
+    }
     if (mentionOpen && e.key === 'Escape') {
       setText((t) => t.replace(/@\w*$/, ''));
       return;
@@ -177,6 +216,13 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
             ))}
           </div>
         )}
+        {slash !== null && (
+          <div className="absolute bottom-full left-0 z-20 mb-1 max-h-72 w-full overflow-y-auto rounded-xl border border-ink-200 bg-white p-1 shadow-lg dark:border-ink-700 dark:bg-ink-900">
+            <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-ink-400">Skills</p>
+            <SkillList {...slashSearch} active={at} onPick={choose} />
+          </div>
+        )}
+        <SkillChip files={files.map((f) => f.name)} onAttach={() => fileInput.current?.click()} />
         {files.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-2.5 pt-2.5">
             {files.map((f) => (
@@ -191,7 +237,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
           onKeyDown={onKey}
           onPaste={onPaste}
           rows={1}
-          placeholder={dragging ? 'Déposez vos fichiers ici' : inDocument ? 'Décrivez la présentation à créer… (@ pour modifier une diapositive)' : 'Décrivez la présentation à créer…'}
+          placeholder={dragging ? 'Déposez vos fichiers ici' : inDocument ? 'Décrivez la présentation à créer… (@ pour une diapositive, / pour un Skill)' : 'Décrivez la présentation à créer… (/ pour un Skill)'}
           className="block w-full resize-none bg-transparent px-3.5 pt-3 text-sm leading-relaxed text-ink-900 placeholder:text-ink-400 focus:outline-none dark:text-ink-100"
         />
         <div className="flex flex-wrap items-center gap-1 px-2 pb-2 pt-1">
@@ -210,6 +256,13 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
                         setMenu(null);
                         fileInput.current?.click();
                       }}
+                    />
+                    <MenuItem
+                      icon={BookOpenCheck}
+                      label="Skills"
+                      hint={skill ? skill.ref.name : skills === null ? 'Serveur InexIA injoignable' : skills?.length ? `${skills.length} méthode${skills.length > 1 ? 's' : ''} prête${skills.length > 1 ? 's' : ''} à l'emploi` : 'Méthodes prêtes à l\'emploi'}
+                      chevron
+                      onClick={() => setMenu('skills')}
                     />
                     <MenuItem icon={Globe} label="Recherche web" checked={settings.webSearch} onClick={() => toggle('webSearch')} />
                     <MenuItem icon={Zap} label="Créer directement" hint="Diapositives créées sans attendre la validation du plan" checked={settings.directBuild} onClick={() => toggle('directBuild')} />
@@ -237,7 +290,16 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
                     <button className="mb-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800" onClick={() => setMenu('main')}>
                       ‹ Retour
                     </button>
-                    <ConnectorsMenu />
+                    {menu === 'connectors' ? (
+                      <ConnectorsMenu />
+                    ) : (
+                      <>
+                        <input className="field mb-1 py-1 text-[12.5px]" placeholder="Rechercher un Skill" aria-label="Rechercher un Skill" value={skillQuery} onChange={(e) => setSkillQuery(e.target.value)} autoFocus />
+                        <div className="max-h-64 overflow-y-auto">
+                          <SkillList {...menuSearch} onPick={choose} />
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
               </div>

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { activeVisuals, addVisual, deleteVisual, restoreVisual, librarySummary, readCatalog, thumbFile, visualIds, writeCatalog } from './library.ts';
 import type { StoredVisual } from './library.ts';
 import { createImport, importSource, listImports, readImport, removeImport, slidePreview } from './imports.ts';
+import { charterFile, charterInfo, setCharter } from './charter.ts';
 import { analyseSlide } from './analyse.ts';
 import type { Catalog, CatalogPattern } from './library.ts';
 import { DATA_DIR, readConnectors } from './store.ts';
@@ -22,6 +23,7 @@ import { connectedCounts, getToken, SID } from './vault.ts';
  *   GET  /api/library                bibliothèque active (modèles de diapositive, visuels sans formes)
  *   GET  /api/library/visuals        visuels actifs avec leurs formes (rendu)
  *   GET  /api/library/thumbs/<id>.png  vignette d'un visuel
+ *   GET  /api/library/charter.pptx   masque In Extenso (une diapositive vide), pour les documents d'un autre masque
  * Admin (jeton « Bearer » obtenu par /api/admin/login) :
  *   POST /api/admin/login            { user, password } → { token }
  *   GET  /api/admin/litellm          adresse du proxy, clé de l'application renseignée ou non
@@ -238,6 +240,14 @@ async function route(req: Req, res: ServerResponse, url: URL) {
 
   if (p === '/api/library' && m === 'GET') return json(res, 200, librarySummary());
   if (p === '/api/library/visuals' && m === 'GET') return json(res, 200, { visuals: activeVisuals() });
+  if (p === '/api/library/charter.pptx' && m === 'GET') {
+    const data = await charterFile();
+    if (!data) return json(res, 404, { error: 'Aucun masque In Extenso sur le serveur : importez un PPTX de la trame dans l\'administration.' });
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.end(data);
+  }
   const thumb = /^\/api\/library\/thumbs\/([\w-]+)\.png$/.exec(p);
   if (thumb && m === 'GET') {
     const f = thumbFile(thumb[1]);
@@ -420,6 +430,19 @@ async function route(req: Req, res: ServerResponse, url: URL) {
       const name = decodeURIComponent(String(req.headers['x-file-name'] ?? 'import.pptx'));
       const data = await readRaw(req, 150 * 1024 * 1024);
       return json(res, 200, createImport(name, data));
+    }
+    // Masque ajouté aux documents d'un autre masque : tiré d'un import au choix
+    if (p === '/api/admin/charter' && m === 'GET') {
+      await charterFile();
+      return json(res, 200, { charter: charterInfo() });
+    }
+    if (p === '/api/admin/charter' && m === 'PUT') {
+      const { id } = await readBody<{ id?: string }>(req);
+      try {
+        return json(res, 200, { charter: await setCharter(String(id ?? '')) });
+      } catch (e) {
+        return json(res, 400, { error: e instanceof Error ? e.message : String(e) });
+      }
     }
     const imp = /^\/api\/admin\/imports\/([a-f0-9]{12})(?:\/(source\.pptx|slides\/(\d+)\.png))?$/.exec(p);
     if (imp) {

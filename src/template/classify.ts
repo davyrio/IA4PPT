@@ -9,6 +9,7 @@
 import { EMU_PER_CM, OoxmlLayout, OoxmlMaster, OoxmlPackage } from './ooxml';
 import {
   contrast,
+  isBrandTheme,
   Decoration,
   LayoutInfo,
   luminance,
@@ -372,9 +373,10 @@ function buildWarnings(p: TemplateProfile): Warning[] {
 
 // ---------- assemblage ----------
 
-/** Choisit le masque principal : celui qui a le plus de dispositions. */
+/** Choisit le masque principal : celui d'In Extenso s'il est là, sinon celui qui a le plus de dispositions. */
 export function mainMaster(pkg: OoxmlPackage): OoxmlMaster {
-  return [...pkg.masters].sort((a, b) => b.layouts.length - a.layouts.length || a.index - b.index)[0];
+  const brand = (m: OoxmlMaster) => Number(isBrandTheme(Object.values(m.theme?.colors ?? {})));
+  return [...pkg.masters].sort((a, b) => brand(b) - brand(a) || b.layouts.length - a.layouts.length || a.index - b.index)[0];
 }
 
 export interface BuildOptions {

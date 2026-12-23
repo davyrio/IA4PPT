@@ -1,6 +1,6 @@
 import { readOpenDocument } from './file';
 import { readPackage } from '../template/ooxml';
-import { buildProfile, finalize } from '../template/classify';
+import { buildProfile, finalize, mainMaster } from '../template/classify';
 import { getCachedProfile, saveProfile } from '../template/cache';
 import { REVIEW_VERSION } from '../template/review';
 import { TemplateProfile } from '../template/profile';
@@ -107,7 +107,7 @@ async function quickSignature(): Promise<string> {
   return [...new Uint8Array(hash)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-const SIGNATURE = 'inexia.charter.sig.';
+const SIGNATURE = 'inexia.charter.sig2.';
 const knownFingerprint = (sig: string) => {
   try {
     return localStorage.getItem(SIGNATURE + sig) ?? undefined;
@@ -147,7 +147,9 @@ export async function loadTemplate({ reanalyse = false } = {}): Promise<Template
     const read = await readBytes();
     if ('reason' in read) return { status: 'unavailable', reason: read.reason };
     const pkg = await readPackage(read.bytes);
-    const cached = getCachedProfile(pkg.fingerprint);
+    // Profil retenu pour un autre masque du même fichier (ancienne règle de choix) : refait
+    const stored = getCachedProfile(pkg.fingerprint);
+    const cached = stored?.master.index === mainMaster(pkg)?.index ? stored : undefined;
     // Profil en cache : on recalcule quand même zones, cadre et alertes (règles à jour, coût nul)
     let profile = cached && !reanalyse ? finalize(withCurrentReview(cached)) : buildProfile(pkg, { overrides: cached?.overrides });
     if (!cached || reanalyse) saveProfile(profile);

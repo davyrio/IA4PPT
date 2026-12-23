@@ -204,3 +204,10 @@ export function zoneLabel(key: string): string {
   };
   return (labels[base] ?? key) + n;
 }
+
+/** Couleurs du thème In Extenso : le masque est reconnu à elles, son nom varie d'un fichier à l'autre. */
+const BRAND = ['EF483E', 'F58220', 'FFCB05', '8981B5', 'E33E80', '00AADB', '6BB989'];
+export const isBrandTheme = (colors: string[]) => {
+  const theme = new Set(colors.map((c) => c.replace('#', '').toUpperCase()));
+  return BRAND.filter((c) => theme.has(c)).length >= 4;
+};

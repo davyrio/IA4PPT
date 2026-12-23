@@ -13,6 +13,7 @@ import { ActionContext, ActionResult, moveInPlace, readSlide, runSlideAction, Se
 import { DocSlide, SlideTagging } from './structure';
 import { checkPresentation, fixFonts } from './check';
 import { readExtras, SlideExtras, writeNotes } from './notes';
+import { adoptMaster } from '../office/charter';
 import { convertible, structuralRole } from './scan';
 
 /**
@@ -266,11 +267,17 @@ export async function rewriteSource(s: Source, o: Outline, spec: AnySpec | undef
       if (r) return { result: { ...r, undo: r.undo && { ...r.undo, source: s.foreign || undefined } }, kept: `${s.kept}, seulement mise à la charte`, dropped: [] };
     }
     const before = await undo();
+    let slideId = s.sel.id;
+    // Autre masque : objets gardés, sur le masque et avec les couleurs de la charte
+    if (s.foreign && profile.master.id) {
+      slideId = await adoptMaster(s.sel.id, profile.master.id);
+      await moveInPlace(slideId, s.sel.id);
+    }
     const report = await checkPresentation(profile, { layout: false });
-    const fonts = report.issues.filter((i) => i.slideId === s.sel.id && i.kind === 'font');
-    if (!fonts.length) return { kept: s.kept, dropped: [] };
-    await fixFonts({ ...report, issues: fonts });
-    return { result: { slideId: s.sel.id, undo: before }, kept: `${s.kept} (polices de la charte appliquées)`, dropped: [] };
+    const fonts = report.issues.filter((i) => i.slideId === slideId && i.kind === 'font');
+    if (fonts.length) await fixFonts({ ...report, issues: fonts });
+    if (!fonts.length && slideId === s.sel.id) return { kept: s.kept, dropped: [] };
+    return { result: { slideId, undo: before }, kept: `${s.kept} (${slideId === s.sel.id ? 'polices de la charte appliquées' : 'masque et couleurs de la charte appliqués'})`, dropped: [] };
   }
 
   let result: ActionResult;

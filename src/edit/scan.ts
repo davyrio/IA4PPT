@@ -1,4 +1,4 @@
-import { TemplateProfile } from '../template/profile';
+import { isBrandTheme, TemplateProfile } from '../template/profile';
 import { checkPresentation } from './check';
 import { DocSlide, readStructure } from './structure';
 
@@ -20,12 +20,7 @@ export interface DeckScan {
   charter: boolean;
 }
 
-/** Couleurs du thème In Extenso : le masque est reconnu à elles, son nom varie d'un fichier à l'autre. */
-const BRAND = ['#EF483E', '#F58220', '#FFCB05', '#8981B5', '#E33E80', '#00AADB', '#6BB989'];
-export const usesCharter = (p: TemplateProfile) => {
-  const theme = new Set(Object.values(p.palette.theme).map((c) => c.toUpperCase()));
-  return BRAND.filter((c) => theme.has(c)).length >= 4;
-};
+export const usesCharter = (p: TemplateProfile) => isBrandTheme(Object.values(p.palette.theme));
 
 const STRUCTURAL = ['cover', 'agenda', 'section', 'subsection', 'closing'];
 
@@ -70,8 +65,8 @@ export function greeting(s: DeckScan): { text: string; offer: boolean } | undefi
   const head = `Bonjour, je vois que vous avez ouvert ${s.name ? `« ${s.name} »` : 'une présentation'} (${n(s.slides, 'diapositive')}).`;
   if (!s.charter)
     return {
-      text: `${head} Elle n'utilise pas le masque In Extenso : je ne peux pas la mettre à la charte sur place. Créez une présentation à partir du modèle In Extenso, copiez-y ces diapositives, puis ouvrez-moi dans ce nouveau document : je m'occuperai de la suite.`,
-      offer: false,
+      text: `${head}\n\nElle n'utilise pas le masque In Extenso.\n\nSouhaitez-vous que je la mette à la charte ? J'ajoute le masque In Extenso à ce document, je prépare le plan, puis je reprends chaque diapositive, sans rien perdre. Tout reste annulable tant que ce volet est ouvert.`,
+      offer: true,
     };
   if (!s.todo) {
     if (s.made && !s.off) return { text: `${head} Tout est à la charte. Que souhaitez-vous faire ?`, offer: false };

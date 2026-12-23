@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Check, FileUp, Loader2, Sparkles, Trash2, Wand2, X } from 'lucide-react';
-import { addLibraryVisual, AdminError, AdminLibrary, analyseSlide, deleteImport, getImport, ImportMeta, importSource, listImports, slidePreviewUrl, uploadImport } from '../../admin/api';
+import { addLibraryVisual, AdminError, AdminLibrary, analyseSlide, CharterInfo, deleteImport, getCharter, getImport, ImportMeta, importSource, listImports, putCharter, slidePreviewUrl, uploadImport } from '../../admin/api';
 import { buildVisual, BuiltVisual, cropThumb, Deck, defaultRoles, FIELDS, GRID_PATTERNS, GRID_ROLES, isGridRole, ItemShape, openDeck, Role, ROLES, slideInfo, SlideInfo } from '../../admin/visualBuilder';
 import { thumbUrl } from '../../state/library';
 
@@ -32,11 +32,15 @@ export function ImportVisuals({ lib, onLibrary, fail }: { lib: Lib; onLibrary: (
   const [uploading, setUploading] = useState(false);
   const [asking, setAsking] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const [charter, setCharter] = useState<CharterInfo | null>(null);
 
   const refresh = useCallback(() => {
     listImports()
       .then((r) => setImports(r.imports))
       .catch((e) => setError(fail(e)));
+    getCharter()
+      .then((r) => setCharter(r.charter))
+      .catch(() => undefined);
   }, [fail]);
   useEffect(refresh, [refresh]);
 
@@ -81,6 +85,15 @@ export function ImportVisuals({ lib, onLibrary, fail }: { lib: Lib; onLibrary: (
     }
   };
 
+  const chooseCharter = async (m: ImportMeta) => {
+    setError(null);
+    try {
+      setCharter((await putCharter(m.id)).charter);
+    } catch (e) {
+      setError(fail(e));
+    }
+  };
+
   const remove = async (m: ImportMeta) => {
     setAsking(null);
     await deleteImport(m.id).catch((e) => setError(fail(e)));
@@ -101,7 +114,8 @@ export function ImportVisuals({ lib, onLibrary, fail }: { lib: Lib; onLibrary: (
         <header className="flex items-start gap-3 border-b border-ink-100 px-5 py-4 dark:border-ink-800">
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold">Fichiers importés</h2>
-            <p className="mt-0.5 text-[12.5px] text-ink-500">Les aperçus sont rendus par PowerPoint sur le serveur. Supprimer un import ne retire pas les visuels déjà ajoutés.</p>
+            <p className="mt-0.5 text-[12.5px] text-ink-500">Les aperçus sont rendus par PowerPoint sur le serveur. Supprimer un import ne retire ni les visuels déjà ajoutés, ni le masque.</p>
+            <p className="mt-0.5 text-[12.5px] text-ink-500">{charter ? `Masque ajouté aux présentations hors charte : ${charter.name ? `« ${charter.name} »` : 'enregistré'}.` : 'Aucun masque In Extenso : les présentations d\'un autre masque ne peuvent pas être mises à la charte.'}</p>
           </div>
           <input ref={input} type="file" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
           <button className="btn-primary px-3 py-1.5 text-[13px]" onClick={() => input.current?.click()} disabled={uploading}>
@@ -125,6 +139,13 @@ export function ImportVisuals({ lib, onLibrary, fail }: { lib: Lib; onLibrary: (
                 <span className="shrink-0 text-[12.5px] text-ink-500">
                   {m.status === 'rendering' ? `aperçus ${m.rendered}/${m.total ?? '…'}` : m.status === 'no-preview' ? 'sans aperçus' : m.status === 'error' ? 'aperçus en échec' : `${m.total} diapositives`} · {new Date(m.uploadedAt).toLocaleDateString('fr-FR')}
                 </span>
+                {charter?.importId === m.id ? (
+                  <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[11.5px] text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">Masque de la charte</span>
+                ) : (
+                  <button className="shrink-0 rounded-md px-2 py-0.5 text-[12.5px] text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-800" onClick={() => chooseCharter(m)} title="Le masque de ce fichier sera ajouté aux présentations qui n'ont pas celui d'In Extenso">
+                    Utiliser son masque
+                  </button>
+                )}
                 {asking === m.id ? (
                   <span className="flex shrink-0 items-center gap-2">
                     <span className="text-[12.5px] text-ink-500">Supprimer l'import ?</span>

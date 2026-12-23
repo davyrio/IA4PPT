@@ -29,7 +29,8 @@ import { checkPresentation, FIXABLE, fixFonts } from '../edit/check';
 import { checkLayout, LayoutIssue } from '../edit/layout';
 import { reviewDeck, reviewSlide } from '../edit/review';
 import { fixSlide } from '../edit/layoutFix';
-import { greeting, scanDeck, structuralRole } from '../edit/scan';
+import { greeting, scanDeck, structuralRole, usesCharter } from '../edit/scan';
+import { hasMaster, installCharter, removeStarter } from '../office/charter';
 import { draftSource, outlineSources, planOf, readSource, rewriteSource, Rewritten, Source } from '../edit/convert';
 import type { AnySpec } from '../render/specs';
 import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
@@ -1622,13 +1623,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       sources: Source[];
       outline: Awaited<ReturnType<typeof outlineSources>>;
       signal: AbortSignal;
+      profile: TemplateProfile;
       plan: () => PlanDoc | undefined;
       link: (slideId: string) => { planId?: string; buildId?: string };
       onStep: (k: number, s: Source) => void;
       onDone: (s: Source, r: Rewritten) => Promise<void>;
       onError: (s: Source, e: unknown) => void;
     }) => {
-      const ctx = () => ({ settings, profile: profile!, plan: o.plan(), brief: '', signal: o.signal });
+      const ctx = () => ({ settings, profile: o.profile, plan: o.plan(), brief: '', signal: o.signal });
       const drafts = new Map<number, Promise<{ spec?: AnySpec; error?: unknown }>>();
       const draft = (k: number) => {
         const s = o.sources[k];
@@ -1649,8 +1651,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [settings, profile]
+    [settings]
   );
+
+  /** Profil In Extenso du document ; le masque y est d'abord ajouté s'il manque. */
+  const ensureCharter = useCallback(async (p: TemplateProfile, say: () => void): Promise<TemplateProfile> => {
+    if (usesCharter(p)) return p;
+    say();
+    await installCharter();
+    const t = await loadTemplate();
+    if (t.status !== 'ready' || !usesCharter(t.profile)) throw new Error("le masque In Extenso n'a pas pu être lu après son ajout");
+    setTemplate(t);
+    return t.profile;
+  }, []);
+
+  // Masque ajouté puis tout annulé : il est parti avec sa dernière diapositive, la charte est relue
+  const masterId = inDocument ? profile?.master.id : undefined;
+  useEffect(() => {
+    if (busy || !masterId) return;
+    void hasMaster(masterId)
+      .then((there) => !there && !busyRef.current && refreshTemplate())
+      .catch(() => undefined);
+  }, [busy, masterId, refreshTemplate]);
 
   const lastBatch = useRef<{ change?: string; done: number }>({ done: 0 });
   const batchAction = useCallback(
@@ -1692,15 +1714,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       let error: string | undefined;
       try {
         if (type === 'convert') {
-          const sources = (await Promise.all(todo.map((s) => readSource(s.id, profile)))).filter((x): x is Source => !!x);
+          const charter = await ensureCharter(profile, () => setSlideTask({ running: true, label: 'Ajout du masque In Extenso…', since }));
+          const sources = (await Promise.all(todo.map((s) => readSource(s.id, charter)))).filter((x): x is Source => !!x);
           const writable = sources.filter((s) => !s.kept);
-          const outline = await outlineSources({ settings, profile, sources: writable, signal: controller.signal });
+          const outline = await outlineSources({ settings, profile: charter, sources: writable, signal: controller.signal });
           // Sans plan d'ensemble : ni couverture ni intercalaire à refaire
           for (const o of outline.slides.values()) o.role = 'content';
           for (const s of sources) if (!outline.slides.has(s.sel.id)) outline.slides.set(s.sel.id, { role: 'content', title: s.sel.title, message: '', pattern: 'bullets' });
           await rewriteAll({
             sources,
             outline,
+            profile: charter,
             signal: controller.signal,
             plan: () => plan,
             link: () => ({}),
@@ -1731,6 +1755,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         if (!controller.signal.aborted) error = e instanceof Error ? e.message : String(e);
       } finally {
+        if (type === 'convert') await removeStarter().catch(() => undefined);
         const skipped = targets.length - todo.length - locked.length;
         if (locked.length) notes.push(`${locked.length} protégée${locked.length > 1 ? 's' : ''}, non modifiée${locked.length > 1 ? 's' : ''}.`);
         if (skipped) notes.push(`${skipped} non concernée${skipped > 1 ? 's' : ''}.`);
@@ -1746,7 +1771,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       return done > 0;
     },
-    [busy, configured, profile, conversation.messages, settings, putChange, addEntry, rewriteAll, slideTools, refreshSelection]
+    [busy, configured, profile, conversation.messages, settings, putChange, addEntry, rewriteAll, ensureCharter, slideTools, refreshSelection]
   );
 
   // Demande sur plusieurs diapositives dans la conversation (« @diapo2,4-6 … »)
@@ -1819,27 +1844,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const dropped: string[] = [];
       const failures: string[] = [];
       try {
+        const charter = await ensureCharter(profile, () => say('Ajout du masque In Extenso au document…'));
         const slides = await readStructure();
         const sources = new Map<string, Source>();
         const messages = conversationRef.current.messages;
         for (const s of slides) {
           if (controller.signal.aborted) throw new DOMException('Arrêté', 'AbortError');
-          if (s.ignored || s.kind === 'content' || (s.kind && s.kind !== 'added') || !s.filled && !s.kind || structuralRole(s, profile)) continue;
+          if (s.ignored || s.kind === 'content' || (s.kind && s.kind !== 'added') || !s.filled && !s.kind || structuralRole(s, charter)) continue;
           if (planSlideOf(hostOfSlide(messages, s.planSlideId)?.plan, s.planSlideId)?.locked) continue;
           say(`Lecture de la diapositive ${s.index} sur ${slides.length}…`);
-          const src = await readSource(s.id, profile);
+          const src = await readSource(s.id, charter);
           if (src) sources.set(s.id, src);
         }
         const list = [...sources.values()];
         if (!list.length) throw new Error('aucune diapositive à reprendre dans ce document');
         say(`${list.length} diapositive${list.length > 1 ? 's' : ''} à reprendre. Préparation du plan…`);
-        const outline = await outlineSources({ settings, profile, sources: list, signal: controller.signal });
+        const outline = await outlineSources({ settings, profile: charter, sources: list, signal: controller.signal });
         const built = planOf({
           slides,
           sources,
           outline,
           known: (x) => planSlideOf(hostOfSlide(messages, x)?.plan, x),
-          profile,
+          profile: charter,
           name: '',
           buildId,
           revision: (messages.find((m) => m.id === latestPlanId(messages))?.plan?.revision ?? 0) + 1,
@@ -1855,6 +1881,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         await rewriteAll({
           sources: list,
           outline,
+          profile: charter,
           signal: controller.signal,
           plan: () => plan,
           link: (x) => ({ planId: built.planIds.get(x), buildId }),
@@ -1899,6 +1926,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         patchMessage(id, stopped ? { content: "Arrêté : aucune diapositive n'a été modifiée.", status: 'stopped' } : { content: '', status: 'error', error: `Reprise impossible : ${e instanceof Error ? e.message : String(e)}`, ...(started ? { change } : {}) });
         if (started) putChange(change, (c) => ({ ...c!, panelId: id }));
       } finally {
+        await removeStarter().catch(() => undefined);
         abortRef.current = null;
         slideTaskRef.current = false;
         setBusy(false);
@@ -1907,7 +1935,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         refreshSelection();
       }
     },
-    [busy, profile, configured, settings, putChange, addEntry, rewriteAll, refreshSelection]
+    [busy, profile, configured, settings, putChange, addEntry, rewriteAll, ensureCharter, refreshSelection]
   );
 
   const undoSlideAction = useCallback(async () => {

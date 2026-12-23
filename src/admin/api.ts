@@ -93,6 +93,15 @@ export const listImports = () => call<{ imports: ImportMeta[] }>('imports');
 export const getImport = (id: string) => call<ImportMeta>(`imports/${id}`);
 export const deleteImport = (id: string) => call<{ ok: true }>(`imports/${id}`, { method: 'DELETE' });
 
+/** Masque In Extenso ajouté aux documents qui en utilisent un autre */
+export interface CharterInfo {
+  importId: string;
+  name: string;
+  at: string;
+}
+export const getCharter = () => call<{ charter: CharterInfo | null }>('charter');
+export const putCharter = (id: string) => call<{ charter: CharterInfo | null }>('charter', { method: 'PUT', body: JSON.stringify({ id }) });
+
 export async function uploadImport(file: File): Promise<ImportMeta> {
   const res = await fetch('/api/admin/imports', {
     method: 'POST',

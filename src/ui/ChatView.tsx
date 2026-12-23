@@ -4,6 +4,7 @@ import { useStore } from '../state/store';
 import MessageItem from './MessageItem';
 import Composer from './Composer';
 import SlideBar from './SlideBar';
+import AutoApplyDialog from './AutoApplyDialog';
 import { Logo } from './Header';
 
 const SUGGESTIONS = [
@@ -69,10 +70,25 @@ export default function ChatView() {
     if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
   };
   const last = messages[messages.length - 1];
+  // Nouveau message : retour en bas
   useEffect(() => {
-    const el = scrollRef.current;
-    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages.length, last?.content, last?.status]);
+    stickToBottom.current = true;
+  }, [messages.length]);
+  // Le contenu grandit aussi sans nouveau texte (plan mis à jour, avancement, vignettes)
+  const contentRef = useRef<HTMLDivElement>(null);
+  const empty = messages.length === 0;
+  useEffect(() => {
+    const content = contentRef.current;
+    if (!content) return;
+    const observer = new ResizeObserver(() => {
+      const el = scrollRef.current;
+      if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(content);
+    // La zone rétrécit aussi quand la carte de la diapositive s'agrandit
+    if (scrollRef.current) observer.observe(scrollRef.current);
+    return () => observer.disconnect();
+  }, [empty]);
 
   // Raccourci : préparer le plan sans attendre que l'assistant le propose
   const hasPlan = messages.some((m) => m.plan);
@@ -84,7 +100,8 @@ export default function ChatView() {
         {messages.length === 0 ? (
           <EmptyState onPick={setDraft} />
         ) : (
-          <div className="space-y-5 px-4 py-4">
+          /* Clic dans un message (déplier un plan…) : la vue ne saute plus en bas */
+          <div ref={contentRef} className="space-y-5 px-4 py-4" onPointerDown={() => (stickToBottom.current = false)}>
             {messages.map((m, i) => (
               <MessageItem key={m.id} message={m} isLast={i === messages.length - 1} />
             ))}
@@ -100,6 +117,7 @@ export default function ChatView() {
       )}
       <SlideBar />
       <Composer draft={draft} onDraftConsumed={clearDraft} />
+      <AutoApplyDialog />
     </div>
   );
 }

@@ -21,7 +21,7 @@ import { buildPresentation, BuildProgress, deleteSlides, existingSlides, goToSli
 import { croppedBase64, Photo, trackUse } from '../images/search';
 import { placePhoto } from '../images/insert';
 import { charterHealth } from '../template/health';
-import { actionLabel, actionRunning, ActionResult, manuallyEdited, PlanSlideUpdate, readSelectedSlide, readSlide, runSlideAction, scanManualEdits, SelectedSlide, selectedSlideId, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMaterial, slideMention, SlideAction, slideTexts, stampedTexts, stampSlides, undoAction, watchSelection } from '../edit/slides';
+import { actionLabel, actionRunning, ActionResult, manuallyEdited, PlanSlideUpdate, readSelectedSlide, readSlide, runSlideAction, scanManualEdits, SelectedSlide, selectedSlideId, selectSlideAt, slideFingerprint, slideIndexOfPlanSlide, slideMaterial, slideMention, slideObjects, SlideAction, slideTexts, stampedTexts, stampSlides, undoAction, watchSelection } from '../edit/slides';
 import { availablePatterns, PatternId } from '../planner/catalog';
 import { describeSlide, ignoreSlides, proposeLayout, readStructure, SlideDescription, structureSignature, StructureSync, syncStructure, tagSlides } from '../edit/structure';
 import { applySlideUpdate, planHasSlide, planImpact, EditLevel, EditReview, reviewManualEdit } from '../edit/impact';
@@ -54,6 +54,15 @@ export interface StructureNotice {
   added: StructureSync['added'];
   moved: string[];
   removed: string[];
+  /** En attente d'accord : le plan n'a pas encore changé */
+  pending?: boolean;
+}
+
+/** Dernier message refermé, que l'on peut rouvrir depuis la carte de la diapositive. */
+interface ClosedMessages {
+  task?: SlideTask;
+  structure?: StructureNotice;
+  manual?: ManualEdit[];
 }
 
 export function latestPlanId(messages: Message[]): string | undefined {
@@ -168,6 +177,15 @@ interface Store {
   proposal: LayoutProposal | null;
   proposeFor: (slideId: string) => void;
   applyProposal: (charterOnly?: boolean) => void;
+  closed: ClosedMessages | null;
+  closeMessages: () => void;
+  reopenMessages: () => void;
+  /** Accepte le changement de structure en attente */
+  applyStructure: () => void;
+  autoAsk: { then?: () => void } | null;
+  requestAutoApply: (then?: () => void) => void;
+  cancelAutoApply: () => void;
+  confirmAutoApply: () => void;
   dismissProposal: () => void;
   isLocked: (planSlideId?: string) => boolean;
   setSlideLock: (planSlideId: string, locked: boolean) => void;
@@ -205,6 +223,8 @@ export interface SlideTask {
 
 /** Diapositive retouchée à la main, repérée par son empreinte et reportée dans le plan. */
 export interface ManualEdit {
+  /** Changement pas encore reporté dans le plan : attend l'accord */
+  awaiting?: boolean;
   slideId: string;
   index: number;
   title: string;
@@ -956,7 +976,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const conversationRef = useRef(conversation);
   conversationRef.current = conversation;
   const [manualEdits, setManualEdits] = useState<ManualEdit[]>([]);
-  const dismissRef = useRef<(slideId: string) => void>(() => undefined);
+  const dropManual = useCallback((slideId: string) => setManualEdits((list) => list.filter((x) => x.slideId !== slideId)), []);
 
   /**
    * Prend en compte une retouche : l'IA dit si elle ajoute ou change du sens ; le plan suit (titre,
@@ -1005,21 +1025,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // Le plan a pu changer pendant l'analyse
         const now = findHost();
         const cur = planSlide(now?.plan);
-        if (!now?.plan || !cur) return dismissRef.current(slideId);
+        if (!now?.plan || !cur) return dropManual(slideId);
         const apply = !!review && (force || review.level !== 'cosmetique');
         // Message lu sur la diapositive s'il a été retouché, sinon celui de l'IA
         const message = sl.message && sl.message !== cur.message ? sl.message : apply ? review!.message || cur.message : cur.message;
         const update: PlanSlideUpdate = { ...base.update, title, message, content: apply ? review!.content : cur.content, before: { title: cur.title, message: cur.message, content: cur.content } };
         // Changement de sens : la diapositive est protégée (cadenas, retirable)
         const lock = review?.level === 'changement' && !cur.locked;
-        const planChanged = lock || update.title !== cur.title || update.message !== cur.message || update.content !== cur.content;
-        if (planChanged) patchMessage(now.id, (m) => (m.plan ? { plan: lock ? setLocked(applySlideUpdate(m.plan, update), cur.id, true) : applySlideUpdate(m.plan, update) } : {}));
-        putManual({ ...base, hostId: now.id, planBefore: now.plan, update, planChanged, level: review?.level, summary: review?.summary, review, error });
+        const differs = update.title !== cur.title || update.message !== cur.message || update.content !== cur.content;
+        // Sans application automatique, le texte attend l'accord ; la protection, elle, est immédiate
+        const awaiting = differs && !force && !settingsRef.current.autoApply;
+        const planChanged = lock || (differs && !awaiting);
+        if (planChanged)
+          patchMessage(now.id, (m) => {
+            if (!m.plan) return {};
+            const next = awaiting ? m.plan : applySlideUpdate(m.plan, update);
+            return { plan: lock ? setLocked(next, cur.id, true) : next };
+          });
+        putManual({ ...base, hostId: now.id, planBefore: now.plan, update, planChanged, awaiting, level: review?.level, summary: review?.summary, review, error });
       } finally {
         reviewing_.current.delete(slideId);
       }
     },
-    [putManual]
+    [putManual, dropManual]
   );
 
   const checkSlide = useCallback(
@@ -1073,8 +1101,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   templateRef.current = template;
   const slideTaskRef = useRef(false);
   const described = useRef(new Map<string, SlideDescription>());
+  // Changement écarté par l'utilisateur : pas reproposé tant qu'il reste le même
+  const declined = useRef('');
+  const pendingKey = useRef('');
+  /** Diapositives ajoutées à mettre en forme sans demander */
+  const [autoQueue, setAutoQueue] = useState<string[]>([]);
 
-  const followStructure = useCallback(async () => {
+  /** `agreed` : l'utilisateur vient d'accepter le changement proposé. */
+  const followStructure = useCallback(async (agreed?: boolean) => {
     const tpl = templateRef.current;
     if (structureLock.current || busyRef.current || slideTaskRef.current || tpl.status !== 'ready') return;
     structureLock.current = true;
@@ -1106,18 +1140,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!result) return;
       const { tokens, added, moved, removed, taggings, plan } = result;
       const changed = !!(added.length || moved.length || removed.length);
+      // Changement défait dans la présentation : plus rien à accepter
+      if (!changed) {
+        declined.current = '';
+        setStructureNotice((n) => (n?.pending ? null : n));
+      }
       if (!changed && !taggings.length && tokens.join() === conversationRef.current.structure?.join()) return;
+      const auto = settingsRef.current.autoApply;
+      if (changed && !auto && !agreed) {
+        pendingKey.current = JSON.stringify([added.map((a) => a.slideId), moved, removed]);
+        if (pendingKey.current !== declined.current) setStructureNotice({ hostId: now.id, planBefore: now.plan, added, moved, removed, pending: true });
+        return;
+      }
       await tagSlides(taggings);
       await stampSlides(added.filter((a) => !a.divider).map((a) => a.slideId));
       setConversation((c) => ({ ...c, structure: tokens, messages: changed ? c.messages.map((m) => (m.id === now.id ? { ...m, plan } : m)) : c.messages }));
       if (changed)
         setStructureNotice((n) => ({
           hostId: now.id,
-          planBefore: n?.hostId === now.id ? n.planBefore : now.plan!,
-          added: [...(n?.added ?? []), ...added],
-          moved: [...new Set([...(n?.moved ?? []), ...moved])],
-          removed: [...(n?.removed ?? []), ...removed],
+          planBefore: n?.hostId === now.id && !n.pending ? n.planBefore : now.plan!,
+          added: [...(n && !n.pending ? n.added : []), ...(auto ? added.map((x) => ({ ...x, plain: false })) : added)],
+          moved: [...new Set([...(n && !n.pending ? n.moved : []), ...moved])],
+          removed: [...(n && !n.pending ? n.removed : []), ...removed],
         }));
+      // Après l'inscription au plan : la mise en forme en lit la partie, le numéro et le contenu
+      if (auto) setAutoQueue((q) => [...new Set([...q, ...added.filter((a) => a.plain && !a.divider).map((a) => a.slideId)])]);
       refreshSelection();
     } catch (e) {
       console.warn('Structure non relue', e);
@@ -1176,7 +1223,75 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (target) await slideAction(charterOnly || !p.pattern ? { type: 'charter' } : { type: 'pattern', pattern: p.pattern, title: p.title }, target);
   }, [proposal, slideAction]);
 
-  const dismissStructure = useCallback(() => setStructureNotice(null), []);
+  // Application automatique : une diapositive ajoutée à la fois, quand l'outil est libre
+  const autoRunning = useRef(false);
+  useEffect(() => {
+    const slideId = autoQueue[0];
+    if (!slideId || busy || autoRunning.current || template.status !== 'ready') return;
+    autoRunning.current = true;
+    void (async () => {
+      try {
+        const sl = await readSlide(slideId);
+        // Images et graphismes ne seraient pas repris : laissée à la décision de l'utilisateur
+        if (!sl?.free || (await slideObjects(slideId))) return;
+        const { texts, tooBig } = await slideMaterial(slideId);
+        if (tooBig) await slideAction({ type: 'charter' }, sl);
+        else if (texts.length) {
+          const p = await proposeLayout({ settings, patterns: availablePatterns(template.profile), title: sl.title, texts });
+          await slideAction({ type: 'pattern', pattern: p.pattern, title: p.title }, sl);
+        }
+      } catch (e) {
+        console.warn('Mise en forme automatique impossible', e);
+      } finally {
+        autoRunning.current = false;
+        setAutoQueue((q) => q.filter((x) => x !== slideId));
+      }
+    })();
+  }, [autoQueue, busy, template, settings, slideAction]);
+
+  // Messages refermés (clic ailleurs, croix) : le dernier reste accessible
+  const [closed, setClosed] = useState<ClosedMessages | null>(null);
+  const dismissStructure = useCallback(() => {
+    if (!structureNotice) return;
+    if (structureNotice.pending) declined.current = pendingKey.current;
+    setClosed({ structure: structureNotice });
+    setStructureNotice(null);
+  }, [structureNotice]);
+  const closeMessages = useCallback(() => {
+    const task = slideTask && !slideTask.running ? slideTask : undefined;
+    const manual = manualEdits.filter((e) => !e.pending);
+    if (proposal && !proposal.loading) setProposal(null);
+    if (!task && !structureNotice && !manual.length) return;
+    if (structureNotice?.pending) declined.current = pendingKey.current;
+    setClosed({ task, structure: structureNotice ?? undefined, manual });
+    if (task) setSlideTask(null);
+    setStructureNotice(null);
+    setManualEdits((list) => list.filter((e) => e.pending));
+  }, [slideTask, structureNotice, manualEdits, proposal]);
+  const reopenMessages = useCallback(() => {
+    if (!closed) return;
+    if (closed.task) setSlideTask(closed.task);
+    if (closed.structure) setStructureNotice(closed.structure);
+    closed.manual?.forEach(putManual);
+    setClosed(null);
+  }, [closed, putManual]);
+
+  const applyStructure = useCallback(() => {
+    setStructureNotice(null);
+    setClosed(null);
+    void followStructure(true);
+  }, [followStructure]);
+
+  // Confirmation avant d'activer l'application automatique ; `then` : ce qui était en attente
+  const [autoAsk, setAutoAsk] = useState<{ then?: () => void } | null>(null);
+  const requestAutoApply = useCallback((then?: () => void) => setAutoAsk({ then }), []);
+  const cancelAutoApply = useCallback(() => setAutoAsk(null), []);
+  const confirmAutoApply = useCallback(() => {
+    updateSettings({ ...settings, autoApply: true });
+    autoAsk?.then?.();
+    setAutoAsk(null);
+  }, [autoAsk, settings, updateSettings]);
+
   const undoStructure = useCallback(async () => {
     const n = structureNotice;
     if (!n) return;
@@ -1186,8 +1301,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     patchMessage(n.hostId, { plan: n.planBefore });
   }, [structureNotice]);
 
-  const dismissManualEdit = useCallback((slideId: string) => setManualEdits((list) => list.filter((x) => x.slideId !== slideId)), []);
-  dismissRef.current = dismissManualEdit;
+  const dismissManualEdit = useCallback(
+    (slideId: string) => {
+      const e = manualEdits.find((x) => x.slideId === slideId);
+      if (e) setClosed({ manual: [e] });
+      dropManual(slideId);
+    },
+    [manualEdits, dropManual]
+  );
   const syncSlideToPlan = useCallback((slideId: string) => void takeManualEdit(slideId, true), [takeManualEdit]);
 
   const applyManualEdit = useCallback(
@@ -1196,7 +1317,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!e?.review) return;
       const update = { ...e.update, message: e.update.message !== e.update.before.message ? e.update.message : e.review.message || e.update.message, content: e.review.content };
       patchMessage(e.hostId, (m) => (m.plan ? { plan: applySlideUpdate(m.plan, update) } : {}));
-      putManual({ ...e, update, planChanged: true, level: 'ajout' });
+      putManual({ ...e, update, planChanged: true, awaiting: false, level: e.awaiting ? e.level : 'ajout' });
     },
     [manualEdits, putManual]
   );
@@ -1313,7 +1434,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     refreshSelection();
   }, [slideTask, busy, refreshSelection, undoChange]);
 
-  const dismissSlideTask = useCallback(() => setSlideTask(null), []);
+  const dismissSlideTask = useCallback(() => {
+    if (slideTask && !slideTask.running) setClosed({ task: slideTask });
+    setSlideTask(null);
+  }, [slideTask]);
 
   const checkDeck = useCallback(async () => {
     if (busy || template.status !== 'ready' || template.source !== 'document') return;
@@ -1388,8 +1512,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

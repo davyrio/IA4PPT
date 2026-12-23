@@ -103,7 +103,7 @@ export async function describeSlide(opts: { settings: LLMSettings; patterns: Pat
     [
       {
         role: 'system',
-        content: `Tu tiens à jour le plan d'une présentation In Extenso, en français. L'utilisateur a ajouté une diapositive à la main : décris-la pour le plan, sans rien inventer. title : 2 à 6 mots (le titre de la diapositive s'il y en a un). message : la phrase à retenir, 20 mots au plus. content : les éléments présents (points, chiffres, dates, étapes), en une ligne. pattern : le modèle qui présenterait le mieux ce contenu, parmi :\n${opts.patterns.map((p) => `- ${p.id} : ${p.label} — ${p.when}`).join('\n')}`,
+        content: `Tu tiens à jour le plan d'une présentation In Extenso, en français. L'utilisateur a ajouté une diapositive à la main : décris-la pour le plan, sans rien inventer. title : 2 à 6 mots (le titre de la diapositive s'il y en a un, sinon tiré du contenu ; jamais vide). message : la phrase à retenir, 20 mots au plus. content : les éléments présents (points, chiffres, dates, étapes), en une ligne. pattern : le modèle qui présenterait le mieux ce contenu, parmi :\n${opts.patterns.map((p) => `- ${p.id} : ${p.label} — ${p.when}`).join('\n')}`,
       },
       {
         role: 'user',

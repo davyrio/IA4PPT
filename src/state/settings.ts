@@ -11,6 +11,8 @@ export interface LLMSettings {
   webSearch: boolean;
   /** Créer les diapositives dès que le plan est rédigé, sans attendre la validation */
   directBuild: boolean;
+  /** Plan et mises en forme appliqués sans demander l'accord */
+  autoApply: boolean;
   /** Visuels de la trame graphique (frises, pyramide, SWOT…) à la place des mises en page composées */
   visuals: boolean;
   /** Connecteurs (réglés dans l'administration) que l'utilisateur a mis de côté pour ses conversations */
@@ -28,6 +30,7 @@ export const DEFAULT_SETTINGS: LLMSettings = {
   api: 'auto',
   webSearch: false,
   directBuild: false,
+  autoApply: false,
   visuals: true,
   connectorsOff: [],
 };

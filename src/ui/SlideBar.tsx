@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Check, ListTree, Loader2, Lock, Unlock, MessageSquarePlus, Minimize2, PenLine, RotateCcw, Shapes, Sparkles, Square, Undo2, X } from 'lucide-react';
+import { AlertCircle, Check, History, ListTree, Loader2, Lock, Unlock, MessageSquarePlus, Minimize2, PenLine, RotateCcw, Shapes, Sparkles, Square, Undo2, X } from 'lucide-react';
 import { visualChoices } from '../edit/slides';
 import { thumbUrl } from '../state/library';
 import { useStore } from '../state/store';
@@ -30,7 +30,7 @@ function RunningLine({ since, thought }: { since?: number; thought?: string }) {
 }
 
 export default function SlideBar() {
-  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, dismissManualEdit, dismissStructure } = useStore();
+  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, closed, closeMessages, reopenMessages, autoAsk, requestAutoApply } = useStore();
   const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
   const [choices, setChoices] = useState<{ id: string; label: string }[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -55,17 +55,13 @@ export default function SlideBar() {
     };
   }, [picking]);
   // Résultats et avis ignorés : fermés au clic ailleurs, dans le volet ou dans PowerPoint
-  const closeMessages = useRef(() => {});
-  closeMessages.current = () => {
-    if (slideTask && !slideTask.running) dismissSlideTask();
-    if (proposal && !proposal.loading) dismissProposal();
-    if (structureNotice) dismissStructure();
-    manualEdits.filter((e) => !e.pending).forEach((e) => dismissManualEdit(e.slideId));
-  };
+  const close = useRef(() => {});
+  // Pendant la confirmation, le clic dans la fenêtre ne referme rien
+  close.current = () => !autoAsk && closeMessages();
   useEffect(() => {
-    const outside = (e: MouseEvent) => !box.current?.contains(e.target as Node) && closeMessages.current();
+    const outside = (e: MouseEvent) => !box.current?.contains(e.target as Node) && close.current();
     // Clic sur la diapositive : le volet n'en sait que la perte du focus
-    const blur = () => closeMessages.current();
+    const blur = () => close.current();
     document.addEventListener('mousedown', outside);
     window.addEventListener('blur', blur);
     return () => {
@@ -128,13 +124,19 @@ export default function SlideBar() {
     </div>
   );
   const notices = <ManualEdits />;
+  const reopen = closed && !slideTask && !structureNotice && (
+    <button className="ml-auto inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-ink-400 hover:bg-ink-100 hover:text-ink-600 dark:hover:bg-ink-800" onClick={reopenMessages} title="Rouvrir le dernier message refermé">
+      <History className="h-3 w-3" /> Dernier message
+    </button>
+  );
 
   // Aucune diapositive sélectionnée : les messages gardent leur carte
   if (!selected)
-    return slideTask || structureNotice || manualEdits.length ? (
+    return slideTask || structureNotice || manualEdits.length || closed ? (
       <div ref={box} className="mx-3 mb-1 rounded-xl border border-ink-200 px-2.5 py-0.5 text-[12px] dark:border-ink-700">
         {notices}
         {result}
+        <div className="flex">{reopen}</div>
       </div>
     ) : null;
   const s = selected;
@@ -179,6 +181,11 @@ export default function SlideBar() {
                 {!offer.error && offer.charter && offer.pattern && (
                   <button className="underline underline-offset-2 disabled:opacity-50" disabled={off} onClick={() => applyProposal(true)} title="Garder le tableau ou le graphique tel quel, aux couleurs et polices de la charte">
                     Seulement la charte
+                  </button>
+                )}
+                {!offer.error && (
+                  <button className="underline underline-offset-2 disabled:opacity-50" disabled={off} onClick={() => requestAutoApply(() => applyProposal())}>
+                    Toujours appliquer…
                   </button>
                 )}
                 <button className="text-ink-500 underline underline-offset-2" onClick={dismissProposal}>
@@ -245,6 +252,7 @@ export default function SlideBar() {
         >
           <MessageSquarePlus className="h-3 w-3" /> Modifier…
         </button>
+        {reopen}
       </div>
       {picking === 'visual' && (
         <div className="absolute bottom-full left-0 z-20 mb-1 max-h-80 w-[19rem] max-w-full overflow-y-auto rounded-xl border border-ink-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-900">

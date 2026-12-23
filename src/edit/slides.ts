@@ -452,7 +452,7 @@ async function remake(sel: SelectedSlide, action: SlideAction, ctx: ActionContex
 }
 
 /** La diapositive porte-t-elle des images ou des objets qu'un modèle ne reprend pas ? */
-async function slideObjects(slideId: string): Promise<boolean> {
+export async function slideObjects(slideId: string): Promise<boolean> {
   return PowerPoint.run(async (ctx) => {
     const shapes = ctx.presentation.slides.getItem(slideId).shapes.load('items/type');
     await ctx.sync();

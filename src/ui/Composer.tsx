@@ -1,7 +1,7 @@
 import ModelPicker from './ModelPicker';
 import UsageLine from './UsageLine';
 import { ClipboardEvent, DragEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronRight, Globe, Paperclip, Plug, Plus, Square, Zap, ShieldCheck } from 'lucide-react';
+import { ArrowUp, Check, ChevronRight, Globe, Paperclip, Plug, Plus, Square, Zap, ShieldCheck, Wand2 } from 'lucide-react';
 import { useStore } from '../state/store';
 import { ACCEPT, Attachment, MAX_TOTAL_BYTES, readAttachment } from '../llm/attachments';
 import ConnectorsMenu from './ConnectorsMenu';
@@ -16,7 +16,7 @@ interface Pending {
 }
 
 export default function Composer({ draft, onDraftConsumed }: { draft?: string; onDraftConsumed?: () => void }) {
-  const { send, stop, busy, settings, updateSettings, checkDeck, template, modelBlocker, connectors } = useStore();
+  const { send, stop, busy, settings, updateSettings, checkDeck, template, modelBlocker, connectors, requestAutoApply } = useStore();
   const canCheck = template.status === 'ready' && template.source === 'document' && !busy;
   const [text, setText] = useState('');
   const [files, setFiles] = useState<Pending[]>([]);
@@ -143,7 +143,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
     }
   };
 
-  const toggle = (key: 'webSearch' | 'directBuild') => updateSettings({ ...settings, [key]: !settings[key] });
+  const toggle = (key: 'webSearch' | 'directBuild' | 'autoApply') => updateSettings({ ...settings, [key]: !settings[key] });
   const activeConnectors = (connectors ?? []).filter((c) => c.connected && !settings.connectorsOff.includes(c.id));
 
   return (
@@ -214,6 +214,17 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
                     />
                     <MenuItem icon={Globe} label="Recherche web" checked={settings.webSearch} onClick={() => toggle('webSearch')} />
                     <MenuItem icon={Zap} label="Créer directement" hint="Diapositives créées sans attendre la validation du plan" checked={settings.directBuild} onClick={() => toggle('directBuild')} />
+                    <MenuItem
+                      icon={Wand2}
+                      label="Appliquer automatiquement"
+                      hint="Plan et mises en forme, sans demander l'accord"
+                      checked={settings.autoApply}
+                      onClick={() => {
+                        setMenu(null);
+                        if (settings.autoApply) toggle('autoApply');
+                        else requestAutoApply();
+                      }}
+                    />
                     <MenuItem
                       icon={Plug}
                       label="Connecteurs"

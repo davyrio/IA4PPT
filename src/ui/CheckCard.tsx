@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Loader2, RotateCcw, ShieldCheck, Type } from 'lucide-react';
 import { Message } from '../state/conversation';
 import { useStore } from '../state/store';
+import { formatDollars } from '../llm/usage';
 import { CheckIssue, ISSUE_INFO, ISSUE_ORDER, IssueKind } from '../edit/check';
 
 /**
@@ -16,7 +17,7 @@ export default function CheckCard({ message }: { message: Message }) {
   if (message.status === 'streaming')
     return (
       <div className="flex items-center gap-2 rounded-xl border border-ink-200 px-3 py-2.5 text-xs text-ink-600 dark:border-ink-700 dark:text-ink-300">
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-500" /> Vérification de la présentation…
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-500" /> {message.content || 'Vérification de la présentation…'}
       </div>
     );
   if (message.status === 'error' || !r)
@@ -35,12 +36,19 @@ export default function CheckCard({ message }: { message: Message }) {
       <div className="flex items-start gap-2 px-3 py-2.5">
         {ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />}
         <div className="flex-1">
-          <p className="font-medium text-ink-900 dark:text-ink-50">{ok ? 'Présentation conforme à la charte' : `${r.issues.length} point${r.issues.length > 1 ? 's' : ''} à revoir sur ${slidesWith} diapositive${slidesWith > 1 ? 's' : ''}`}</p>
+          <p className="font-medium text-ink-900 dark:text-ink-50">{ok ? (r.ai ? 'Rien à revoir' : 'Présentation conforme à la charte') : `${r.issues.length} point${r.issues.length > 1 ? 's' : ''} à revoir sur ${slidesWith} diapositive${slidesWith > 1 ? 's' : ''}`}</p>
           <p className="text-[11px] text-ink-500">
-            {r.slides} diapositives vérifiées · {new Date(r.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+            {r.slides} diapositives vérifiées{r.ai ? `, ${r.ai.read} relues par l'IA` : ''} · {new Date(r.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+            {!!r.ai?.cost && ` · ${formatDollars(r.ai.cost)}`}
           </p>
+          {r.ai?.stopped && <p className="text-[11px] text-amber-700 dark:text-amber-300">Relecture arrêtée avant la fin.</p>}
+          {!!r.ai?.failed && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-300" title={r.ai.error}>
+              {r.ai.failed} diapositive{r.ai.failed > 1 ? 's' : ''} non relue{r.ai.failed > 1 ? 's' : ''} : {r.ai.error}
+            </p>
+          )}
         </div>
-        <button className="icon-btn h-7 w-7" title="Vérifier à nouveau" onClick={checkDeck} disabled={busy}>
+        <button className="icon-btn h-7 w-7" title={r.ai ? "Relire à nouveau (les diapositives inchangées ne sont pas renvoyées à l'IA)" : 'Vérifier à nouveau'} onClick={() => checkDeck(!!r.ai)} disabled={busy}>
           <RotateCcw className="h-3.5 w-3.5" />
         </button>
       </div>
@@ -68,7 +76,7 @@ export default function CheckCard({ message }: { message: Message }) {
                       <button className="underline decoration-ink-300 underline-offset-2 hover:decoration-ink-700" onClick={() => goToSlide(slideId)} title="Afficher la diapositive">
                         Diapositive {items[0].index}
                       </button>
-                      <span className="text-ink-500"> : {items.map((i) => i.detail).join(' ; ')}</span>
+                      <span className="text-ink-500"> : {items.map((i) => (i.hint ? `${i.detail}. Conseil : ${i.hint}` : i.detail)).join(' ; ')}</span>
                     </li>
                   ))}
                 </ul>

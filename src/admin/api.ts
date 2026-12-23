@@ -56,10 +56,12 @@ export interface ModelsConfig {
   updatedAt?: string;
   updatedBy?: string;
   default?: string;
+  /** Modèle qui relit l'image des diapositives */
+  review?: string;
   allowed: { id: string; label?: string }[];
 }
 export const getModels = () => call<{ config: ModelsConfig; available: ProxyModel[]; error?: string }>('models');
-export const putModels = (v: { allowed: { id: string; label?: string }[]; default?: string }) => call<{ config: ModelsConfig }>('models', { method: 'PUT', body: JSON.stringify(v) });
+export const putModels = (v: { allowed: { id: string; label?: string }[]; default?: string; review?: string }) => call<{ config: ModelsConfig }>('models', { method: 'PUT', body: JSON.stringify(v) });
 
 export interface AdminLibrary {
   version: number;

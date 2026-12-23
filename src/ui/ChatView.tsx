@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Presentation, ListTree, FileText, Lightbulb } from 'lucide-react';
+import { Presentation, ScanEye, ListTree, FileText, Lightbulb } from 'lucide-react';
 import { useStore } from '../state/store';
 import MessageItem from './MessageItem';
 import Composer from './Composer';
@@ -56,8 +56,10 @@ function EmptyState({ onPick }: { onPick: (prompt: string) => void }) {
   );
 }
 
+const PILL = 'inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-white px-3 py-1 text-[11px] text-ink-700 shadow-sm hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-200 dark:hover:bg-ink-800';
+
 export default function ChatView() {
-  const { conversation, busy, configured, regeneratePlan } = useStore();
+  const { conversation, busy, configured, regeneratePlan, checkDeck, selected } = useStore();
   const [draft, setDraft] = useState<string | undefined>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -95,6 +97,8 @@ export default function ChatView() {
   // Raccourci : préparer le plan sans attendre que l'assistant le propose
   const hasPlan = messages.some((m) => m.plan);
   const canPlan = configured && !busy && messages.some((m) => m.role === 'user') && last?.kind !== 'plan';
+  // `selected` n'existe que dans PowerPoint
+  const canReview = configured && !busy && !!selected;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -108,11 +112,18 @@ export default function ChatView() {
           </div>
         )}
       </div>
-      {canPlan && (
-        <div className="flex justify-center px-4 pb-1">
-          <button className="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-white px-3 py-1 text-[11px] text-ink-700 shadow-sm hover:bg-ink-50 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-200 dark:hover:bg-ink-800" onClick={regeneratePlan}>
-            <ListTree className="h-3.5 w-3.5 text-brand-500" /> {hasPlan ? 'Refaire le plan avec cette discussion' : 'Préparer le plan'}
-          </button>
+      {(canPlan || canReview) && (
+        <div className="flex flex-wrap justify-center gap-1.5 px-4 pb-1">
+          {canPlan && (
+            <button className={PILL} onClick={regeneratePlan}>
+              <ListTree className="h-3.5 w-3.5 text-brand-500" /> {hasPlan ? 'Refaire le plan avec cette discussion' : 'Préparer le plan'}
+            </button>
+          )}
+          {canReview && (
+            <button className={PILL} onClick={() => checkDeck(true)} title={`L'IA regarde l'image de chaque diapositive (${selected?.count}) et signale ce qui gêne la lecture ; rien n'est modifié`}>
+              <ScanEye className="h-3.5 w-3.5 text-brand-500" /> Relire la présentation
+            </button>
+          )}
         </div>
       )}
       {pinned && (

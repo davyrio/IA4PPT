@@ -27,7 +27,7 @@ import { connectedCounts, getToken, SID } from './vault.ts';
  *   GET  /api/admin/litellm          adresse du proxy, clé de l'application renseignée ou non
  *   PUT  /api/admin/litellm          { endpoint?, appKey? }
  *   GET  /api/admin/models           modèles vus par la clé de l'application + configuration
- *   PUT  /api/admin/models           { allowed: [{id,label?}], default? }
+ *   PUT  /api/admin/models           { allowed: [{id,label?}], default?, review? }
  *   GET  /api/admin/library          toute la bibliothèque (actifs et inactifs)
  *   PUT  /api/admin/library          { patterns, visuals } : libellés, consignes, actifs
  *   (imports de PPTX, analyse, visuels ajoutés : voir docs/DEV.md)
@@ -225,6 +225,7 @@ function publicConfig() {
       allowed: m.allowed.map((a) => a.id),
       labels: Object.fromEntries(m.allowed.filter((a) => a.label).map((a) => [a.id, a.label])),
       default: m.default,
+      review: m.review,
     },
   };
 }
@@ -323,7 +324,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
         }
       }
       if (m === 'PUT') {
-        const b = await readBody<{ allowed?: { id: string; label?: string }[]; default?: string }>(req);
+        const b = await readBody<{ allowed?: { id: string; label?: string }[]; default?: string; review?: string }>(req);
         const allowed = (b.allowed ?? []).filter((a) => a && typeof a.id === 'string' && a.id.trim()).map((a) => ({ id: a.id.trim(), ...(a.label?.trim() ? { label: a.label.trim() } : {}) }));
         const prev = readModels();
         const next: ModelsConfig = {
@@ -331,6 +332,8 @@ async function route(req: Req, res: ServerResponse, url: URL) {
           updatedAt: new Date().toISOString(),
           updatedBy: adminCredentials().user,
           default: b.default && allowed.some((a) => a.id === b.default) ? b.default : allowed[0]?.id,
+          // Liste vide : pas de filtre, tout modèle du proxy convient
+          ...(b.review?.trim() && (!allowed.length || allowed.some((a) => a.id === b.review)) ? { review: b.review.trim() } : {}),
           allowed,
         };
         writeModels(next);

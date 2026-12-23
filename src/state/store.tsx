@@ -5,7 +5,7 @@ import { LLMSettings, loadSettings, saveSettings, isConfigured } from './setting
 import { Conversation, Message, emptyConversation, loadConversation, newId, resumed, saveConversation } from './conversation';
 import { isCurrentDocument, listHistory, loadFromHistory, refreshDocumentUrl } from './history';
 import { Budget, fetchBudget, onUsage } from '../llm/usage';
-import { eligibleModels, fetchServerConfig, ServerConfig } from './serverConfig';
+import { eligibleModels, fetchServerConfig, reviewModel, ServerConfig } from './serverConfig';
 import { fetchLibrary, LibrarySummary } from './library';
 import type { LLMModel } from '../llm/client';
 import { loadTemplate, TemplateState } from '../office/templateLoader';
@@ -27,6 +27,7 @@ import { describeSlide, ignoreSlides, proposeLayout, readStructure, SlideDescrip
 import { applySlideUpdate, planHasSlide, planImpact, EditLevel, EditReview, reviewManualEdit } from '../edit/impact';
 import { checkPresentation, fixFonts } from '../edit/check';
 import { checkLayout, LayoutIssue } from '../edit/layout';
+import { reviewDeck, reviewSlide } from '../edit/review';
 import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
 import { connectorToolkit, toolDataOf, ToolUse } from '../connectors/tools';
 
@@ -72,6 +73,8 @@ export interface LayoutNotice {
   slideId: string;
   index: number;
   issues: LayoutIssue[];
+  /** Relecture demandée (mesures et IA) : affichée même sans remarque */
+  reviewed?: boolean;
 }
 
 /** Dernier message refermé, que l'on peut rouvrir depuis la carte de la diapositive. */
@@ -177,7 +180,9 @@ interface Store {
   undoSlideAction: () => Promise<void>;
   dismissSlideTask: () => void;
   /** Vérifie la conformité de la présentation (carte dans la conversation) */
-  checkDeck: () => Promise<void>;
+  checkDeck: (withAi?: boolean) => Promise<void>;
+  /** Relit la diapositive sélectionnée : mesures et regard de l'IA sur son image */
+  reviewSelected: () => Promise<void>;
   /** Applique la police de la charte aux textes signalés, puis revérifie */
   fixCheckFonts: (messageId: string) => Promise<void>;
   /** Diapositives retouchées à la main, avec proposition de vérifier l'impact sur le plan */
@@ -1526,21 +1531,55 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSlideTask(null);
   }, [slideTask]);
 
-  const checkDeck = useCallback(async () => {
-    if (busy || template.status !== 'ready' || template.source !== 'document') return;
+  const reviewSettings = useMemo(() => ({ ...settings, model: reviewModel(models, serverConfig, settings.model) }), [settings, models, serverConfig]);
+  const reviewSelected = useCallback(async () => {
+    if (!selected || busy || !configured || template.status !== 'ready') return;
+    const { id, index } = selected;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy(true);
+    setLayoutNotice(null);
+    setSlideTask({ running: true, label: 'Relecture de la diapositive', slideId: id, since: Date.now() });
+    try {
+      const r = await reviewSlide(id, reviewSettings, template.profile, controller.signal);
+      setSlideTask(null);
+      setLayoutNotice({ slideId: id, index, issues: r.issues, reviewed: true });
+    } catch (e) {
+      const stopped = controller.signal.aborted;
+      setSlideTask({ running: false, label: stopped ? 'Relecture arrêtée' : 'Relecture impossible', error: stopped ? undefined : e instanceof Error ? e.message : String(e) });
+    } finally {
+      abortRef.current = null;
+      setBusy(false);
+    }
+  }, [selected, busy, configured, template, reviewSettings]);
+
+  const checkDeck = useCallback(async (withAi = false) => {
+    if (busy || (withAi && !configured) || template.status !== 'ready' || template.source !== 'document') return;
     setBusy(true);
     const id = newId();
     const msg: Message = { id, role: 'assistant', kind: 'check', content: '', createdAt: new Date().toISOString(), status: 'streaming' };
     setConversation((c) => ({ ...c, updatedAt: msg.createdAt, messages: [...c.messages, msg] }));
     try {
       const check = await checkPresentation(template.profile);
-      patchMessage(id, { check, status: 'done' });
+      if (withAi) {
+        const controller = new AbortController();
+        abortRef.current = controller;
+        const ids = await existingSlideIds();
+        const progress = (n: number) => patchMessage(id, { content: `Relecture par l'IA : ${n} / ${ids.length} diapositives` });
+        progress(0);
+        const r = await reviewDeck(ids, reviewSettings, template.profile, { signal: controller.signal, onProgress: progress });
+        if (r.failed && !r.remarks.size) throw new Error(r.error);
+        ids.forEach((slideId, i) => check.issues.push(...(r.remarks.get(slideId) ?? []).map((x) => ({ ...x, slideId, index: i + 1 }))));
+        check.ai = { read: r.remarks.size, asked: r.asked, failed: r.failed, error: r.error, cost: r.cost, stopped: controller.signal.aborted };
+      }
+      patchMessage(id, { check, content: '', status: 'done' });
     } catch (e) {
       patchMessage(id, { status: 'error', error: e instanceof Error ? e.message : String(e) });
     } finally {
+      abortRef.current = null;
       setBusy(false);
     }
-  }, [busy, template]);
+  }, [busy, template, configured, reviewSettings]);
 
   const fixCheckFonts = useCallback(
     async (messageId: string) => {
@@ -1550,7 +1589,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       patchMessage(messageId, { status: 'streaming' });
       try {
         await fixFonts(report);
-        patchMessage(messageId, { check: await checkPresentation(template.profile), status: 'done' });
+        const check = await checkPresentation(template.profile);
+        // Les remarques de l'IA restent valables : seule la police a changé
+        check.issues.push(...report.issues.filter((i) => i.kind === 'visual' || i.kind === 'finish'));
+        patchMessage(messageId, { check: { ...check, ai: report.ai }, status: 'done' });
       } catch (e) {
         patchMessage(messageId, { status: 'error', error: e instanceof Error ? e.message : String(e) });
       } finally {
@@ -1599,8 +1641,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
-    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
+    () => ({ view, setView, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
+    [view, settings, configured, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

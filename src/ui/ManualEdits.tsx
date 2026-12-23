@@ -1,4 +1,4 @@
-import { ListTree, Loader2, PenLine, Ruler, X } from 'lucide-react';
+import { CheckCircle2, ListTree, Loader2, PenLine, Ruler, X } from 'lucide-react';
 import { LayoutNotice, ManualEdit, StructureNotice, useStore } from '../state/store';
 import { ISSUE_INFO, ISSUE_ORDER } from '../edit/check';
 
@@ -28,13 +28,14 @@ export default function ManualEdits() {
 function Layout({ notice: n }: { notice: LayoutNotice }) {
   const { dismissLayout, goToSlide, selected } = useStore();
   // Jamais « et 1 autres » : la cinquième ligne prend la même place
-  const shown = n.issues.length === 5 ? 5 : 4;
+  const shown = n.reviewed ? 12 : n.issues.length === 5 ? 5 : 4;
+  const clean = !n.issues.length;
   return (
-    <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] dark:border-amber-700/50 dark:bg-amber-900/20">
-      <Ruler className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+    <div className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-[12px] ${clean ? 'border-ink-200 bg-ink-50 dark:border-ink-700 dark:bg-ink-900' : 'border-amber-200 bg-amber-50 dark:border-amber-700/50 dark:bg-amber-900/20'}`}>
+      {clean ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <Ruler className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />}
       <div className="min-w-0 flex-1">
         <p className="text-ink-800 dark:text-ink-100">
-          Mise en page à revoir, diapositive {n.index}
+          {clean ? `Relecture : rien à revoir, diapositive ${n.index}` : n.reviewed ? `Relecture, diapositive ${n.index}` : `Mise en page à revoir, diapositive ${n.index}`}
           {selected?.id !== n.slideId && (
             <>
               {' · '}
@@ -47,6 +48,7 @@ function Layout({ notice: n }: { notice: LayoutNotice }) {
         {[...n.issues].sort((a, b) => ISSUE_ORDER.indexOf(a.kind) - ISSUE_ORDER.indexOf(b.kind)).slice(0, shown).map((i, k) => (
           <p key={k} className="text-ink-500" title={ISSUE_INFO[i.kind].hint}>
             {i.detail}
+            {i.hint && <span className="text-ink-400"> → {i.hint}</span>}
           </p>
         ))}
         {n.issues.length > shown && <p className="text-ink-400">et {n.issues.length - shown} autres</p>}

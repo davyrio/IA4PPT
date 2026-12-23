@@ -16,6 +16,7 @@ export interface CheckIssue {
   /** Position de la diapositive (1 = première) */
   index: number;
   detail: string;
+  hint?: string;
   shapeIds?: string[];
 }
 
@@ -24,12 +25,16 @@ export interface CheckReport {
   slides: number;
   ms: number;
   issues: CheckIssue[];
+  /** Relecture par l'IA comprise : diapositives relues, envoyées au modèle, en échec, et coût (dollars) */
+  ai?: { read: number; asked: number; failed: number; error?: string; cost: number; stopped?: boolean };
   /** Polices de la charte (pour la correction) */
   fonts: { heading: string; body: string };
 }
 
 export const ISSUE_INFO: Record<IssueKind, { label: string; hint: string }> = {
   todo: { label: 'À compléter', hint: 'Remplacez les mentions « [à compléter] » par les informations attendues.' },
+  visual: { label: 'Lisibilité et équilibre', hint: "Relevé par l'IA d'après l'image de la diapositive : à vous de juger." },
+  finish: { label: 'Finitions', hint: "Détails relevés par l'IA d'après l'image de la diapositive : à vous de juger." },
   overlap: { label: 'Chevauchement', hint: 'Déplacez ou réduisez l\'un des deux éléments.' },
   outside: { label: 'Hors de la diapositive', hint: 'Ramenez l\'élément dans la diapositive ou réduisez-le.' },
   small: { label: 'Texte trop petit', hint: 'Agrandissez le texte ou raccourcissez-le : en dessous de 9 points, il ne se lit pas une fois projeté.' },
@@ -42,7 +47,7 @@ export const ISSUE_INFO: Record<IssueKind, { label: string; hint: string }> = {
 };
 
 /** Ordre d'affichage : ce qui se voit le plus en présentation d'abord. */
-export const ISSUE_ORDER: IssueKind[] = ['overlap', 'overflow', 'outside', 'contrast', 'small', 'todo', 'layout', 'font', 'color', 'empty'];
+export const ISSUE_ORDER: IssueKind[] = ['overlap', 'overflow', 'outside', 'contrast', 'visual', 'small', 'todo', 'layout', 'font', 'color', 'empty', 'finish'];
 
 const SYMBOL_FONTS = /^(wingdings|webdings|symbol|segoe ui (emoji|symbol)|marlett)/i;
 const norm = (f: string) => f.trim().toLowerCase();

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Check, History, ListTree, Loader2, Lock, Unlock, MessageSquarePlus, Minimize2, PenLine, RotateCcw, Shapes, Sparkles, Square, Undo2, X } from 'lucide-react';
+import { AlertCircle, Check, ScanEye, History, ListTree, Loader2, Lock, Unlock, MessageSquarePlus, Minimize2, PenLine, RotateCcw, Shapes, Sparkles, Square, Undo2, X } from 'lucide-react';
 import { visualChoices } from '../edit/slides';
 import { thumbUrl } from '../state/library';
 import { useStore } from '../state/store';
@@ -30,7 +30,7 @@ function RunningLine({ since, thought }: { since?: number; thought?: string }) {
 }
 
 export default function SlideBar() {
-  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, layoutNotice, closed, closeMessages, reopenMessages, autoAsk, requestAutoApply } = useStore();
+  const { selected, slideTask, slideAction, undoSlideAction, dismissSlideTask, busy, stop, configured, template, goToSlide, syncSlideToPlan, isLocked, setSlideLock, proposal, proposeFor, applyProposal, dismissProposal, manualEdits, structureNotice, layoutNotice, closed, closeMessages, reopenMessages, autoAsk, requestAutoApply, reviewSelected } = useStore();
   const [picking, setPicking] = useState<false | 'pattern' | 'visual'>(false);
   const [choices, setChoices] = useState<{ id: string; label: string }[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -243,6 +243,9 @@ export default function SlideBar() {
         </button>
         <button className={btn} disabled={off || (s.inexia && !s.spec)} onClick={() => slideAction({ type: 'reword' })} title="Reformuler les textes, plus clairs et plus percutants">
           <PenLine className="h-3 w-3" /> Reformuler
+        </button>
+        <button className={btn} disabled={busy} onClick={reviewSelected} title="L'IA regarde l'image de cette diapositive et signale ce qui gêne la lecture ; rien n'est modifié">
+          <ScanEye className="h-3 w-3" /> Relire
         </button>
         <button
           className={btn}

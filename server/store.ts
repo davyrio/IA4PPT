@@ -66,6 +66,8 @@ export interface ModelsConfig {
   updatedBy?: string;
   /** Modèle proposé par défaut (parmi les autorisés) */
   default?: string;
+  /** Modèle qui relit l'image des diapositives ; absent : celui de l'utilisateur */
+  review?: string;
   allowed: { id: string; label?: string }[];
 }
 

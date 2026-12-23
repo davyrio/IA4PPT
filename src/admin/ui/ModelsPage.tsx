@@ -77,6 +77,7 @@ function Models() {
   const [data, setData] = useState<{ config: ModelsConfig; available: ProxyModel[]; error?: string } | null>(null);
   const [allowed, setAllowed] = useState<Map<string, string>>(new Map());
   const [def, setDef] = useState<string | undefined>();
+  const [review, setReview] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [q, setQ] = useState('');
@@ -89,6 +90,7 @@ function Models() {
         setData(d);
         setAllowed(new Map(d.config.allowed.map((a) => [a.id, a.label ?? ''])));
         setDef(d.config.default);
+        setReview(d.config.review ?? '');
       })
       .catch((e) => notify(fail(e), 'error'))
       .finally(() => setLoading(false));
@@ -105,13 +107,14 @@ function Models() {
     else next.set(id, '');
     setAllowed(next);
     if (def === id && !next.has(id)) setDef(undefined);
+    if (review === id && !next.has(id)) setReview('');
     if (!def && next.has(id)) setDef(id);
   };
 
   const save = async () => {
     setSaving(true);
     try {
-      const r = await putModels({ allowed: [...allowed].map(([id, label]) => ({ id, label: label || undefined })), default: def });
+      const r = await putModels({ allowed: [...allowed].map(([id, label]) => ({ id, label: label || undefined })), default: def, review: review || undefined });
       setData((d) => (d ? { ...d, config: r.config } : d));
       setDef(r.config.default);
       notify(`Modèles enregistrés (version ${r.config.version}).`);
@@ -124,8 +127,10 @@ function Models() {
 
   const available = useMemo(() => data?.available ?? [], [data]);
   const shown = available.filter((m) => (!onlyAllowed || allowed.has(m.id)) && (!q.trim() || `${m.id} ${m.provider ?? ''}`.toLowerCase().includes(q.trim().toLowerCase())));
+  // Relecture sur image : parmi les modèles autorisés, sauf ceux que le proxy déclare sans lecture d'image
+  const readers = available.filter((m) => (!allowed.size || allowed.has(m.id)) && (m.vision !== false || m.id === review) && (!m.mode || /chat|responses/.test(m.mode)));
   const gone = [...allowed.keys()].filter((id) => available.length && !available.some((m) => m.id === id));
-  const changed = data ? JSON.stringify([...allowed].sort()) !== JSON.stringify(data.config.allowed.map((a) => [a.id, a.label ?? '']).sort()) || def !== data.config.default : false;
+  const changed = data ? JSON.stringify([...allowed].sort()) !== JSON.stringify(data.config.allowed.map((a) => [a.id, a.label ?? '']).sort()) || def !== data.config.default || review !== (data.config.review ?? '') : false;
 
   return (
     <Card
@@ -181,6 +186,20 @@ function Models() {
               </button>
             ))}
           </Notice>
+        </div>
+      )}
+      {!loading && available.length > 0 && (
+        <div className="border-b border-ink-100 px-5 py-4 dark:border-ink-800">
+          <Field label="Modèle de relecture des diapositives" hint="Regarde l'image des diapositives pour repérer les défauts de mise en page. Un modèle économique suffit souvent. Il sert aux utilisateurs dont la clé y a droit ; les autres gardent leur modèle.">
+            <select className="field max-w-md" value={review} onChange={(e) => setReview(e.target.value)}>
+              <option value="">Celui choisi par l'utilisateur</option>
+              {readers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {allowed.get(m.id) || m.id} ({price(m.inputPerM)} / {price(m.outputPerM)} par M jetons)
+                </option>
+              ))}
+            </select>
+          </Field>
         </div>
       )}
       {!loading && available.length > 0 && (

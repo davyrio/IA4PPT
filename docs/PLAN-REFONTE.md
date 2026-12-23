@@ -603,8 +603,8 @@ Un tableau en échec (défaut ci-dessus, corrigé et refait avec « Refaire »).
 ## 8. Lot 3 : relecture visuelle, puis Skills (plan validé le 23/12/2026)
 
 ### Relecture visuelle
-- **R1. Mesures, sans IA** (`src/edit/layout.ts`) : textes mesurés avec leur police ; chevauchements, texte hors de son cadre ou de la diapositive, texte trop petit, texte presque invisible. Contrôle d'une diapositive modifiée quand on la quitte, et dans « Vérifier la présentation ».
-- **R2. Regard de l'IA à la demande** : image de la diapositive envoyée au modèle. Bouton « Relire » sur la carte de la diapositive ; relecture de la présentation à côté de « Refaire le plan ».
+- **R1 (fait). Mesures, sans IA** (`src/edit/layout.ts`) : textes mesurés avec leur police ; chevauchements, texte hors de son cadre ou de la diapositive, texte trop petit, texte presque invisible. Contrôle d'une diapositive modifiée quand on la quitte, et dans « Vérifier la présentation ».
+- **R2 (fait, `src/edit/review.ts`). Regard de l'IA à la demande** (une diapositive inchangée n'est pas renvoyée au modèle tant que le volet reste ouvert) : image de la diapositive envoyée au modèle. Bouton « Relire » sur la carte de la diapositive ; relecture de la présentation à côté de « Refaire le plan ».
 - **R3. Corrections** : liste fermée d'actions, annulables, un seul nouveau contrôle après correction.
 - **R4. Automatisation de R2** : seulement les diapositives modifiées, jamais deux fois le même état, après un temps sans modification, par lots, plafond réglé dans l'administration.
 

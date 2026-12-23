@@ -8,11 +8,14 @@ import type { TemplateProfile } from '../template/profile';
  * se voie) : chaque texte est mesuré avec sa police, et c'est la place qu'il occupe qui est comparée.
  */
 
-export type LayoutKind = 'overlap' | 'overflow' | 'outside' | 'small' | 'contrast';
+/** `visual` et `finish` : remarques de l'IA d'après l'image (review.ts) ; les autres sont mesurés */
+export type LayoutKind = 'overlap' | 'overflow' | 'outside' | 'small' | 'contrast' | 'visual' | 'finish';
 
 export interface LayoutIssue {
   kind: LayoutKind;
   detail: string;
+  /** Geste conseillé par l'IA */
+  hint?: string;
   shapeIds: string[];
 }
 

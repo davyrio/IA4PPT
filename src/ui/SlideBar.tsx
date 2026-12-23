@@ -210,7 +210,7 @@ export default function SlideBar() {
       <div className="mt-0.5 flex flex-wrap items-center gap-0.5">
         {proposable && (
           <button className={btn} disabled={off || offer?.loading} onClick={() => proposeFor(s.id)} title={settings.autoApply ? "L'IA choisit et applique une mise en forme adaptée au contenu (mode Auto) ; « Annuler » retrouve l'original" : "L'IA propose une mise en forme adaptée au contenu ; rien n'est modifié sans votre accord"}>
-            <Sparkles className="h-3 w-3" /> {settings.autoApply ? 'Mettre en forme' : 'Proposer une mise en forme'}
+            <Sparkles className="h-3 w-3" /> Mettre en forme
           </button>
         )}
         {s.added && (

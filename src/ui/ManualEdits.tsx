@@ -85,7 +85,7 @@ function Structure({ notice: n }: { notice: StructureNotice }) {
               <>
                 {' · '}
                 <button className="font-medium text-amber-800 underline underline-offset-2 disabled:opacity-50 dark:text-amber-300" disabled={busy} onClick={() => proposeFor(a.slideId)}>
-                  Proposer une mise en forme
+                  Mettre en forme
                 </button>
               </>
             )}

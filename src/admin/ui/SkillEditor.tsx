@@ -5,9 +5,12 @@ import type { SkillContent, SkillDef } from '../../skills/types';
 import { Badge, Card, Empty, Field, Loading, Notice, Page, Switch } from './kit';
 import { go, useAdmin, when } from './hooks';
 import OutlineTab from './SkillOutlineTab';
+import FiguresTab from './SkillFiguresTab';
+import type { Trial } from '../../skills/trial';
+import { checkFigures } from '../../data/formula';
 import { Remove, SetDraft } from './SkillParts';
 
-type Tab = 'general' | 'consignes' | 'donnees' | 'trame' | 'versions';
+type Tab = 'general' | 'consignes' | 'donnees' | 'calculs' | 'trame' | 'versions';
 
 const contentOf = ({ name, description, instructions, references, inputs, connectors, outline, figures }: SkillDef): SkillContent => ({ name, description, instructions, references, inputs, connectors, outline, figures });
 const newId = () => Math.random().toString(36).slice(2, 10);
@@ -18,6 +21,7 @@ export default function SkillEditor({ id }: { id: string }) {
   const [draft, setDraftState] = useState<SkillContent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('general');
+  const [trial, setTrial] = useState<Trial>(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<'delete' | 'leave' | null>(null);
 
@@ -63,6 +67,8 @@ export default function SkillEditor({ id }: { id: string }) {
     });
   const publish = (enabled: boolean) =>
     run(async () => {
+      const bad = enabled ? checkFigures(saved.figures) : new Map<string, string>();
+      if (bad.size) throw new Error(`Formule à corriger avant de publier : ${[...bad].slice(0, 3).map(([k, v]) => `${k} (${v})`).join(', ')}.`);
       const s = await publishSkill(id, enabled);
       setSaved((x) => x && { ...x, enabled: s.enabled });
       notify(enabled ? 'Skill publié : il apparaît dans InexIA.' : 'Skill retiré : il redevient un brouillon.');
@@ -84,6 +90,7 @@ export default function SkillEditor({ id }: { id: string }) {
     ['general', 'Général'],
     ['consignes', 'Consignes', draft.references.length || undefined],
     ['donnees', 'Fichiers et données', draft.inputs.length + draft.connectors.length || undefined],
+    ['calculs', 'Calculs', draft.figures.length || undefined],
     ['trame', 'Trame', draft.outline.sections.reduce((n, s) => n + s.slides.length, 0) || undefined],
     ['versions', 'Versions'],
   ];
@@ -143,7 +150,8 @@ export default function SkillEditor({ id }: { id: string }) {
       {tab === 'general' && <General saved={saved} draft={draft} setDraft={setDraft} changed={changed} busy={busy} publish={publish} />}
       {tab === 'consignes' && <Instructions draft={draft} setDraft={setDraft} />}
       {tab === 'donnees' && <Inputs draft={draft} setDraft={setDraft} />}
-      {tab === 'trame' && <OutlineTab draft={draft} setDraft={setDraft} />}
+      {tab === 'calculs' && <FiguresTab draft={draft} setDraft={setDraft} trial={trial} setTrial={setTrial} />}
+      {tab === 'trame' && <OutlineTab draft={draft} setDraft={setDraft} trial={trial} />}
       {tab === 'versions' && (
         <Versions
           id={id}

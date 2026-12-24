@@ -2,6 +2,7 @@ import { AlertTriangle, BookOpenCheck, Check, Circle, Loader2, Paperclip, X } fr
 import { useStore } from '../state/store';
 import { matchInputs } from '../skills/client';
 import type { SkillSummary } from '../skills/types';
+import FiguresPanel from './FiguresPanel';
 
 export function SkillList({ list, empty, active, onPick }: { list: SkillSummary[]; empty: string; active?: number; onPick: (s: SkillSummary) => void }) {
   if (!list.length) return <p className="px-2 py-1.5 text-[12px] text-ink-500">{empty}</p>;
@@ -84,6 +85,7 @@ export function SkillChip({ files, onAttach }: { files: string[]; onAttach: () =
           ))}
         </ul>
       )}
+      {def && <FiguresPanel def={def} />}
       {offline.map((c) => (
         <p key={c!.id} className="mt-1 flex items-start gap-1.5 text-amber-800 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /> {c!.connected ? `Le connecteur ${c!.name} est désactivé` : `Connectez-vous à ${c!.name}`} dans « + », Connecteurs.

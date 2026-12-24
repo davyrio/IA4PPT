@@ -4,7 +4,8 @@ import { Attachment } from '../llm/attachments';
 import { LLMSettings } from '../state/settings';
 import { patternLabel, PATTERNS } from '../planner/catalog';
 import { libraryVisual } from '../state/library';
-import { trameSlide } from '../skills/active';
+import { activeSkillDef, trameSlide } from '../skills/active';
+import { dataSpec } from '../skills/figures';
 import { PlanDoc, PlanSlide, sectionNumbers } from '../planner/plan';
 import { Rect } from '../template/profile';
 import { reserve } from './compose';
@@ -112,6 +113,9 @@ export async function writeSlideContent(opts: {
   const files = opts.attachments?.length && opts.attachments.reduce((n, a) => n + (a.dataUrl?.length ?? a.text?.length ?? 0), 0) <= FILES_PER_SLIDE_MAX ? opts.attachments : undefined;
   const { plan, slide } = opts;
   const pattern = slide.pattern;
+  // Trame avec données : tableau, graphique ou chiffres posés par le code, sans rédaction
+  const posed = opts.whole ? undefined : dataSpec(activeSkillDef(), trameSlide(slide.trame), pattern, slide.content);
+  if (posed) return posed;
   const def = PATTERNS.find((p) => p.id === pattern);
   const chosen = libraryVisual(slide.visual);
   const expected = trameSlide(slide.trame)?.content;

@@ -244,7 +244,10 @@ function comparison(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'c
   return rest.y + headH + 0.2 + s.rows.length * rowH;
 }
 
-function table(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'table'>, st: Style) {
+/** Valeur chiffrée d'un tableau : « 1 234 € », « +12,5 % », « 45 jours », « n.d. » */
+const FIGURE = /^[-+−]?\d[\d\s\u00a0\u202f.,]*(%|€|k€|M€|pts?|jours?|j|h)?$|^n\.d\.$/i;
+
+function table(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'table'> & { strong?: number[] }, st: Style) {
   const rest = reserve(area, s.takeaway);
   const rows = [s.headers, ...s.rows];
   const n = s.headers.length;
@@ -252,6 +255,11 @@ function table(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'table'
   const widest = Math.max(...rows.flat().map((c) => c.length), 1);
   const size = widest > 60 || rows.length > 13 ? 10 : widest > 35 || rows.length > 9 ? 11 : 12;
   const border = { color: st.rule, weight: 0.75 };
+  // Colonnes de chiffres : alignées à droite, titre compris
+  const right = s.headers.map((_, j) => {
+    const filled = s.rows.map((r) => r[j]?.trim()).filter(Boolean);
+    return j > 0 && filled.length > 0 && filled.filter((c) => FIGURE.test(c)).length >= filled.length * 0.7;
+  });
   const weight = s.headers.map((_, j) => Math.sqrt(Math.max(6, ...rows.map((r) => r[j].length))));
   const sum = weight.reduce((x, y) => x + y, 0);
   // Largeur du tableau = somme exacte des colonnes : PowerPoint refuse le moindre écart d'arrondi
@@ -271,13 +279,14 @@ function table(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'table'
       horizontalAlignment: 'Left',
     },
     specificCellProperties: rows.map((r, i) =>
-      r.map((_, j) =>
-        i === 0
+      r.map((_, j) => ({
+        ...(right[j] ? { horizontalAlignment: 'Right' as const } : {}),
+        ...(i === 0
           ? { font: { name: st.heading, size: 11, bold: true, color: st.accent }, borders: { bottom: { color: st.accent, weight: 1.5 } } }
-          : j === 0
-            ? { font: { name: st.body, size, bold: true, color: st.text } }
-            : {}
-      )
+          : j === 0 || s.strong?.includes(i - 1)
+            ? { font: { name: st.body, size, bold: j === 0 ? !s.strong?.length || s.strong.includes(i - 1) : true, color: st.text }, ...(s.strong?.includes(i - 1) ? { fill: { color: st.panel } } : {}) }
+            : {}),
+      }))
     ),
   });
   t.name = 'inexia-table';

@@ -5,6 +5,8 @@ import type { SkillContent, SkillOutline, SkillSection, SkillSlide } from '../..
 import PatternThumb from '../../ui/PatternThumb';
 import { Badge, Card, Empty, Field, Switch } from './kit';
 import { Remove, SetDraft } from './SkillParts';
+import SlideDataField from './SlideDataField';
+import type { Trial } from '../../skills/trial';
 
 const newId = () => Math.random().toString(36).slice(2, 10);
 const newSlide = (): SkillSlide => ({ id: newId(), title: '', message: '', pattern: 'cards', content: '', required: true, condition: '', data: '' });
@@ -17,7 +19,7 @@ function moved<T>(a: T[], i: number, by: number): T[] {
 }
 
 /** Trame : parties et diapositives que le plan doit respecter. */
-export default function OutlineTab({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }) {
+export default function OutlineTab({ draft, setDraft, trial }: { draft: SkillContent; setDraft: SetDraft; trial: Trial }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const o = draft.outline;
   const setOutline = (f: (o: SkillOutline) => SkillOutline) => setDraft((d) => ({ ...d, outline: f(d.outline) }));
@@ -128,14 +130,15 @@ export default function OutlineTab({ draft, setDraft }: { draft: SkillContent; s
                       <Field label="Contenu attendu" hint="Ce que la diapositive doit montrer, et ce qu'il faut éviter.">
                         <textarea className="field min-h-20" value={x.content} onChange={(e) => setSlide(s.id, x.id, { content: e.target.value })} />
                       </Field>
-                      <Field label="Message sous le titre" hint="Vide : rédigé par l'IA selon le contenu.">
+                      <SlideDataField slide={x} figures={draft.figures} trial={trial} onChange={(data) => setSlide(s.id, x.id, { data })} />
+                      <Field label="Message sous le titre" hint="Vide : rédigé par l'IA selon le contenu. Calculs entre accolades : « L'activité {TENDANCE(ca)} ».">
                         <input className="field" value={x.message} onChange={(e) => setSlide(s.id, x.id, { message: e.target.value })} />
                       </Field>
                       <div className="flex flex-wrap items-center gap-3 text-[13px]">
                         <label className="flex items-center gap-2">
                           <Switch checked={x.required} onChange={(v) => setSlide(s.id, x.id, { required: v })} label="Obligatoire" /> Obligatoire
                         </label>
-                        {!x.required && <input className="field min-w-60 flex-1" aria-label="Condition" placeholder="À garder si… (données sociales complètes, au moins 3 exercices…)" value={x.condition} onChange={(e) => setSlide(s.id, x.id, { condition: e.target.value })} />}
+                        {!x.required && <input className="field min-w-60 flex-1" aria-label="Condition" placeholder="À garder si… (en clair), ou une formule : =exercices >= 3" value={x.condition} onChange={(e) => setSlide(s.id, x.id, { condition: e.target.value })} />}
                       </div>
                     </div>
                   )}

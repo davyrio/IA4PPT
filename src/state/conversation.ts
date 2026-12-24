@@ -56,6 +56,8 @@ export interface BuildSummary {
   ms: number;
   /** Diapositives contenant « [à compléter] » (anciennes versions : titres seuls) */
   todo: (SlideRef | string)[];
+  /** Chiffres écrits par l'IA et introuvables dans les données connues */
+  unsourced?: (SlideRef & { numbers: string[] })[];
   failed: (Partial<SlideRef> & { title: string; error: string })[];
   stopped?: boolean;
   /** Création interrompue (arrêt ou erreur) : diapositives créées jusque-là */

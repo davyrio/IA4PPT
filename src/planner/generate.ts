@@ -1,4 +1,4 @@
-import { LLMClient, LLMProgress, WebSource } from '../llm/client';
+import { ConnectorTools, LLMClient, LLMProgress, toolOptions, WebSource } from '../llm/client';
 import { toolDataOf } from '../connectors/tools';
 import { Attachment } from '../llm/attachments';
 import { LLMSettings } from '../state/settings';
@@ -36,6 +36,8 @@ export async function generatePlan(opts: {
   skill?: string;
   /** Trame du Skill : respectée par le plan */
   outline?: SkillOutline;
+  /** Lecture et calcul sur les fichiers joints */
+  tools?: ConnectorTools;
   onSources?: (s: WebSource[]) => void;
   /** Avancement : réflexion du modèle et JSON du plan produit jusqu'ici */
   onProgress?: (p: LLMProgress) => void;
@@ -48,7 +50,7 @@ export async function generatePlan(opts: {
   const locked = lockedSlides(keep).map(({ id, title, message, pattern, content }) => ({ id, title, message, pattern, content }));
   const draft = await client.structured(
     [
-      { role: 'system', content: planSystemPrompt(patterns, charter) + (opts.skill ?? '') + (trame ? outlinePrompt(trame) : '') },
+      { role: 'system', content: planSystemPrompt(patterns, charter) + (opts.skill ?? '') + (trame ? outlinePrompt(trame) : '') + (opts.tools?.prompt ? `\n\n${opts.tools.prompt}` : '') },
       {
         role: 'user',
         content: planUserPrompt(transcriptOf(opts.messages), opts.current ? JSON.stringify(toDraft(opts.current)) : undefined, !!opts.attachments?.length, opts.settings.webSearch, locked.length ? JSON.stringify(locked) : undefined),
@@ -57,7 +59,7 @@ export async function generatePlan(opts: {
     ],
     planSchema(patterns, !!trame),
     'plan_presentation',
-    { signal: opts.signal, webSearch: opts.settings.webSearch, onSources: opts.onSources, onProgress: opts.onProgress }
+    { signal: opts.signal, webSearch: opts.settings.webSearch, onSources: opts.onSources, onProgress: opts.onProgress, ...toolOptions(opts.tools) }
   );
   if (!draft.sections.some((s) => s.slides.length)) throw new Error('Le plan proposé ne contient aucune diapositive');
   const plan = fromDraft(draft as PlanDraft, (opts.current?.revision ?? 0) + 1, opts.settings.model, keep);

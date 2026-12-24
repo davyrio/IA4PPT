@@ -6,6 +6,8 @@ import { lockedSlides, PlanDoc } from '../planner/plan';
 import { Rect, TemplateProfile } from '../template/profile';
 import { buildDeck, Deck, DeckItem } from './deck';
 import { writeSlideContent } from './content';
+import { unsourced } from '../data/verify';
+import type { ConnectorTools } from '../llm/client';
 import { AnySpec, SpecOf } from './specs';
 import { placeChart } from './chart';
 import { chartAsTable, chartBoxes, readableAccent, compose, hasTodo, labelledParas, mix, reserve, Style, takeaway } from './compose';
@@ -47,6 +49,8 @@ export interface BuildResult {
   images: (PlacedPhoto & { slideTitle: string })[];
   /** Diapositives qui contiennent des éléments « [à compléter] » */
   todo: { title: string; slideId: string }[];
+  /** Chiffres absents des données connues (fichiers, conversation, calculs) */
+  unsourced: { title: string; slideId: string; numbers: string[] }[];
   /** Échecs (rédaction, mise en forme, image), rattachés à leur diapositive quand elle existe */
   failed: { title: string; error: string; slideId?: string }[];
   ms: number;
@@ -320,6 +324,10 @@ export async function buildPresentation(opts: {
   attachments?: Attachment[];
   /** Série précédente à remplacer : supprimée seulement si la nouvelle va au bout */
   replace?: string[];
+  /** Lecture et calcul sur les fichiers joints, pour la rédaction */
+  tools?: ConnectorTools;
+  /** Tout ce que l'on sait (échanges, fichiers, calculs) : un chiffre qui n'y figure pas est signalé */
+  facts?: string;
 }): Promise<BuildResult> {
   const buildId = `b${Date.now().toString(36)}`;
   const t0 = performance.now();
@@ -336,7 +344,7 @@ export async function buildPresentation(opts: {
   const emit = (patch: Partial<BuildProgress>) => opts.onProgress?.({ ...Object.assign(progress, patch) });
   emit({});
 
-  const result: BuildResult = { slideIds: [], created: 0, kept: 0, todo: [], failed: [], images: [], sources: [], ms: 0 };
+  const result: BuildResult = { slideIds: [], created: 0, kept: 0, todo: [], unsourced: [], failed: [], images: [], sources: [], ms: 0 };
 
   // Rédaction en parallèle (au plus CONCURRENCY appels à la fois), dans l'ordre du déroulé
   const specs = new Map<string, Promise<AnySpec>>();
@@ -357,6 +365,7 @@ export async function buildPresentation(opts: {
           attachments: opts.attachments,
           signal: opts.signal,
           area: profile.contentArea,
+          tools: opts.tools,
           onSources: (s) => result.sources.push(...s),
           onProgress: (p) => {
             const t = lastThought(p.thinking, 140);
@@ -446,6 +455,8 @@ export async function buildPresentation(opts: {
     result.slideIds.push(r.slideId);
     if (item.kind === 'cover' && /\[à compléter/i.test(`${item.title} ${item.subtitle ?? ''}`)) result.todo.push({ title: 'Couverture', slideId: r.slideId });
     if (item.kind === 'content') {
+      const odd = spec && opts.facts ? unsourced(specText(spec), `${opts.facts}\n${item.slide.title}\n${item.slide.message}\n${item.slide.content}`) : [];
+      if (odd.length) result.unsourced.push({ title: item.title, slideId: r.slideId, numbers: odd.slice(0, 8) });
       if (todoTitles.has(item.title)) result.todo.push({ title: item.title, slideId: r.slideId });
       for (const f of result.failed) if (f.title === item.title) f.slideId ??= r.slideId;
     }

@@ -42,7 +42,10 @@ import { fetchSkill, fetchSkills } from '../skills/client';
 import { setActiveSkill } from '../skills/active';
 import { skillChatPrompt, skillPlanPrompt, skillWritePrompt } from '../skills/prompt';
 import type { SkillDef, SkillSummary } from '../skills/types';
-import { connectorToolkit, toolDataOf, ToolUse } from '../connectors/tools';
+import { connectorToolkit, toolDataOf, toolResult, ToolUse } from '../connectors/tools';
+import { dataToolkit, mergeToolkits, wantedInfo } from '../data/tools';
+import { hasData, setDataScope } from '../data/session';
+import { figuresText, resolveOutline } from '../skills/figures';
 
 /** Identifiants des diapositives, dans l'ordre de la présentation. */
 const existingSlideIds = () =>
@@ -121,6 +124,28 @@ export function fullAttachments(m: Message): Attachment[] | undefined {
 /** Tous les fichiers joints de la conversation (pour le plan et la rédaction). */
 export function conversationAttachments(messages: Message[]): Attachment[] {
   return messages.flatMap((m) => fullAttachments(m) ?? []);
+}
+
+/** Tout ce qui a été dit, joint, consulté ou calculé : sert à repérer un chiffre sans origine. */
+function factsOf(messages: Message[], skill?: SkillDef): string {
+  const seen = messages.flatMap((m) => m.tools ?? []).map((u) => toolResult(u.id) ?? '');
+  return [...messages.map((m) => m.content), ...conversationAttachments(messages).map((a) => a.text ?? ''), ...seen, skill ? skill.instructions + figuresText(skill) : ''].join('\n');
+}
+
+/** Lecture des classeurs joints et calculs, pour l'IA. */
+function localTools(messages: Message[], skill: SkillDef | undefined, connected = false) {
+  const slides = skill?.outline.sections.flatMap((s) => s.slides) ?? [];
+  return dataToolkit({
+    figures: skill?.figures ?? [],
+    wanted: wantedInfo(skill?.figures ?? [], slides.flatMap((x) => [x.data, x.message, x.title, x.condition])),
+    calc: connected || !!skill?.figures.length || hasData(),
+    source: () => factsOf(messages),
+  });
+}
+/** Mêmes outils pour une rédaction hors conversation (plan, diapositives). */
+function writerTools(messages: Message[], skill: SkillDef | undefined): ConnectorTools | undefined {
+  const kit = hasData() ? localTools(messages, skill) : null;
+  return kit ? { specs: kit.specs, prompt: kit.prompt, onToolCall: async (call) => (await kit.run(call)).output } : undefined;
 }
 
 /** Messages envoyés au modèle de conversation : les cartes de plan sont converties en texte. */
@@ -396,6 +421,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [skillRef?.id, skillRef?.code, loadSkill]); // eslint-disable-line react-hooks/exhaustive-deps
   const skill = useMemo<Store['skill']>(() => (skillRef ? { ref: skillRef, def: skillDef?.id === skillRef.id ? skillDef.def : undefined, error: skillDef?.id === skillRef.id ? skillDef.error : undefined } : null), [skillRef, skillDef]);
   const pickSkill = useCallback<Store['pickSkill']>((s) => setConversation((c) => ({ ...c, updatedAt: new Date().toISOString(), skill: s ? { id: s.id, name: s.name, ...(s.enabled ? {} : { code: s.code }) } : undefined })), []);
+  // Données des calculs : classeurs et balances de cette conversation seulement
+  useEffect(() => setDataScope(conversation.id, conversationAttachments(conversation.messages)), [conversation.id, conversation.messages]);
   /** Demande de l'utilisateur donnée au rédacteur, précédée de la méthode du Skill. */
   const briefOf = useCallback((messages: Message[], max: number) => (activeSkill.current ? skillWritePrompt(activeSkill.current) : '') + transcriptOf(messages).slice(-max), []);
   const [userModels, setUserModels] = useState<LLMModel[] | null>(null);
@@ -529,20 +556,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       abortRef.current = controller;
       const currentId = latestPlanId(history);
       setPlanProgress(null);
+      setDataScope(conversationRef.current.id, conversationAttachments(history));
+      const method = activeSkill.current;
       try {
+        const trame = method && resolveOutline(method);
         const plan = await generatePlan({
           settings,
           profile,
           messages: history,
           current: history.find((m) => m.id === currentId)?.plan,
           discarded,
-          skill: activeSkill.current && skillPlanPrompt(activeSkill.current),
-          outline: activeSkill.current?.outline,
+          skill: method && skillPlanPrompt(method),
+          outline: trame?.outline,
+          tools: writerTools(history, method),
           attachments: conversationAttachments(history),
           signal: controller.signal,
           onSources: (sources) => patchMessage(card.id, { sources }),
           onProgress: (p) => setPlanProgress({ id: card.id, p }),
         });
+        if (trame?.dropped.length) plan.notes = `${plan.notes} Omises faute de données : ${trame.dropped.map((t) => `« ${t} »`).join(', ')}.`.trim();
         patchMessage(card.id, { plan, content: plan.notes, status: 'done' });
         if (settings.directBuild) setPendingBuild(card.id);
       } catch (e) {
@@ -566,7 +598,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     async (uses: ToolUse[], signal?: AbortSignal, onUse?: (u: ToolUse) => void): Promise<ConnectorTools | undefined> => {
       const fresh = await listUserConnectors().catch(() => connectors ?? []);
       const active = fresh.filter((c) => !settings.connectorsOff.includes(c.id));
-      const kit = await connectorToolkit(active, markLoggedOut).catch(() => null);
+      const kit = mergeToolkits(await connectorToolkit(active, markLoggedOut).catch(() => null), localTools(conversationRef.current.messages, activeSkill.current, active.some((c) => c.connected)));
       if (!kit) return undefined;
       return {
         specs: kit.specs,
@@ -621,7 +653,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const fresh = await listUserConnectors().catch(() => connectors ?? []);
       if (fresh !== connectors) setConnectors(fresh);
       const active = fresh.filter((c) => !settings.connectorsOff.includes(c.id));
-      const kit = await connectorToolkit(active, markLoggedOut).catch(() => null);
+      const online = await connectorToolkit(active, markLoggedOut).catch(() => null);
       const uses: ToolUse[] = [];
       const setUses = () => patchMessage(answer.id, { tools: uses.slice() });
 
@@ -630,6 +662,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (template.status === 'ready' && template.source === 'document') open = await Promise.all([slideTitles(), readSelectedSlide().catch(() => undefined)]).then(([slides, sel]) => ({ slides, selected: sel?.index })).catch(() => ({ slides: [] }));
 
       const method = await loadSkill(conversationRef.current.skill);
+      setDataScope(conversationRef.current.id, conversationAttachments(history));
+      const kit = mergeToolkits(online, localTools(history, method, !!online?.specs.length));
       const offline = (method?.connectors ?? []).filter((id) => !active.some((c) => c.id === id && c.connected)).map((id) => fresh.find((c) => c.id === id)?.name ?? id);
       const system = systemPrompt(template, open) + (method ? `\n\n${skillChatPrompt(method, conversationAttachments(history).map((a) => a.name), offline)}` : '') + (kit?.prompt ? `\n\n${kit.prompt}` : '');
       const messages: ChatMessage[] = [{ role: 'system', content: system }, ...toChatMessages(history)];
@@ -771,6 +805,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           profile: template.profile,
           settings,
           brief: briefOf(conversation.messages, 6000),
+          tools: writerTools(conversation.messages, activeSkill.current),
+          facts: hasData() || activeSkill.current?.figures.length ? factsOf(conversation.messages, activeSkill.current) : undefined,
           attachments: conversationAttachments(conversation.messages),
           signal: controller.signal,
           replace,
@@ -788,6 +824,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             kept: r.kept,
             ms: r.ms,
             todo: r.todo,
+            unsourced: r.unsourced,
             failed: it?.error ? [{ title: 'Création interrompue', error: it.error }, ...r.failed] : r.failed,
             images: r.images,
             sources: r.sources,

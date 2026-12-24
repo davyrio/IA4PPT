@@ -1,4 +1,5 @@
 import { matchInputs } from './client';
+import { figuresText } from './figures';
 import type { SkillDef } from './types';
 
 /** Consignes d'un Skill données au modèle, selon l'étape. */
@@ -35,12 +36,12 @@ export function skillChatPrompt(s: SkillDef, files: string[], offline: string[] 
   return `## Skill choisi par l'utilisateur
 ${FRAME}
 
-${block(s, CHAT_REFS)}${inputsText(s, files, offline)}
+${block(s, CHAT_REFS)}${inputsText(s, files, offline)}${figuresText(s)}
 
 Déroulé avec un Skill :
 - Si des données obligatoires manquent, demande-les toutes en un seul message court, et attends. Si l'utilisateur préfère avancer sans, continue : ce qui manque sera marqué « à compléter ».
 - Dès que tu as l'essentiel (données collectées avec les outils si le Skill le demande), déclenche le plan, sans demander d'autre confirmation.
-- Signale en une ou deux phrases les contrôles en écart et ce que tu n'as pas pu obtenir.`;
+${s.figures.length ? "- Les calculs du Skill sont faits par l'application dès que les données sont là (classeur joint, ou balance lue par un connecteur, un appel par exercice, sans filtre) : ne refais pas ces calculs et ne recopie pas les tableaux dans ta réponse.\n" : ''}- Signale en une ou deux phrases les contrôles en écart et ce que tu n'as pas pu obtenir.`;
 }
 
 export const skillPlanPrompt = (s: SkillDef) => `
@@ -50,13 +51,13 @@ ${FRAME}
 
 ${block(s, CHAT_REFS)}
 
-Le plan suit ce Skill : ses diapositives, leur ordre, leurs conditions et ses commentaires types passent avant les règles générales ci-dessus (volume, variété des modèles, structure en pyramide). Ce qui est omis faute de données est signalé dans « notes ».`;
+Le plan suit ce Skill : ses diapositives, leur ordre, leurs conditions et ses commentaires types passent avant les règles générales ci-dessus (volume, variété des modèles, structure en pyramide). Ce qui est omis faute de données est signalé dans « notes ».${figuresText(s)}`;
 
 /** Pour la rédaction d'une diapositive : les règles de fond, sans la collecte. */
 export const skillWritePrompt = (s: SkillDef) => `Méthode à suivre (Skill « ${s.name} »).
 ${FRAME}
 
-${block(s, WRITE_REFS)}
+${block(s, WRITE_REFS)}${figuresText(s)}
 
 Fin de la méthode. Échanges avec l'utilisateur :
 `;

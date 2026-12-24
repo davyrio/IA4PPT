@@ -1,4 +1,5 @@
 import type { ToolCall, ToolSpec } from '../llm/client';
+import { takeConnectorResult } from '../data/session';
 import { callConnectorTool, ConnectorError, connectorTools, UserConnector } from './client';
 
 /** Appel d'outil affiché sous la réponse (le résultat lui-même n'est gardé qu'en mémoire). */
@@ -22,6 +23,10 @@ export interface ToolUse {
  */
 const results = new Map<string, string>();
 export const toolResult = (id: string) => results.get(id);
+export const keepResult = (id: string, text: string) => void results.set(id, text);
+
+/** Longueur d'un résultat transmise au modèle ; le volet, lui, garde tout pour les calculs. */
+const MODEL_RESULT = 60_000;
 
 const HISTORY_RESULT = 8_000;
 const HISTORY_TOTAL = 24_000;
@@ -116,10 +121,14 @@ export async function connectorToolkit(connectors: UserConnector[], onNeedsLogin
     if (!m) return { use: { ...use, status: 'error' as const, error: 'Outil inconnu' }, output: `Erreur : outil « ${call.name} » inconnu.` };
     try {
       const r = await callConnectorTool(m.c.id, m.tool, call.args, signal);
-      results.set(call.id, r.text);
+      // Balance comptable : gardée pour les calculs, cumulée par compte pour l'IA
+      const balance = r.isError || r.truncated ? undefined : takeConnectorResult(r.text, call.args, m.c.name);
+      const text = (balance ?? r.text).slice(0, MODEL_RESULT);
+      const truncated = r.truncated || text.length < (balance ?? r.text).length;
+      results.set(call.id, text);
       return {
-        use: { ...use, status: r.isError ? ('error' as const) : ('done' as const), ms: Math.round(performance.now() - t), truncated: r.truncated, ...(r.isError ? { error: r.text.slice(0, 200) } : {}) },
-        output: (r.isError ? `Erreur renvoyée par ${m.c.name} : ` : '') + (r.text || '(résultat vide)') + (r.truncated ? '\n…(résultat tronqué : affine les filtres si besoin)' : ''),
+        use: { ...use, status: r.isError ? ('error' as const) : ('done' as const), ms: Math.round(performance.now() - t), truncated, ...(r.isError ? { error: r.text.slice(0, 200) } : {}) },
+        output: (r.isError ? `Erreur renvoyée par ${m.c.name} : ` : '') + (text || '(résultat vide)') + (truncated ? '\n…(résultat tronqué : affine les filtres si besoin)' : ''),
       };
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') throw e;

@@ -18,7 +18,7 @@ export function outlinePrompt(o: SkillOutline): string {
     const head = `Partie « ${s.title} » (divider : ${s.divider})`;
     const slides = s.slides.map(
       (x) =>
-        `- trame "${x.id}" : « ${x.title} », modèle ${x.pattern}, ${x.required ? 'OBLIGATOIRE' : `facultative${x.condition ? `, à garder si : ${x.condition}` : ''}`}${x.message ? `\n  message imposé : ${x.message}` : ''}${x.content ? `\n  attendu : ${x.content}` : ''}${x.data ? '\n  données : posées par l\'application' : ''}`
+        `- trame "${x.id}" : « ${x.title} », modèle ${x.pattern}, ${x.required ? 'OBLIGATOIRE' : `facultative${x.condition ? `, à garder si : ${x.condition}` : ''}`}${x.message ? `\n  message imposé : ${x.message}` : ''}${x.content ? `\n  attendu : ${x.content}` : ''}${x.data ? '\n  données posées par l\'application : laisse « content » vide, et tire le message de ces chiffres sans en ajouter' : ''}`
     );
     return [head, ...slides].join('\n');
   });
@@ -40,7 +40,7 @@ const placeholder = (x: SkillSlide, pattern: PatternId): PlanSlide => ({
   title: open(x.title) ? x.title.replace(/[{}]/g, '') || 'À compléter' : x.title,
   message: x.message || '[à compléter : message à retenir]',
   pattern,
-  content: [x.content, '[à compléter : données non fournies]'].filter(Boolean).join('\n'),
+  content: x.data && !/\[à compléter/.test(x.content) ? x.content : [x.content, '[à compléter : données non fournies]'].filter(Boolean).join('\n'),
   trame: x.id,
 });
 
@@ -97,6 +97,7 @@ export function applyOutline(plan: PlanDoc, o: SkillOutline, patterns: Pattern[]
                 ...got,
                 title: open(x.title) || renamed ? got.title : x.title,
                 message: x.message && !open(x.message) && !(old && old.message !== x.message) ? x.message : got.message,
+                ...(x.data ? { content: x.content } : {}),
                 pattern: usable(x.pattern) && !(old && old.pattern !== x.pattern) ? x.pattern : got.pattern,
               }
         );

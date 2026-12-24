@@ -1,4 +1,7 @@
 import JSZip from 'jszip';
+import { workbookText } from '../data/overview';
+import { rememberWorkbook } from '../data/session';
+import { decodeText, readCsv, readWorkbook, Workbook } from '../data/workbook';
 
 /**
  * Fichier joint à un message.
@@ -20,7 +23,7 @@ export interface Attachment {
 export const MAX_FILE_BYTES = 15 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 25 * 1024 * 1024;
 export const MAX_TEXT_CHARS = 150_000;
-export const ACCEPT = '.pdf,.png,.jpg,.jpeg,.gif,.webp,.docx,.pptx,.xlsx,.txt,.md,.csv,.json';
+export const ACCEPT = '.pdf,.png,.jpg,.jpeg,.gif,.webp,.docx,.pptx,.xlsx,.xlsm,.txt,.md,.csv,.json';
 
 const newId = () => Math.random().toString(36).slice(2, 10);
 
@@ -84,41 +87,6 @@ async function pptxText(zip: JSZip): Promise<string> {
   return out.join('\n\n');
 }
 
-/** Texte d'un classeur : chaque feuille en lignes « a ; b ; c » (500 lignes au plus par feuille). */
-async function xlsxText(zip: JSZip): Promise<string> {
-  const shared: string[] = [];
-  const ss = await zip.file('xl/sharedStrings.xml')?.async('string');
-  if (ss) for (const m of ss.matchAll(/<si>([\s\S]*?)<\/si>/g)) shared.push(decode(m[1].replace(/<[^>]+>/g, '')));
-  const wb = (await zip.file('xl/workbook.xml')?.async('string')) ?? '';
-  const names = [...wb.matchAll(/<sheet [^>]*name="([^"]*)"/g)].map((m) => decode(m[1]));
-  const sheets = Object.keys(zip.files)
-    .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))
-    .sort((a, b) => Number(a.match(/(\d+)\.xml/)![1]) - Number(b.match(/(\d+)\.xml/)![1]));
-  const out: string[] = [];
-  for (const [i, name] of sheets.entries()) {
-    const xml = await zip.file(name)!.async('string');
-    const rows: string[] = [];
-    for (const r of xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
-      if (rows.length >= 500) break;
-      const cells: string[] = [];
-      for (const c of r[1].matchAll(/<c ([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-        const attrs = c[1];
-        const inner = c[2] ?? '';
-        const v = inner.match(/<v>([\s\S]*?)<\/v>/)?.[1];
-        const inline = inner.match(/<is>([\s\S]*?)<\/is>/)?.[1];
-        let val = '';
-        if (/t="s"/.test(attrs) && v !== undefined) val = shared[Number(v)] ?? '';
-        else if (inline) val = decode(inline.replace(/<[^>]+>/g, ''));
-        else if (v !== undefined) val = decode(v);
-        cells.push(val);
-      }
-      if (cells.some((x) => x.trim())) rows.push(cells.join(' ; '));
-    }
-    out.push(`--- Feuille « ${names[i] ?? i + 1} » ---\n${rows.join('\n')}`);
-  }
-  return out.join('\n\n');
-}
-
 /** Lit un fichier choisi par l'utilisateur ; erreur explicite si le format n'est pas pris en charge. */
 export async function readAttachment(file: File): Promise<Attachment> {
   const ext = file.name.toLowerCase().split('.').pop() ?? '';
@@ -126,11 +94,19 @@ export async function readAttachment(file: File): Promise<Attachment> {
   if (file.size > MAX_FILE_BYTES) throw new Error(`« ${file.name} » dépasse ${MAX_FILE_BYTES / 1024 / 1024} Mo`);
   if (ext === 'pdf') return { ...base, kind: 'pdf', dataUrl: await readDataUrl(new Blob([file], { type: 'application/pdf' })) };
   if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) return { ...base, kind: 'image', dataUrl: await imageDataUrl(file) };
+  // Classeur : gardé en entier dans le volet, l'IA en reçoit le contenu (court) ou la structure
+  const book = (w: Workbook): Attachment => {
+    if (!w.sheets.some((s) => s.cols)) throw new Error(`« ${file.name} » ne contient pas de données lisibles`);
+    rememberWorkbook(base.id, w);
+    return { ...base, kind: 'text', text: workbookText(w) };
+  };
+  if (['xlsx', 'xlsm'].includes(ext)) return book(await readWorkbook(await JSZip.loadAsync(file), file.name));
+  if (ext === 'csv') return book(readCsv(decodeText(new Uint8Array(await file.arrayBuffer())), file.name));
   let text: string;
-  if (['docx', 'pptx', 'xlsx'].includes(ext)) {
+  if (['docx', 'pptx'].includes(ext)) {
     const zip = await JSZip.loadAsync(file);
-    text = ext === 'docx' ? await docxText(zip) : ext === 'pptx' ? await pptxText(zip) : await xlsxText(zip);
-  } else if (['txt', 'md', 'csv', 'json'].includes(ext)) text = await file.text();
+    text = ext === 'docx' ? await docxText(zip) : await pptxText(zip);
+  } else if (['txt', 'md', 'json'].includes(ext)) text = await file.text();
   else throw new Error(`Format non pris en charge : « ${file.name} » (PDF, images, Word, Excel, PowerPoint, texte)`);
   if (!text.trim()) throw new Error(`« ${file.name} » ne contient pas de texte lisible`);
   const truncated = text.length > MAX_TEXT_CHARS;

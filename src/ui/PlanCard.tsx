@@ -178,6 +178,20 @@ function BuildSummaryView({ messageId, summary: b, current }: { messageId: strin
           </ul>
         </div>
       )}
+      {!!b.unsourced?.length && (
+        <div>
+          <p className="text-amber-700 dark:text-amber-400">
+            Chiffres à vérifier <span className="text-ink-400">· introuvables dans vos données et dans la conversation</span>
+          </p>
+          <ul className="mt-0.5 space-y-0.5">
+            {b.unsourced.map((t, i) => (
+              <li key={i}>
+                <SlideLink title={t.title} onClick={() => go(t.slideId)} gone={missing === t.slideId} /> : {t.numbers.join(' ; ')}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {b.failed.map((f, i) => (
         <p key={i} className="text-brand-700 dark:text-brand-100">
           {f.slideId ? <SlideLink title={f.title} onClick={() => go(f.slideId)} gone={missing === f.slideId} /> : f.title} : {f.error}

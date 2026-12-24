@@ -84,7 +84,12 @@ export function chartXml(spec: ChartSpec, st: ChartStyle): string {
   // Barres horizontales : première catégorie en haut, valeurs portées par les étiquettes
   const catAx = `<c:catAx><c:axId val="5101"/><c:scaling><c:orientation val="${bar ? 'maxMin' : 'minMax'}"/></c:scaling><c:delete val="0"/><c:axPos val="${bar ? 'l' : 'b'}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/>${axisLine}${rich(st, 1100)}<c:crossAx val="5102"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>`;
   const hideValues = !line && fewBars;
-  const valAx = `<c:valAx><c:axId val="5102"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="${hideValues ? 1 : 0}"/><c:axPos val="${bar ? 't' : 'l'}"/>${hideValues ? '' : `<c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="${hex(st.grid)}"/></a:solidFill><a:prstDash val="dash"/></a:ln></c:spPr></c:majorGridlines>`}<c:numFmt formatCode="${esc(fmt)}" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>${rich(st, 1000)}<c:crossAx val="5101"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>`;
+  // Barres et histogrammes partent de zéro : un axe coupé exagère les écarts
+  const values = spec.series.flatMap((x) => x.values);
+  // Barres horizontales étiquetées : place gardée au bout de la plus longue
+  const top = spec.kind === 'bar' && fewBars && Math.max(...values) > 0 ? `<c:max val="${Number((Math.max(...values) * 1.15).toPrecision(3))}"/>` : '';
+  const floor = spec.kind === 'line' ? '' : values.every((v) => v >= 0) ? '<c:min val="0"/>' : values.every((v) => v <= 0) ? '<c:max val="0"/>' : '';
+  const valAx = `<c:valAx><c:axId val="5102"/><c:scaling><c:orientation val="minMax"/>${top}${floor}</c:scaling><c:delete val="${hideValues ? 1 : 0}"/><c:axPos val="${bar ? 't' : 'l'}"/>${hideValues ? '' : `<c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="${hex(st.grid)}"/></a:solidFill><a:prstDash val="dash"/></a:ln></c:spPr></c:majorGridlines>`}<c:numFmt formatCode="${esc(fmt)}" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>${rich(st, 1000)}<c:crossAx val="5101"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>`;
   const legend = spec.series.length > 1 ? `<c:legend><c:legendPos val="t"/><c:overlay val="0"/>${rich(st, 1100)}</c:legend>` : '';
 
   return (

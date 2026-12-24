@@ -112,6 +112,8 @@ function onMessageSendHandler(event) {
       }
     };
   }
+  // Outlook ne répond pas à une lecture : le mail part, sans faire attendre
+  if (typeof setTimeout === 'function') setTimeout(send, 5000);
   safe(function () {
     var stored = Office.context.roamingSettings;
     var prefs = stored.get('inexia.prefs') || {};

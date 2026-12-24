@@ -117,6 +117,20 @@ test("envoi d'un texte d'InexIA : rappel s'il est presque intact et part dehors 
   assert.equal(prints('Bonjour,').length, 0);
 });
 
+test("contrôle à l'envoi : page déclarée prête, et jamais d'attente sans fin", () => {
+  assert.match(fs.readFileSync('public/outlook-envoi.html', 'utf8'), /outlook-envoi\.js"><\/script>[\s\S]*Office\.onReady\(\)/);
+  let handler: (e: unknown) => void = () => undefined;
+  const late: (() => void)[] = [];
+  const mute = { getAsync: () => undefined };
+  const Office = { actions: { associate: (_: string, f: typeof handler) => (handler = f) }, context: { roamingSettings: { get: () => ({ checkOnSend: true }) }, mailbox: { item: { body: mute } } } };
+  vm.runInNewContext(fs.readFileSync('public/outlook-envoi.js', 'utf8'), { Office, setTimeout: (f: () => void) => late.push(f) });
+  const results: unknown[] = [];
+  handler({ completed: (r: { allowEvent: boolean }) => results.push(r.allowEvent) });
+  assert.deepEqual(results, []);
+  late.forEach((f) => f());
+  assert.deepEqual(results, [true]);
+});
+
 test("contrôle à l'envoi : une erreur d'Outlook ne bloque pas le mail", () => {
   assert.equal(onSend('Ci-joint.', null as never).allowEvent, true);
 });

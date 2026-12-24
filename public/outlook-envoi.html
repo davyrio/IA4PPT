@@ -5,6 +5,10 @@
     <title>InexIA · Contrôle à l'envoi</title>
     <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
     <script src="/outlook-envoi.js"></script>
+    <script>
+      // Nouvel Outlook et web : sans cet appel, Office.js n'exécute jamais le contrôle et l'envoi reste en attente
+      Office.onReady();
+    </script>
   </head>
   <body></body>
 </html>

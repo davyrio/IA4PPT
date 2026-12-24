@@ -609,11 +609,37 @@ Un tableau en échec (défaut ci-dessus, corrigé et refait avec « Refaire »).
 - **R4. Automatisation de R2** : seulement les diapositives modifiées, jamais deux fois le même état, après un temps sans modification, par lots, plafond réglé dans l'administration.
 
 ### Skills
-Un Skill est une méthode réutilisable (consignes, fichiers attendus, trame cible, connecteurs), jamais du code exécutable.
-- **S1.** Bibliothèque sur le serveur et page d'administration (créer, modifier, dupliquer, activer, versions).
-- **S2.** Menu « + » → Skills et saisie de « / » avec recherche.
-- **S3.** Assistant de création : conversation et exemples (sources Excel, PDF… et PPTX cible), brouillon, essai, publication.
-- **S4.** Chiffres lus dans Excel par le code, pas recopiés par l'IA.
+Un Skill est une méthode réutilisable (consignes, fichiers attendus, calculs, trame cible, connecteurs), jamais du code exécutable. Fait dans la nuit du 23 au 24/12/2026.
+- **Lot 1. Bibliothèque** (`server/skills.ts`, `src/admin/ui/Skill*.tsx`) : créer, modifier, dupliquer, publier, versions, import d'une archive au format standard (SKILL.md et références ; les scripts sont refusés). Un brouillon s'essaie avec son code « /essai-… ».
+- **Lot 2. Choix** : menu « + » → Skills, ou « / » dans la conversation.
+- **Lot 3. Trame** (`src/skills/outline.ts`) : ordre, titres et modèles respectés par le plan ; une diapositive facultative sans données est omise et signalée.
+- **Lot 4. Chiffres** (`src/data/`) : voir ci-dessous.
+- **Lot 5. Assistant de création** (`src/admin/assist.ts`, `server/assist.ts`) : conversation avec le modèle par défaut et la clé de l'application, exemples (Excel, CSV, PDF, Word, PPTX) lus dans le navigateur et jamais enregistrés. Après chaque réponse, le code essaie les formules sur le classeur, compare les chiffres à la présentation d'exemple et renvoie les erreurs à l'IA (deux corrections au plus). Avant publication, `src/skills/sensitive.ts` cherche les données de client (noms et chiffres des exemples, e-mail, SIREN, IBAN, montants).
+
+#### Trajet d'un chiffre
+1. Le classeur joint est lu en entier dans le volet ; l'IA n'en reçoit qu'un aperçu s'il est volumineux. Une balance est reconnue dans un fichier ou dans la réponse d'un connecteur (un dossier à la fois, appels filtrés écartés).
+2. Les calculs du Skill sont évalués par `src/data/formula.ts`, sans exécuter de code. Une donnée absente vaut « manquant », jamais zéro.
+3. Les diapositives dont la trame porte des données (tableau, graphique, chiffres clés, cartes…) sont remplies par le code. Les autres sont rédigées par l'IA avec les valeurs calculées.
+4. Après la création, tout chiffre rédigé qui ne se retrouve ni dans les données ni dans la conversation est signalé (« Chiffres à vérifier »). Le volet montre chaque calcul et son origine.
+Les données restent en mémoire du volet : après une fermeture, le fichier est à rejoindre.
+
+#### Écrire un calcul
+| Formule | Sens |
+|---|---|
+| `-SOLDE("70")`, `SOLDE("601-605 sauf 6094")` | solde des comptes ; `DEBIT`, `CREDIT`, `DEBITEURS`, `CREDITEURS` |
+| `ca[-1]`, `EVOL(ca)`, `TENDANCE(ca)`, `POINTS(taux)` | exercice précédent, variation, phrases |
+| `SOMME("*";"Coût";"Date";mois;"Service";"<>Total")` | colonne avec critères ; `MOYENNE`, `NB`, `MIN`, `MAX` ; « * » : la feuille qui a ces colonnes |
+| `VALEUR("Synthèse";"Total";"2026")`, `CELLULE("Synthèse";"B12")` | tableau croisé, cellule précise |
+| `MOIS(DONNEE("Mois");-1)`, `DERNIER_MOIS("*";"Date")` | mois décalé, mois le plus récent |
+| `DONNEE("Effectif moyen")` | information donnée par l'utilisateur |
+
+Données d'une diapositive, une ligne par rangée, cellules séparées par « | » : `Marge | {marge} | {EVOL(marge):+%1}` ; `=` ligne de total ; `?` omise si nulle ; `{ca[-4..0]}` une cellule par exercice ; `~ Service ; 8 | {…element…}` une ligne par service, les 8 plus forts puis « Autres » ; `~ Date (mois) ; 12 ; mois | {…}` les 12 mois finissant au mois présenté ; `* {…} | légende` chiffre à retenir d'un graphique ; `> phrase` conclusion.
+
+#### Vérifications
+- Tests : `npm test` (données fictives).
+- Skill « Présentation des indicateurs financiers » : 101 calculs repris de son script Python, 370 valeurs identiques sur 5 exercices fictifs. Seule différence voulue : pas de pourcentage quand le signe change.
+- Assistant : 22 chiffres sur 22 d'une présentation d'exemple fictive retrouvés au premier essai (gpt-6-luna).
+- Non vérifié : lecture d'une balance réelle par Fulll jusqu'aux diapositives.
 
 ### Décisions
 1. Relecture automatique par l'IA en option ; mesures gratuites toujours actives.

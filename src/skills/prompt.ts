@@ -1,5 +1,6 @@
 import { figuresText } from './figures';
 import type { Need } from './needs';
+import type { ServiceGap } from './services';
 import type { SkillDef, SkillMissing } from './types';
 
 /** Consignes d'un Skill données au modèle, selon l'étape. */
@@ -20,7 +21,9 @@ const WRITE_REFS = 14_000;
 const refs = (s: SkillDef, max: number) => {
   let left = max;
   const out: string[] = [];
-  for (const r of s.references) {
+  // Méthodes des autres Skills dont celui-ci dépend : données comme des annexes
+  const linked = (s.links?.skills ?? []).filter((k) => k.available).flatMap((k) => [{ name: `Skill « ${k.name} »`, text: k.instructions ?? '' }, ...(k.references ?? []).map((r) => ({ name: `${k.name} : ${r.name}`, text: r.text }))]);
+  for (const r of [...s.references, ...linked.filter((x) => x.text.trim())]) {
     if (left < 300) break;
     const t = r.text.slice(0, left);
     left -= t.length;
@@ -38,20 +41,21 @@ const IF_MISSING: Record<SkillMissing, string> = {
 };
 
 /** Données attendues et leur état, constaté par le code. */
-function inputsText(needs: Need[], offline: string[]): string {
-  const lines = needs.map(({ input: i, ok, offline: off }) => {
-    const how = i.kind === 'text' ? 'information à demander si elle manque dans la conversation' : i.kind === 'file' ? 'fichier à joindre' : off ? `connecteur ${off.name} NON utilisable` : 'à lire avec le connecteur';
-    return `- ${i.label}${i.hint ? ` (${i.hint})` : ''} — ${ok && !(i.kind === 'text' && !i.check) ? 'DÉJÀ LÀ' : `${how} ; ${IF_MISSING[i.missing]}`}`;
+function inputsText(needs: Need[], offline: ServiceGap[], web: SkillDef['web']): string {
+  const lines = needs.map(({ input: i, ok, offline: off, absent }) => {
+    const how = i.kind === 'text' ? 'information à demander si elle manque dans la conversation' : i.kind === 'file' ? 'fichier à joindre' : absent ? `${absent} n'est PAS OUVERT à cet utilisateur (droit à demander à l'administrateur)` : off ? `connecteur ${off.name} NON utilisable` : 'à lire avec le connecteur';
+    return `- ${i.label}${i.hint ? ` (${i.hint})` : ''} — ${ok && !(i.kind === 'text' && !i.check) ? i.kind === 'skill' ? 'méthode donnée en annexe' : 'DÉJÀ LÀ' : `${how} ; ${IF_MISSING[i.missing]}`}`;
   });
-  if (offline.length) lines.push(`- Connecteur ${offline.join(', ')} : utile à ce Skill mais non utilisable (utilisateur non connecté, ou connecteur désactivé dans le menu « + »).`);
+  for (const g of offline) lines.push(`- Connecteur ${g.name} : ${g.state === 'absent' ? "non ouvert à cet utilisateur ; ne lui propose pas de s'y connecter, l'accès se demande à l'administrateur" : "l'utilisateur n'y est pas connecté ; l'application lui affiche un bouton « Se connecter »"}.`);
+  if (web === 'off') lines.push('- Recherche web : coupée par ce Skill. N\'apporte aucun fait extérieur aux données fournies.');
   return lines.length ? `\n\nDonnées attendues :\n${lines.join('\n')}` : '';
 }
 
-export function skillChatPrompt(s: SkillDef, needs: Need[], offline: string[] = []): string {
+export function skillChatPrompt(s: SkillDef, needs: Need[], offline: ServiceGap[] = []): string {
   return `## Skill choisi par l'utilisateur
 ${FRAME}${formText(s)}
 
-${block(s, CHAT_REFS)}${inputsText(needs, offline)}${figuresText(s)}
+${block(s, CHAT_REFS)}${inputsText(needs, offline, s.web)}${figuresText(s)}
 
 Déroulé avec un Skill :
 - S'il manque de quoi commencer (quel dossier, quelle période, quel sujet), demande-le en un seul message court, et attends.

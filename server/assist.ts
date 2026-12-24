@@ -29,8 +29,10 @@ const TOOL = {
             name: { type: 'string' },
             description: { type: 'string' },
             instructions: { type: 'string' },
-            inputs: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' }, kind: { type: 'string', enum: ['file', 'text', 'connector'] }, accept: { type: 'string' }, hint: { type: 'string' }, connector: { type: 'string' }, check: { type: 'string' }, missing: { type: 'string', enum: ['ask', 'skip', 'stop'] } } } },
+            inputs: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' }, kind: { type: 'string', enum: ['file', 'text', 'connector', 'skill'] }, accept: { type: 'string' }, hint: { type: 'string' }, connector: { type: 'string' }, skill: { type: 'string' }, check: { type: 'string' }, missing: { type: 'string', enum: ['ask', 'skip', 'stop'] } } } },
             connectors: { type: 'array', items: { type: 'string' } },
+            connectorsOff: { type: 'array', items: { type: 'string' } },
+            web: { type: 'string', enum: ['user', 'on', 'off'] },
             figures: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' }, formula: { type: 'string' }, format: { type: 'string' } } } },
             removeFigures: { type: 'array', items: { type: 'string' } },
             outline: {

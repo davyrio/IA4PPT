@@ -1,9 +1,10 @@
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Copy, FileText, History, Loader2, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
-import { AdminConnector, createSkill, deleteSkill, getSkill, listConnectors, publishSkill, restoreSkill, saveSkill, SkillVersion, skillVersions } from '../api';
+import { AdminConnector, createSkill, deleteSkill, getSkill, listConnectors, listSkills, publishSkill, restoreSkill, saveSkill, SkillVersion, skillVersions } from '../api';
 import { Evaluator } from '../../data/formula';
+import { ALL_OTHERS } from '../../skills/services';
 import { replacements, slidesUsing } from '../../skills/needs';
-import type { SkillInput, SkillMissing, SkillContent, SkillDef } from '../../skills/types';
+import type { SkillInput, SkillMissing, SkillContent, SkillDef, SkillSummary } from '../../skills/types';
 import { Badge, Card, Empty, Field, Loading, Notice, Page, Switch } from './kit';
 import { go, useAdmin, when } from './hooks';
 import OutlineTab from './SkillOutlineTab';
@@ -16,7 +17,7 @@ import { Remove, SetDraft } from './SkillParts';
 
 type Tab = 'assistant' | 'general' | 'consignes' | 'donnees' | 'calculs' | 'trame' | 'versions';
 
-const contentOf = ({ mode, name, description, instructions, references, inputs, connectors, outline, figures }: SkillDef): SkillContent => ({ mode, name, description, instructions, references, inputs, connectors, outline, figures });
+const contentOf = ({ mode, name, description, instructions, references, inputs, connectors, connectorsOff, web, outline, figures }: SkillDef): SkillContent => ({ mode, name, description, instructions, references, inputs, connectors, connectorsOff, web, outline, figures });
 const newId = () => Math.random().toString(36).slice(2, 10);
 
 export default function SkillEditor({ id, assistant }: { id: string; assistant?: boolean }) {
@@ -164,7 +165,7 @@ export default function SkillEditor({ id, assistant }: { id: string; assistant?:
       </div>
       {tab === 'general' && <General saved={saved} draft={draft} setDraft={setDraft} changed={changed} busy={busy} publish={publish} />}
       {tab === 'consignes' && <Instructions draft={draft} setDraft={setDraft} />}
-      {tab === 'donnees' && <Inputs draft={draft} setDraft={setDraft} />}
+      {tab === 'donnees' && <Inputs id={id} draft={draft} setDraft={setDraft} />}
       {tab === 'calculs' && <FiguresTab draft={draft} setDraft={setDraft} trial={trial} setTrial={setTrial} />}
       {tab === 'trame' && <OutlineTab draft={draft} setDraft={setDraft} trial={trial} />}
       {tab === 'versions' && (
@@ -289,7 +290,7 @@ function Instructions({ draft, setDraft }: { draft: SkillContent; setDraft: SetD
   );
 }
 
-function Inputs({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }) {
+function Inputs({ id, draft, setDraft }: { id: string; draft: SkillContent; setDraft: SetDraft }) {
   const { notify, fail } = useAdmin();
   const [connectors, setConnectors] = useState<AdminConnector[] | null>(null);
   useEffect(() => {
@@ -300,6 +301,14 @@ function Inputs({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }
         setConnectors([]);
       });
   }, [notify, fail]);
+  const [skills, setSkills] = useState<SkillSummary[]>([]);
+  useEffect(() => {
+    listSkills()
+      .then(setSkills)
+      .catch(() => undefined);
+  }, []);
+  // Un Skill ne se complète pas lui-même
+  const others = skills.filter((s) => s.id !== id);
   const set = (i: number, v: Partial<SkillContent['inputs'][number]>) => setDraft((d) => ({ ...d, inputs: d.inputs.map((x, k) => (k === i ? { ...x, ...v } : x)) }));
   return (
     <>
@@ -307,7 +316,7 @@ function Inputs({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }
         title="Données attendues"
         description="Ce dont le Skill a besoin, et ce qui se passe si une donnée manque ou si un service ne répond pas."
         actions={
-          <button className="btn-secondary px-3 py-1.5 text-[13px]" onClick={() => setDraft((d) => ({ ...d, inputs: [...d.inputs, { id: newId(), label: '', kind: 'file', accept: 'xlsx', hint: '', connector: '', check: '', missing: 'ask' }] }))}>
+          <button className="btn-secondary px-3 py-1.5 text-[13px]" onClick={() => setDraft((d) => ({ ...d, inputs: [...d.inputs, { id: newId(), label: '', kind: 'file', accept: 'xlsx', hint: '', connector: '', skill: '', check: '', missing: 'ask' }] }))}>
             <Plus className="h-3.5 w-3.5" /> Ajouter
           </button>
         }
@@ -327,8 +336,9 @@ function Inputs({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }
                       <option value="file">Fichier</option>
                       <option value="text">Information</option>
                       <option value="connector">Connecteur</option>
+                      <option value="skill">Autre Skill</option>
                     </select>
-                    <input className="field" aria-label="Nom" placeholder={x.kind === 'file' ? "Export des coûts du mois" : x.kind === 'text' ? 'Mois à présenter' : 'Balances des deux derniers exercices'} value={x.label} onChange={(e) => set(i, { label: e.target.value })} />
+                    <input className="field" aria-label="Nom" placeholder={x.kind === 'file' ? "Export des coûts du mois" : x.kind === 'text' ? 'Mois à présenter' : x.kind === 'skill' ? 'Règles de rédaction du cabinet' : 'Balances des deux derniers exercices'} value={x.label} onChange={(e) => set(i, { label: e.target.value })} />
                     {x.kind === 'file' && <input className="field w-32 shrink-0" aria-label="Formats acceptés" placeholder="xlsx, csv" value={x.accept} onChange={(e) => set(i, { accept: e.target.value })} />}
                     {x.kind === 'connector' && (
                       <select className="field w-40 shrink-0" aria-label="Connecteur" value={x.connector} onChange={(e) => set(i, { connector: e.target.value })}>
@@ -336,6 +346,17 @@ function Inputs({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }
                         {connectors?.map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {x.kind === 'skill' && (
+                      <select className="field w-56 shrink-0" aria-label="Autre Skill" title="Ses consignes et ses annexes complètent celles de ce Skill" value={x.skill} onChange={(e) => set(i, { skill: e.target.value, ...(x.label ? {} : { label: skills.find((s) => s.id === e.target.value)?.name ?? '' }) })}>
+                        {!others.some((s) => s.id === x.skill) && <option value={x.skill}>{x.skill || 'À choisir'}</option>}
+                        {others.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                            {s.enabled ? '' : ' (brouillon)'}
                           </option>
                         ))}
                       </select>
@@ -350,8 +371,9 @@ function Inputs({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }
                       <option value="skip">Continuer et le signaler</option>
                       <option value="stop">Ne pas créer la présentation</option>
                     </select>
-                    <input className="field min-w-52 flex-1 font-mono text-[12.5px]" aria-label="Contrôle" title="Formule qui a une valeur quand la donnée est là" placeholder="Contrôle : exercices >= 2 (facultatif)" value={x.check} onChange={(e) => set(i, { check: e.target.value })} />
+                    {x.kind !== 'skill' && <input className="field min-w-52 flex-1 font-mono text-[12.5px]" aria-label="Contrôle" title="Formule qui a une valeur quand la donnée est là" placeholder="Contrôle : exercices >= 2 (facultatif)" value={x.check} onChange={(e) => set(i, { check: e.target.value })} />}
                   </div>
+                  {x.kind === 'skill' && skills.some((s) => s.id === x.skill && !s.enabled) && <p className="text-[12px] text-amber-800 dark:text-amber-200">Ce Skill est un brouillon : il ne sera ouvert aux utilisateurs qu'une fois publié.</p>}
                   {wrong && <p className="text-[12px] text-brand-700 dark:text-brand-100">Contrôle : {wrong}</p>}
                   {(slides.length > 0 || (ask.length > 0 && x.kind !== 'text')) && (
                     <p className="text-[12px] text-ink-500" title={slides.join('\n')}>
@@ -365,24 +387,58 @@ function Inputs({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }
           </ul>
         )}
       </Card>
-      <Card title="Connecteurs utiles" description="Signalés à l'utilisateur s'il n'y est pas connecté.">
+      <Card title="Connecteurs et recherche web" description="Appliqués pendant le Skill seulement. L'utilisateur en est informé et retrouve ses réglages quand il ne l'utilise plus.">
         {!connectors ? (
           <Loading />
-        ) : !connectors.length ? (
-          <p className="text-[13px] text-ink-500">Aucun connecteur dans l'administration.</p>
         ) : (
           <ul className="space-y-2">
-            {connectors.map((c) => (
-              <li key={c.id} className="flex items-center gap-3 text-[13.5px]">
-                <Switch checked={draft.connectors.includes(c.id)} onChange={(v) => setDraft((d) => ({ ...d, connectors: v ? [...d.connectors, c.id] : d.connectors.filter((x) => x !== c.id) }))} label={c.name} />
-                {c.name}
-                {!c.enabled && <Badge tone="warning">Désactivé</Badge>}
-              </li>
-            ))}
+            <Service name="Recherche web" value={draft.web} onChange={(web) => setDraft((d) => ({ ...d, web }))} />
+            {connectors.map((c) => {
+              const needed = draft.inputs.some((x) => x.kind === 'connector' && x.connector === c.id);
+              return (
+                <Service
+                  key={c.id}
+                  name={c.name}
+                  note={[!c.enabled && 'Coupé dans Connecteurs : personne ne peut l\'employer', needed && 'Donne une donnée attendue : toujours activé'].filter(Boolean).join('. ')}
+                  value={needed || draft.connectors.includes(c.id) ? 'on' : draft.connectorsOff.includes(c.id) ? 'off' : 'user'}
+                  disabled={needed}
+                  onChange={(v) =>
+                    setDraft((d) => ({
+                      ...d,
+                      connectors: [...d.connectors.filter((x) => x !== c.id), ...(v === 'on' ? [c.id] : [])],
+                      connectorsOff: [...d.connectorsOff.filter((x) => x !== c.id), ...(v === 'off' ? [c.id] : [])],
+                    }))
+                  }
+                />
+              );
+            })}
+            <li className="border-t border-ink-100 pt-3 dark:border-ink-800">
+              <label className="flex items-center gap-3 text-[13.5px]">
+                <Switch checked={draft.connectorsOff.includes(ALL_OTHERS)} onChange={(v) => setDraft((d) => ({ ...d, connectorsOff: [...d.connectorsOff.filter((x) => x !== ALL_OTHERS), ...(v ? [ALL_OTHERS] : [])] }))} label="Désactiver tous les autres connecteurs" />
+                Désactiver tous les connecteurs que ce Skill n'active pas, y compris ceux ajoutés plus tard
+              </label>
+            </li>
           </ul>
         )}
       </Card>
     </>
+  );
+}
+
+/** Conduite d'un service pendant le Skill. */
+function Service({ name, note, value, disabled, onChange }: { name: string; note?: string; value: SkillContent['web']; disabled?: boolean; onChange: (v: SkillContent['web']) => void }) {
+  return (
+    <li className="flex items-center gap-3 text-[13.5px]">
+      <span className="min-w-0 flex-1">
+        {name}
+        {note && <span className="block text-[12px] text-ink-500">{note}</span>}
+      </span>
+      <select className="field w-60 shrink-0" aria-label={name} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as SkillContent['web'])}>
+        <option value="user">Au choix de l'utilisateur</option>
+        <option value="on">Activer</option>
+        <option value="off">Désactiver</option>
+      </select>
+    </li>
   );
 }
 

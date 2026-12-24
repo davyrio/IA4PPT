@@ -1,9 +1,10 @@
-import { AlertTriangle, BookOpenCheck, Check, Circle, Loader2, Paperclip, X } from 'lucide-react';
+import { BookOpenCheck, Check, Circle, Loader2, Paperclip, X } from 'lucide-react';
 import { needsOf, useStore } from '../state/store';
 import { useDataVersion } from '../data/session';
 import { matchInputs } from '../skills/client';
 import type { SkillSummary } from '../skills/types';
 import FiguresPanel from './FiguresPanel';
+import { SkillServices } from './SkillServices';
 
 export function SkillList({ list, empty, active, onPick }: { list: SkillSummary[]; empty: string; active?: number; onPick: (s: SkillSummary) => void }) {
   if (!list.length) return <p className="px-2 py-1.5 text-[12px] text-ink-500">{empty}</p>;
@@ -36,17 +37,14 @@ export function SkillList({ list, empty, active, onPick }: { list: SkillSummary[
 
 /** Skill de la conversation, au-dessus de la zone de saisie : ce qu'il attend et ce qui est déjà fourni. */
 export function SkillChip({ files, onAttach }: { files: string[]; onAttach: () => void }) {
-  const { skill, pickSkill, connectors, settings, conversation, busy } = useStore();
+  const { skill, pickSkill, connectors, live, conversation, busy } = useStore();
   useDataVersion();
   if (!skill) return null;
   const { ref, def, error } = skill;
   const sent = conversation.messages.flatMap((m) => m.attachments?.map((a) => a.name) ?? []);
   const inputs = def ? matchInputs(def.inputs, [...sent, ...files]) : [];
-  const there = new Set(needsOf(def, conversation.messages, connectors, settings.connectorsOff).filter((n) => n.ok && (n.input.kind === 'connector' || n.input.check)).map((n) => n.input.id));
+  const there = new Set(needsOf(def, conversation.messages, connectors, live.connectorsOff).filter((n) => n.ok && (n.input.kind === 'connector' || n.input.kind === 'skill' || n.input.check)).map((n) => n.input.id));
   const started = conversation.messages.some((m) => m.plan);
-  const offline = (def?.connectors ?? [])
-    .map((id) => connectors?.find((c) => c.id === id))
-    .filter((c) => !!c && (!c.connected || settings.connectorsOff.includes(c.id)));
   return (
     <div className="mx-2 mt-2 rounded-xl bg-brand-50 px-2.5 py-1.5 text-[11.5px] dark:bg-brand-700/15">
       <div className="flex items-center gap-1.5">
@@ -59,6 +57,7 @@ export function SkillChip({ files, onAttach }: { files: string[]; onAttach: () =
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
+      {def && <SkillServices />}
       {error && !def && <p className="mt-0.5 text-red-700 dark:text-red-300">{error} La conversation continue sans ses consignes.</p>}
       {!started && inputs.length > 0 && (
         <ul className="mt-1 space-y-0.5">
@@ -89,11 +88,6 @@ export function SkillChip({ files, onAttach }: { files: string[]; onAttach: () =
         </ul>
       )}
       {def && <FiguresPanel def={def} />}
-      {offline.map((c) => (
-        <p key={c!.id} className="mt-1 flex items-start gap-1.5 text-amber-800 dark:text-amber-200">
-          <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /> {c!.connected ? `Le connecteur ${c!.name} est désactivé` : `Connectez-vous à ${c!.name}`} dans « + », Connecteurs.
-        </p>
-      ))}
     </div>
   );
 }

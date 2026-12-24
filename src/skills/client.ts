@@ -1,11 +1,21 @@
+import { sessionId } from '../connectors/client';
 import type { SkillDef, SkillInput, SkillSummary } from './types';
 
 /** Skills proposés par le serveur, côté volet. */
 
+/** `denied` : Skill retiré ou non ouvert à l'utilisateur ; sinon, serveur momentanément en défaut. */
+export class SkillAccessError extends Error {
+  denied: boolean;
+  constructor(message: string, denied: boolean) {
+    super(message);
+    this.denied = denied;
+  }
+}
+
 async function api<T>(path: string): Promise<T> {
-  const res = await fetch(`${import.meta.env.BASE_URL}api/skills${path}`, { cache: 'no-store' });
+  const res = await fetch(`${import.meta.env.BASE_URL}api/skills${path}`, { cache: 'no-store', headers: { 'X-Inexia-Session': sessionId() } });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((body as { error?: string }).error || `Erreur ${res.status}`);
+  if (!res.ok) throw new SkillAccessError((body as { error?: string }).error || `Erreur ${res.status}`, res.status === 403 || res.status === 404);
   return body as T;
 }
 

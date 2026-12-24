@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { SkillContent, SkillDef, SkillMissing, SkillSummary } from '../src/skills/types.ts';
-import { DATA_DIR, readYaml, writeYaml } from './store.ts';
+import { wantedConnectors } from '../src/skills/services.ts';
+import { mayUseConnector, mayUseSkill } from './access.ts';
+import { DATA_DIR, readConnectors, readYaml, writeYaml } from './store.ts';
 
 /**
  * Bibliothèque de Skills : skills/<id>/skill.yaml (version en cours) et v0001.yaml… (toutes les
@@ -32,6 +34,7 @@ const slug = (s: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 50)
     .replace(/-+$/, '');
+const ids = (v: unknown, all = false): string[] => (Array.isArray(v) ? [...new Set(v.filter((c): c is string => typeof c === 'string' && (/^[\w-]{1,60}$/.test(c) || (all && c === '*'))))].slice(0, 20) : []);
 const shortId = () => crypto.randomBytes(4).toString('hex');
 
 /** Identifiants gardés, complétés s'ils manquent, sans doublon. */
@@ -75,16 +78,20 @@ export function cleanSkill(v: Partial<SkillContent>): SkillContent {
       .map((i) => ({
         id: inputId(i.id),
         label: line(i.label, 120),
-        kind: i.kind === 'text' || i.kind === 'connector' ? (i.kind as 'text' | 'connector') : ('file' as const),
+        kind: i.kind === 'text' || i.kind === 'connector' || i.kind === 'skill' ? (i.kind as 'text' | 'connector' | 'skill') : ('file' as const),
         accept: line(i.accept, 80),
         hint: line(i.hint, 300),
         connector: i.kind === 'connector' ? line(i.connector, 60) : '',
+        skill: i.kind === 'skill' && ID.test(line(i.skill, 60)) ? line(i.skill, 60) : '',
         check: line(i.check, 300),
         // Skills antérieurs : une donnée était seulement obligatoire ou facultative
         missing: i.missing === 'ask' || i.missing === 'skip' || i.missing === 'stop' ? (i.missing as SkillMissing) : i.required === false ? ('skip' as const) : ('ask' as const),
       }))
       .filter((i) => i.label),
-    connectors: Array.isArray(v.connectors) ? v.connectors.filter((c): c is string => typeof c === 'string' && /^[\w-]{1,60}$/.test(c)).slice(0, 20) : [],
+    connectors: ids(v.connectors),
+    // Activé et coupé à la fois : activé
+    connectorsOff: ids(v.connectorsOff, true).filter((c) => !ids(v.connectors).includes(c)),
+    web: v.web === 'on' || v.web === 'off' ? v.web : 'user',
     outline: {
       title: line(o.title, 200),
       subtitle: line(o.subtitle, 200),
@@ -156,11 +163,23 @@ export function getSkill(id: string): SkillDef {
   return s;
 }
 
-/** Skill utilisable dans le volet : publié, ou brouillon dont le code d'essai est donné. */
-export function usableSkill(id: string, code?: string): SkillDef {
+/**
+ * Skill utilisable dans le volet : ouvert à cet utilisateur, ou brouillon dont le code d'essai est
+ * donné. Accompagné de ce dont il dépend, avec ce qui n'est pas ouvert à l'utilisateur.
+ */
+export function usableSkill(id: string, code: string | undefined, sid: string | undefined): SkillDef {
   const s = read(id);
-  if (!s || (!s.enabled && (!s.code || s.code !== code))) throw new SkillError(404, "Ce Skill n'est plus proposé.");
-  return s;
+  if (!s || (!mayUseSkill(s, sid) && (!s.code || s.code !== code))) throw new SkillError(404, "Ce Skill n'est plus proposé, ou ne vous est pas ouvert.");
+  const known = readConnectors().connectors;
+  const connectors = wantedConnectors(s).map((c) => {
+    const x = known.find((k) => k.id === c);
+    return { id: c, name: x?.name ?? c, available: !!x && mayUseConnector(x, sid) };
+  });
+  const skills = [...new Set(s.inputs.filter((i) => i.kind === 'skill' && i.skill && i.skill !== id).map((i) => i.skill))].map((k) => {
+    const x = read(k);
+    return x && mayUseSkill(x, sid) ? { id: k, name: x.name, available: true, instructions: x.instructions, references: x.references } : { id: k, name: x?.name ?? k, available: false };
+  });
+  return { ...s, links: { connectors, skills } };
 }
 
 function write(id: string, content: SkillContent, o: { enabled: boolean; code: string; version: number; user: string }): SkillDef {

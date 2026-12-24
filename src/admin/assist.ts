@@ -70,12 +70,14 @@ Un Skill contient :
 - mode : "fixed" (restitution imposée : diapositives, ordre, tableaux et calculs fixés, toujours la même présentation) ou "free" (méthode : règles et calculs, forme choisie par l'utilisateur, trame facultative). Un exemple de présentation à reproduire appelle "fixed" ; en cas de doute, demande ;
 - name, description (une ou deux phrases : ce qu'il produit, quand s'en servir) ;
 - instructions : la méthode (objectif, public, démarche, règles de fond, ton, contrôles). Ni la charte ni la mise en page (l'application s'en charge), ni les calculs déjà déclarés ;
-- inputs : chaque donnée dont le Skill a besoin, d'où elle vient et ce qui se passe si elle manque [{id, label, kind, accept, hint, connector, check, missing}] :
-  · kind : "file" (fichier à joindre, accept: "xlsx, csv"), "text" (information à donner), "connector" (lue par un connecteur ; connector : son identifiant dans la liste fournie) ;
+- inputs : chaque donnée dont le Skill a besoin, d'où elle vient et ce qui se passe si elle manque [{id, label, kind, accept, hint, connector, skill, check, missing}] :
+  · kind : "file" (fichier à joindre, accept: "xlsx, csv"), "text" (information à donner), "connector" (lue par un connecteur ; connector : son identifiant dans la liste fournie), "skill" (méthode d'un autre Skill de la liste fournie, dont les consignes complètent celles-ci ; skill : son identifiant ; seulement si l'administrateur le demande) ;
   · hint : précision lue par l'utilisateur, avec le moyen de s'en passer (« à défaut, joindre la balance en Excel ») ;
   · check : formule qui a une valeur quand la donnée est là : exercices >= 2 ; INDICATEUR("Nombre d'employés") ; SECTEUR("Achats consommés"). Vide pour un fichier ou une information simple ;
   · missing : "ask" (l'application montre ce qui manque et propose de se connecter, réessayer, joindre un fichier, saisir la valeur ou continuer sans), "skip" (continuer et le signaler), "stop" (sans elle, la présentation n'a pas de sens) ;
-- connectors : identifiants des connecteurs employés ;
+- web, connectors, connectorsOff : ce que l'application active ou coupe pendant le Skill, sans toucher aux réglages de l'utilisateur, qui en est informé et les retrouve ensuite :
+  · web : "on" si la méthode a besoin de faits publics (marché, réglementation, concurrents), "off" si seules les données fournies doivent être citées ou si elles sont confidentielles, "user" sinon ;
+  · connectors : identifiants des connecteurs à activer ; connectorsOff : ceux à couper parce qu'ils apporteraient des données étrangères au sujet ("*" : tous les autres). Ne coupe un connecteur que pour une raison que tu dis dans « reply » ;
 - figures : calculs faits par le code [{id, label, formula, format}] ; id en minuscules sans accent ; format parmi €, k€, M€, %, j, nb, nb2, texte ;
 - outline : {title, subtitle (couverture ; vides si l'IA les rédige), agenda, closing, extra, sections: [{id, title, divider, slides: [{id, title, message, pattern, content, required, condition, data}]}]}. Couverture, sommaire, intercalaires et fin sont ajoutés par l'application : ne les mets pas dans slides.
   · message : phrase de conclusion sous le titre, lue par le public (« Les coûts atteignent {cout:€} en {mois}. »), jamais une consigne ; vide si l'IA doit la rédiger selon le cas, ou phrase avec calculs entre accolades ;
@@ -115,9 +117,9 @@ Réponds TOUJOURS en appelant l'outil « repondre » ; s'il n'est pas proposé, 
 {"reply": "<message à l'administrateur : ce que tu as compris et fait, ce qui reste à trancher ; 120 mots au plus, texte simple>",
  "names": ["…"],
  "trial": [{"information": "<libellé exact d'un DONNEE>", "valeur": "<valeur dans l'exemple>"}] (pour que l'application refasse l'exemple et compare ; jamais enregistré),
- "changes": {<seulement les champs modifiés : mode, name, description, instructions, inputs (liste entière), connectors, outline (entier), figures (ajoutés ou modifiés seulement), removeFigures: ["id"]>}}`;
+ "changes": {<seulement les champs modifiés : mode, name, description, instructions, inputs (liste entière), connectors, connectorsOff, web, outline (entier), figures (ajoutés ou modifiés seulement), removeFigures: ["id"]>}}`;
 
-const LABELS: Record<string, string> = { mode: 'type', name: 'nom', description: 'description', instructions: 'consignes', references: 'annexes', inputs: 'données attendues', outline: 'trame', figures: 'calculs', connectors: 'connecteurs' };
+const LABELS: Record<string, string> = { mode: 'type', name: 'nom', description: 'description', instructions: 'consignes', references: 'annexes', inputs: 'données attendues', outline: 'trame', figures: 'calculs', connectors: 'connecteurs', connectorsOff: 'connecteurs coupés', web: 'recherche web' };
 const newId = () => Math.random().toString(36).slice(2, 10);
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 
@@ -128,8 +130,10 @@ export function applyChanges(s: SkillContent, c: NonNullable<Answer['changes']>)
   if (text(c.name).trim()) next.name = text(c.name).trim().slice(0, 80);
   if (text(c.description).trim()) next.description = text(c.description).trim().slice(0, 500);
   if (text(c.instructions).trim()) next.instructions = text(c.instructions).trim();
-  if (Array.isArray(c.inputs)) next.inputs = c.inputs.filter((i) => text(i?.label)).map((i) => ({ id: text(i.id) || newId(), label: text(i.label), kind: i.kind === 'text' || i.kind === 'connector' ? i.kind : 'file', accept: text(i.accept), hint: text(i.hint), connector: i.kind === 'connector' ? text(i.connector) : '', check: text(i.check), missing: i.missing === 'skip' || i.missing === 'stop' ? i.missing : 'ask' }));
+  if (Array.isArray(c.inputs)) next.inputs = c.inputs.filter((i) => text(i?.label)).map((i) => ({ id: text(i.id) || newId(), label: text(i.label), kind: i.kind === 'text' || i.kind === 'connector' || i.kind === 'skill' ? i.kind : 'file', accept: text(i.accept), hint: text(i.hint), connector: i.kind === 'connector' ? text(i.connector) : '', skill: i.kind === 'skill' ? text(i.skill) : '', check: text(i.check), missing: i.missing === 'skip' || i.missing === 'stop' ? i.missing : 'ask' }));
   if (Array.isArray(c.connectors)) next.connectors = [...new Set(c.connectors.map(String).filter(Boolean))];
+  if (Array.isArray(c.connectorsOff)) next.connectorsOff = [...new Set(c.connectorsOff.map(String).filter(Boolean))];
+  if (c.web === 'user' || c.web === 'on' || c.web === 'off') next.web = c.web;
   if (Array.isArray(c.outline?.sections)) {
     const usable = new Set(PATTERNS.map((p) => p.id as string));
     next.outline = {
@@ -183,8 +187,12 @@ function needProblems(s: SkillContent, wanted: string[], connectors: AssistConne
   for (const i of s.inputs) {
     const e = i.check.trim() && ev.evaluate(i.check).error;
     if (e) out.push(`donnée « ${i.label} », check : ${e}`);
+    if (i.kind === 'connector' && s.connectorsOff.includes(i.connector)) out.push(`donnée « ${i.label} » : son connecteur « ${i.connector} » est coupé par connectorsOff`);
+    if (i.kind === 'skill' && !i.skill) out.push(`donnée « ${i.label} » : autre Skill à préciser`);
     if (i.kind === 'connector' && connectors.length && !connectors.some((c) => c.id === i.connector)) out.push(`donnée « ${i.label} » : connecteur « ${i.connector} » inconnu (${connectors.map((c) => c.id).join(', ')})`);
   }
+  const unknown = connectors.length ? [...s.connectors, ...s.connectorsOff].filter((c) => c !== '*' && !connectors.some((x) => x.id === c)) : [];
+  if (unknown.length) out.push(`connecteur inconnu : ${unknown.join(', ')} (${connectors.map((c) => c.id).join(', ')})`);
   const covered = [...s.inputs.map((i) => i.check), ...s.inputs.filter((i) => i.kind === 'text').map((i) => `DONNEE("${i.label}")`)].join('\n');
   const all = [...s.figures.map((f) => f.formula), ...s.outline.sections.flatMap((p) => p.slides.map((x) => x.data))].join('\n');
   const bare = (re: RegExp) => re.test(all) && !re.test(covered);
@@ -276,7 +284,7 @@ const parseAnswer = (raw: string): Answer => {
 const MAX_FIXES = 2;
 
 /** Un tour de conversation : réponse, changements appliqués, puis corrections si les contrôles échouent. */
-export async function assist(opts: { skill: SkillContent; history: AssistMessage[]; examples: Example[]; given: Record<string, string>; connectors?: AssistConnector[]; signal?: AbortSignal; onStep?: (t: string) => void }): Promise<{ reply: string; skill: SkillContent; changed: string[]; names: string[]; given: Record<string, string>; check: DraftCheck }> {
+export async function assist(opts: { skill: SkillContent; history: AssistMessage[]; examples: Example[]; given: Record<string, string>; connectors?: AssistConnector[]; skills?: { id: string; name: string; description: string }[]; signal?: AbortSignal; onStep?: (t: string) => void }): Promise<{ reply: string; skill: SkillContent; changed: string[]; names: string[]; given: Record<string, string>; check: DraftCheck }> {
   let given = opts.given;
   const learn = (a: Answer) => {
     for (const t of Array.isArray(a.trial) ? a.trial : []) if (text(t?.information) && text(t?.valeur)) given = { ...given, [t.information!]: t.valeur! };
@@ -292,6 +300,11 @@ export async function assist(opts: { skill: SkillContent; history: AssistMessage
     messages.push(
       { role: 'user', content: `Connecteurs de l'application (données lues en direct dans PowerPoint, jamais ici) :\n${opts.connectors.map((c) => `- ${c.id} : ${c.name}${c.description ? `, ${c.description}` : ''}${c.tools.length ? `. Outils autorisés : ${c.tools.join(', ')}` : ''}`).join('\n')}` },
       { role: 'assistant', content: '{"reply": "Connecteurs notés."}' }
+    );
+  if (opts.skills?.length)
+    messages.push(
+      { role: 'user', content: `Autres Skills publiés :\n${opts.skills.map((k) => `- ${k.id} : ${k.name}${k.description ? `, ${k.description}` : ''}`).join('\n')}` },
+      { role: 'assistant', content: '{"reply": "Skills notés."}' }
     );
   if (examples)
     messages.push(

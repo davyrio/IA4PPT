@@ -622,9 +622,16 @@ Un Skill est une méthode réutilisable (consignes, fichiers attendus, calculs, 
   - *Analyse comparative empilée* (`stack`) : composition de 1 à 6 ensembles, en montants à la même échelle ou en base 100 %, avec une à trois colonnes par ensemble (ressources et emplois, actif et passif) ; une « famille » donne la même teinte à des composantes de même nature ;
   - *Tuiles d'indicateurs* (`tiles`) : 5 à 8 indicateurs, anneau pour les parts en % ;
   - tableaux à groupes de lignes.
+- **Connecteurs et recherche web pendant un Skill** (`src/skills/services.ts`, `src/ui/SkillServices.tsx`) :
+  - le Skill active, coupe ou laisse au choix chaque connecteur et la recherche web ; `*` dans `connectorsOff` coupe tous ceux qu'il n'active pas. Un connecteur dont il attend une donnée est toujours activé ;
+  - rien n'est écrit dans les réglages : `live` (appliqué) est recalculé depuis `settings` (utilisateur, seul enregistré) et le Skill. Skill retiré, conversation changée ou droit perdu : les réglages d'origine s'appliquent aussitôt. Dans le store, enregistrer toujours à partir de `userSettings` ;
+  - l'utilisateur lit ce qui change sous le nom du Skill, voit ces réglages verrouillés dans « + », et est prévenu du retour à la normale ;
+  - un Skill peut dépendre d'un autre (donnée de type « Autre Skill ») : ses consignes et annexes sont ajoutées, un seul niveau ;
+  - droits par personne ou par groupe : à poser dans `server/access.ts`, seul point de passage des listes, des appels d'outils et des Skills. Le volet traite déjà le refus.
 - **Données manquantes et services indisponibles** (`src/skills/needs.ts`, `src/ui/NeedsCard.tsx`, `src/connectors/errors.ts`) :
   - chaque donnée attendue (fichier, information, connecteur) porte un contrôle (formule) et une conduite si elle manque : demander, continuer en le signalant, ou ne pas créer ;
   - le code juge si la donnée est là. Avant le plan, une carte montre ce qui manque, les diapositives concernées, la cause, et propose : se connecter, réessayer, joindre un fichier, saisir les valeurs, continuer sans. Le choix est retenu pour la conversation, les absences sont écrites dans les notes du plan ;
+  - connecteur ou autre Skill non ouvert à l'utilisateur : distingué d'une simple absence de connexion. On ne propose pas de se connecter, mais de demander l'accès puis de vérifier à nouveau ; connexion faite depuis la carte : la lecture reprend seule ;
   - connecteur saturé ou muet : un nouvel essai automatique ; accès refusé : aucun ; paramètre refusé : l'IA corrige une fois. Un échec rattrapé n'est plus affiché en erreur ;
   - l'assistant de création connaît les connecteurs actifs, prévoit ces cas pour chaque source, et ses contrôles refusent une source sans conduite prévue.
 

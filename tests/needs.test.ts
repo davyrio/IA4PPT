@@ -8,7 +8,7 @@ import { blocking, lastingErrors, missingText, readNeeds, replacements, slidesUs
 import { emptySkill, SkillContent, SkillInput, SkillSlide } from '../src/skills/types';
 import { cleanSkill } from '../server/skills';
 
-const input = (id: string, v: Partial<SkillInput>): SkillInput => ({ id, label: id, kind: 'file', accept: '', hint: '', connector: '', check: '', missing: 'ask', ...v });
+const input = (id: string, v: Partial<SkillInput>): SkillInput => ({ id, label: id, kind: 'file', accept: '', hint: '', connector: '', skill: '', check: '', missing: 'ask', ...v });
 const slide = (title: string, data: string): SkillSlide => ({ id: title, title, message: '', pattern: 'table', content: '', required: true, condition: '', data });
 const skill: SkillContent = {
   ...emptySkill(),

@@ -1,3 +1,4 @@
+import { mayUseConnector } from './access.ts';
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { readConnectors, readSecrets, writeConnectors, writeSecrets } from './store.ts';
@@ -395,7 +396,7 @@ export async function testConnector(c: ConnectorDef, sid: string | undefined) {
 /** Connecteurs proposés au volet, avec l'état de connexion de l'utilisateur. */
 export function userConnectors(sid: string | undefined) {
   return readConnectors()
-    .connectors.filter((c) => c.enabled)
+    .connectors.filter((c) => mayUseConnector(c, sid))
     .map((c) => {
       const t = c.auth.mode === 'oauth' && sid ? getToken(sid, c.id) : undefined;
       return {

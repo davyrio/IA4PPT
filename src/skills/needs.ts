@@ -20,7 +20,12 @@ export interface NeedContext {
   ev: Evaluator;
   files: string[];
   uses: ToolUse[];
-  connectors: NeedConnector[];
+  /** null : liste non lue, on ne conclut pas à une absence de droit */
+  connectors: NeedConnector[] | null;
+  /** Autres Skills dont celui-ci dépend */
+  skills?: { id: string; name: string; available: boolean }[];
+  /** Nom d'un connecteur que l'utilisateur n'a pas */
+  nameOf?: (id: string) => string;
 }
 
 export interface Need {
@@ -28,6 +33,8 @@ export interface Need {
   ok: boolean;
   /** Connecteur non connecté ou désactivé */
   offline?: NeedConnector;
+  /** Nom du connecteur ou du Skill qui n'est pas ouvert à cet utilisateur */
+  absent?: string;
   /** Informations (DONNEE) que l'utilisateur peut saisir pour la remplacer */
   ask: string[];
   /** Titres des diapositives qui en dépendent */
@@ -93,15 +100,18 @@ export function readNeeds(s: SkillContent, c: NeedContext): Need[] {
   };
   const asked = new Set(s.figures.flatMap((f) => [...sourcesIn(f.formula)]).concat(s.outline.sections.flatMap((p) => p.slides.flatMap((x) => [...sourcesIn(x.data)]))));
   const needs = matchInputs(s.inputs, c.files).map(({ input: i, file }): Need => {
-    const connector = i.kind === 'connector' ? c.connectors.find((x) => x.id === i.connector) : undefined;
+    const connector = i.kind === 'connector' ? c.connectors?.find((x) => x.id === i.connector) : undefined;
+    const other = i.kind === 'skill' ? c.skills?.find((x) => x.id === i.skill) : undefined;
+    const absent = i.kind === 'connector' && c.connectors && !connector ? (c.nameOf?.(i.connector) ?? i.connector) : i.kind === 'skill' && !other?.available ? (other?.name ?? i.label) : undefined;
     const ask = replacements(s, i);
     let ok: boolean;
-    if (i.check.trim()) ok = value(i.check) || (i.kind === 'connector' && ask.length > 0 && ask.every((l) => value(`DONNEE("${l}")`)));
+    if (i.kind === 'skill') ok = !!other?.available;
+    else if (i.check.trim()) ok = value(i.check) || (i.kind === 'connector' && ask.length > 0 && ask.every((l) => value(`DONNEE("${l}")`)));
     else if (i.kind === 'file') ok = !!file;
     // Information sans calcul : l'IA la demande et la lit dans la conversation, le code ne peut pas en juger
     else if (i.kind === 'text') ok = !asked.has(`DONNEE:${fold(i.label)}`) || value(`DONNEE("${i.label}")`);
     else ok = c.uses.some((u) => u.connector === i.connector && u.status === 'done');
-    return { input: i, ok, ...(connector && !connector.usable ? { offline: connector } : {}), ask, slides: ok ? [] : slidesUsing(s, i) };
+    return { input: i, ok, ...(connector && !connector.usable ? { offline: connector } : {}), ...(!ok && absent ? { absent } : {}), ask, slides: ok ? [] : slidesUsing(s, i) };
   });
   // Information qui remplace une lecture : inutile si la lecture a répondu, sinon déjà proposée avec elle
   const covered = (n: Need) => n.input.kind === 'text' && needs.some((x) => x.input.kind !== 'text' && x.ask.includes(n.input.label) && (x.ok || x.input.missing !== 'skip'));

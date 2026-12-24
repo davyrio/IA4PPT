@@ -8,6 +8,7 @@ import ConnectorsMenu from './ConnectorsMenu';
 import AttachmentChip from './AttachmentChip';
 import { slideTitles } from '../edit/slides';
 import { SkillChip, SkillList } from './SkillPicker';
+import { ServicesRestored } from './SkillServices';
 import { useSkillSearch } from './useSkillSearch';
 import { ATTACH_EVENT } from './NeedsCard';
 import { fetchTrial, parseSlash } from '../skills/client';
@@ -21,7 +22,7 @@ interface Pending {
 }
 
 export default function Composer({ draft, onDraftConsumed }: { draft?: string; onDraftConsumed?: () => void }) {
-  const { send, stop, busy, settings, updateSettings, template, modelBlocker, connectors, requestAutoApply, skill, skills, pickSkill, conversation } = useStore();
+  const { send, stop, busy, settings, live, updateSettings, template, modelBlocker, connectors, requestAutoApply, skill, skills, pickSkill, conversation } = useStore();
   const [text, setText] = useState('');
   const [files, setFiles] = useState<Pending[]>([]);
   const [menu, setMenu] = useState<null | 'main' | 'connectors' | 'skills'>(null);
@@ -217,7 +218,9 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
   };
 
   const toggle = (key: 'webSearch' | 'directBuild' | 'autoApply') => updateSettings({ ...settings, [key]: !settings[key] });
-  const activeConnectors = (connectors ?? []).filter((c) => c.connected && !settings.connectorsOff.includes(c.id));
+  const activeConnectors = (connectors ?? []).filter((c) => c.connected && !live.connectorsOff.includes(c.id));
+  // Recherche web imposée par le Skill : le réglage de l'utilisateur ne se change pas d'ici
+  const webFixed = !!skill?.def && skill.def.web !== 'user';
 
   return (
     <div className="shrink-0 px-3 pb-3 pt-1">
@@ -257,6 +260,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
             <SkillList {...slashSearch} active={at} onPick={choose} />
           </div>
         )}
+        <ServicesRestored />
         <SkillChip files={files.map((f) => f.name)} onAttach={() => fileInput.current?.click()} />
         {files.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-2.5 pt-2.5">
@@ -304,7 +308,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
                       chevron
                       onClick={() => setMenu('skills')}
                     />
-                    <MenuItem icon={Globe} label="Recherche web" checked={settings.webSearch} onClick={() => toggle('webSearch')} />
+                    <MenuItem icon={Globe} label="Recherche web" hint={webFixed ? `${live.webSearch ? 'Activée' : 'Désactivée'} par le Skill` : undefined} checked={live.webSearch} onClick={webFixed ? undefined : () => toggle('webSearch')} />
                     <MenuItem icon={Zap} label="Créer directement" hint="Diapositives créées sans attendre la validation du plan" checked={settings.directBuild} onClick={() => toggle('directBuild')} />
                     <MenuItem
                       icon={Wand2}
@@ -366,8 +370,8 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
               <Plug className="h-3 w-3 shrink-0" /> <span className="truncate">{c.name}</span>
             </button>
           ))}
-          {settings.webSearch && (
-            <button className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700 hover:bg-sky-100 dark:bg-sky-500/10 dark:text-sky-300" onClick={() => toggle('webSearch')} title="Recherche web activée (cliquer pour désactiver)">
+          {live.webSearch && (
+            <button className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700 hover:bg-sky-100 dark:bg-sky-500/10 dark:text-sky-300" onClick={() => (webFixed ? setMenu('main') : toggle('webSearch'))} title={webFixed ? 'Recherche web activée par le Skill' : 'Recherche web activée (cliquer pour désactiver)'}>
               <Globe className="h-3 w-3" /> Web
             </button>
           )}

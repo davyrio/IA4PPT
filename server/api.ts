@@ -13,6 +13,7 @@ import type { Catalog, CatalogPattern } from './library.ts';
 import { DATA_DIR, readConnectors } from './store.ts';
 import { adminView, authorizeUrlFor, call, checkUrl, findConnector, finishLogin, HttpError, logout, redirectUriFor, registerClient, removeConnector, saveConnector, startLogin, testConnector, tools, userConnectors } from './connectors.ts';
 import type { ConnectorInput } from './connectors.ts';
+import { mayUseConnector, mayUseSkill } from './access.ts';
 import { discover } from './mcp.ts';
 import { allSkills, createSkill, getSkill, publishSkill, removeSkill, restoreSkill, SkillError, skillVersions, summary, updateSkill, usableSkill } from './skills.ts';
 import type { SkillContent } from '../src/skills/types.ts';
@@ -278,7 +279,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
   const uc = /^\/api\/connectors\/([\w-]+)\/(login|logout|tools|call)$/.exec(p);
   if (uc) {
     const c = findConnector(uc[1]);
-    if (!c.enabled) throw new HttpError(404, 'Connecteur désactivé.');
+    if (!mayUseConnector(c, sid)) throw new HttpError(403, `${c.name} n'est pas ouvert à votre compte.`);
     if (uc[2] === 'login' && m === 'POST') {
       if (!sid) throw new HttpError(400, 'Identifiant de session du volet manquant.');
       return json(res, 200, await startLogin(c, sid, req));
@@ -295,7 +296,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
     }
   }
   // Skills : volet
-  if (p === '/api/skills' && m === 'GET') return json(res, 200, { skills: allSkills().filter((s) => s.enabled).map((s) => summary(s)) });
+  if (p === '/api/skills' && m === 'GET') return json(res, 200, { skills: allSkills().filter((s) => mayUseSkill(s, sid)).map((s) => summary(s)) });
   const trial = /^\/api\/skills\/essai\/(essai-[\w-]+)$/.exec(p);
   if (trial && m === 'GET') {
     const s = allSkills().find((x) => x.code === trial[1]);
@@ -303,7 +304,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
     return json(res, 200, { skill: summary(s, true) });
   }
   const us = /^\/api\/skills\/([\w-]+)$/.exec(p);
-  if (us && m === 'GET') return json(res, 200, { skill: usableSkill(us[1], url.searchParams.get('code') ?? undefined) });
+  if (us && m === 'GET') return json(res, 200, { skill: usableSkill(us[1], url.searchParams.get('code') ?? undefined, sid) });
 
   if (p === '/api/oauth/start' && m === 'GET') {
     try {

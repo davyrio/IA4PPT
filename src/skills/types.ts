@@ -17,13 +17,15 @@ export type SkillMissing = 'ask' | 'skip' | 'stop';
 export interface SkillInput {
   id: string;
   label: string;
-  /** Fichier à joindre, information à donner dans la conversation, ou lecture par un connecteur */
-  kind: 'file' | 'text' | 'connector';
+  /** Fichier à joindre, information à donner dans la conversation, lecture par un connecteur, ou méthode d'un autre Skill */
+  kind: 'file' | 'text' | 'connector' | 'skill';
   /** Extensions acceptées (« xlsx, csv ») ; vide : tout fichier pris en charge */
   accept: string;
   hint: string;
   /** Connecteur qui la donne (identifiant de l'administration) */
   connector: string;
+  /** Autre Skill dont les consignes complètent celui-ci (identifiant) */
+  skill: string;
   /** Formule vraie, ou qui a une valeur, quand la donnée est là : « exercices >= 2 » ; vide : jugé selon le type */
   check: string;
   missing: SkillMissing;
@@ -86,14 +88,26 @@ export interface SkillContent {
   instructions: string;
   references: SkillReference[];
   inputs: SkillInput[];
-  /** Connecteurs utiles (identifiants de l'administration) */
+  /** Connecteurs activés pendant le Skill (identifiants de l'administration) */
   connectors: string[];
+  /** Connecteurs coupés pendant le Skill ; « * » : tous ceux qu'il n'active pas */
+  connectorsOff: string[];
+  /** Recherche web pendant le Skill : au choix de l'utilisateur, activée ou coupée */
+  web: 'user' | 'on' | 'off';
   outline: SkillOutline;
   figures: SkillFigure[];
 }
 
+/** Ce dont un Skill dépend, vu par l'utilisateur qui l'emploie (ajouté par le serveur à la lecture). */
+export interface SkillLinks {
+  connectors: { id: string; name: string; available: boolean }[];
+  /** Autres Skills ; textes donnés seulement s'ils sont ouverts à l'utilisateur */
+  skills: { id: string; name: string; available: boolean; instructions?: string; references?: SkillReference[] }[];
+}
+
 export interface SkillDef extends SkillContent {
   id: string;
+  links?: SkillLinks;
   /** Publié : proposé aux utilisateurs ; sinon brouillon, essayé avec son code */
   enabled: boolean;
   /** Code d'essai du brouillon, à taper après « / » */
@@ -128,6 +142,8 @@ export const emptySkill = (): SkillContent => ({
   references: [],
   inputs: [],
   connectors: [],
+  connectorsOff: [],
+  web: 'user',
   outline: { agenda: true, closing: true, extra: true, sections: [] },
   figures: [],
 });

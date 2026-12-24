@@ -1,8 +1,9 @@
 import type { ToolCall, ToolSpec } from '../llm/client';
 import { ConnectorToolkit, keepResult, ToolUse } from '../connectors/tools';
-import type { SkillFigure } from '../skills/types';
+import type { SkillDef, SkillFigure } from '../skills/types';
 import { formatNumber, formatResult, givenOf, parseFormula } from './formula';
 import { lettersLine, rowsText, searchText } from './overview';
+import { figuresText } from '../skills/figures';
 import { addGiven, dataEvaluator, sessionBooks } from './session';
 import { hasNumber } from './verify';
 import { aggregate, Aggregate, colIndex, findSheets, norm, parseCriterion, parseNumber } from './workbook';
@@ -11,10 +12,17 @@ const MAX_OUT = 30_000;
 
 export const FORMULA_HELP = `Formules (comme dans Excel, séparateur « ; », textes entre guillemets) :
 - SOLDE("70") : solde débit − crédit des comptes commençant par 70 (un produit est négatif : écrire -SOLDE("70")). Plusieurs comptes : "601 602 604-608 sauf 6094". Auxiliaires : "C:" clients, "F:" fournisseurs. DEBIT, CREDIT, DEBITEURS, CREDITEURS sur le même principe.
-- SOMME("Feuille";"Colonne";"Critère";"valeur"…), MOYENNE, NB, MIN, MAX : critères "juin 2026", ">=100", "<>Total", "*partie*".
+- SOMME("Feuille";"Colonne";"Critère";"valeur"…), MOYENNE, NB, MIN, MAX : critères "juin 2026", ">=100", "<>Total", "*partie*". Feuille "*" : la première qui a ces colonnes, à préférer quand le nom du fichier ou de la feuille peut changer.
 - VALEUR("Feuille";"libellé de ligne";"libellé de colonne"), CELLULE("Feuille";"B5").
+- MOIS("septembre 2026";-1) : mois décalé (« août 2026 »), utilisable comme critère sur une colonne de dates. DERNIER_MOIS("*";"Date") : mois le plus récent du fichier.
 - + - * / ( ) & = <> < > <= >=, SI, ET, OU, ABS, ARRONDI, EXISTE, ZERO, EVOL(a;b) variation relative, TENDANCE(a;b) phrase.
 - calcul[-1] : même calcul sur l'exercice précédent ; annee : exercice présenté.`;
+
+/** Valeur donnée en texte : nombre, pourcentage, sinon le texte. */
+export const givenValue = (raw: string): number | string => {
+  const n = parseNumber(raw);
+  return n === null ? raw : raw.includes('%') ? n / 100 : n;
+};
 
 /** Informations que les calculs du Skill attendent de l'utilisateur. */
 export function wantedInfo(figures: SkillFigure[], texts: string[] = []): string[] {
@@ -55,7 +63,7 @@ export function dataToolkit(opts: { figures: SkillFigure[]; wanted: string[]; ca
   const TITLES: Record<string, string> = { excel_agreger: 'Calcul sur le classeur', excel_lire: 'Lecture de cellules', excel_chercher: 'Recherche', calculer: 'Calcul', renseigner: 'Informations retenues' };
   const names = new Set(specs.map((s) => s.name));
   const prompt = `## Données et calculs
-Les chiffres sont lus et calculés par l'application, jamais par toi : ni addition, ni pourcentage, ni écart de tête. Utilise les outils ${[...names].join(', ')}, en regroupant les demandes. Un résultat « manquant » reste manquant : écris « [à compléter : …] », ne l'estime pas.${opts.wanted.length ? `\nInformations attendues de l'utilisateur pour les calculs : ${opts.wanted.join(' ; ')}. Dès qu'elles sont connues, enregistre-les avec « renseigner ».` : ''}
+Les chiffres sont lus et calculés par l'application, jamais par toi : ni addition, ni pourcentage, ni écart de tête. Utilise les outils ${[...names].join(', ')}, en regroupant les demandes. Un résultat « manquant » reste manquant : écris « [à compléter : …] », ne l'estime pas.${opts.wanted.length ? `\nInformations attendues de l'utilisateur pour les calculs : ${opts.wanted.join(' ; ')}. Si la conversation en donne une, enregistre-la avec « renseigner » avant toute réponse et avant le plan : les calculs en dépendent.` : ''}
 ${specs.some((s) => s.name === 'calculer') ? FORMULA_HELP : ''}`;
 
   const run = (name: string, a: Record<string, unknown>): string => {
@@ -75,17 +83,19 @@ ${specs.some((s) => s.name === 'calculer') ? FORMULA_HELP : ''}`;
     if (name === 'renseigner') {
       const list = Array.isArray(a.informations) ? (a.informations as { information?: string; valeur?: unknown; exercice?: number }[]) : [];
       const src = opts.source?.() ?? '';
-      return list
+      const done = list
         .map((x) => {
           const label = opts.wanted.find((w) => norm(w) === norm(x.information));
           if (!label) return `« ${x.information} » : information inconnue`;
           const raw = String(x.valeur ?? '').trim();
           const n = parseNumber(raw);
           if (!raw || (n !== null ? !hasNumber(src, n) : !norm(src).includes(norm(raw)))) return `« ${label} » : ${raw || 'valeur vide'} refusé, introuvable dans la conversation et les données`;
-          addGiven([{ label, shift: Math.min(0, Math.round(Number(x.exercice) || 0)), value: n === null ? raw : raw.includes('%') ? n / 100 : n, source: "information donnée dans la conversation" }]);
+          addGiven([{ label, shift: Math.min(0, Math.round(Number(x.exercice) || 0)), value: givenValue(raw), source: "information donnée dans la conversation" }]);
           return `« ${label} » : ${raw} retenu`;
         })
         .join('\n');
+      const now = figuresText({ figures: opts.figures } as SkillDef);
+      return now ? `${done}\n\nCalculs mis à jour, ils remplacent ceux donnés plus haut :${now}` : done;
     }
     const found = findSheets(sessionBooks(), text('feuille'));
     if (!found.length) return `Erreur : feuille « ${text('feuille')} » introuvable. Feuilles : ${sessionBooks().flatMap((b) => b.sheets.map((s) => s.name)).join(', ')}.`;

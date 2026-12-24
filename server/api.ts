@@ -8,6 +8,7 @@ import type { StoredVisual } from './library.ts';
 import { createImport, importSource, listImports, readImport, removeImport, slidePreview } from './imports.ts';
 import { charterFile, charterInfo, setCharter } from './charter.ts';
 import { analyseSlide } from './analyse.ts';
+import { AssistError, assistReply } from './assist.ts';
 import type { Catalog, CatalogPattern } from './library.ts';
 import { DATA_DIR, readConnectors } from './store.ts';
 import { adminView, authorizeUrlFor, call, checkUrl, findConnector, finishLogin, HttpError, logout, redirectUriFor, registerClient, removeConnector, saveConnector, startLogin, testConnector, tools, userConnectors } from './connectors.ts';
@@ -59,6 +60,7 @@ import { connectedCounts, getToken, SID } from './vault.ts';
  * Skills — admin :
  *   GET | POST        /api/admin/skills
  *   GET | PUT | DELETE /api/admin/skills/<id>      { skill, version, enabled }
+ *   POST              /api/admin/assist             { messages } : assistant de création de Skills
  *   POST              /api/admin/skills/<id>/publish { enabled }
  *   GET               /api/admin/skills/<id>/versions ; POST …/versions/<n>/restore
  */
@@ -512,6 +514,16 @@ async function route(req: Req, res: ServerResponse, url: URL) {
       const b = await readBody<{ importId: string; slide: number; shapes: unknown[]; patterns: unknown[] }>(req, 4_000_000);
       const img = slidePreview(b.importId, b.slide);
       return json(res, 200, await analyseSlide({ image: img ? fs.readFileSync(img) : undefined, shapes: b.shapes, patterns: b.patterns }));
+    }
+
+    // Assistant de création de Skills (exemples en mémoire le temps de l'appel)
+    if (p === '/api/admin/assist' && m === 'POST') {
+      try {
+        return json(res, 200, await assistReply((await readBody<{ messages?: unknown }>(req, 40_000_000)).messages));
+      } catch (e) {
+        if (e instanceof AssistError) return json(res, 502, { error: e.message });
+        throw e;
+      }
     }
 
     // Visuels construits dans l'administration

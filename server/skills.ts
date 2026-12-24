@@ -84,7 +84,7 @@ export function cleanSkill(v: Partial<SkillContent>): SkillContent {
         slides: list(s.slides, 60).map((x) => ({
           id: slideId(x.id),
           title: line(x.title, 120),
-          message: line(x.message, 400),
+          message: line(x.message, 2000),
           pattern: line(x.pattern, 30) || 'cards',
           content: str(x.content, 3000).trim(),
           required: x.required !== false,

@@ -23,7 +23,7 @@ export default function SlideDataField({ slide, figures, trial, onChange }: { sl
       {grid?.errors.map((e) => (
         <p key={e} className="mt-1 text-[12px] text-brand-700 dark:text-brand-100">{e}</p>
       ))}
-      {trial && grid && !grid.errors.length && (
+      {trial.book && grid && !grid.errors.length && (
         <div className="mt-2 overflow-x-auto rounded-lg border border-ink-200 dark:border-ink-700">
           <table className="w-full text-[12px] tabular-nums">
             <tbody className="divide-y divide-ink-100 dark:divide-ink-800">

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Calculator, FileSpreadsheet, Plus } from 'lucide-react';
 import { checkFigures, formatResult } from '../../data/formula';
+import { wantedInfo } from '../../data/tools';
 import { balancesOf } from '../../data/balance';
 import { Trial, trialEvaluator } from '../../skills/trial';
 import type { SkillContent, SkillFigure } from '../../skills/types';
@@ -27,6 +28,8 @@ const EXAMPLES: [string, string][] = [
   ['SOMME("Data"; "Coût"; "Mois"; "juin 2026")', "Colonne d'une feuille Excel, avec critères"],
   ['VALEUR("Synthèse"; "Total"; "2026")', 'Croisement d\'une ligne et d\'une colonne'],
   ['CELLULE("Synthèse"; "B12")', 'Une cellule précise'],
+  ['MOIS(DONNEE("Mois à présenter"); -1)', 'Mois précédent celui que donne l\'utilisateur'],
+  ['DERNIER_MOIS("*"; "Date")', 'Mois le plus récent ; « * » : la feuille qui a cette colonne'],
   ['DONNEE("Effectif moyen")', "Information demandée à l'utilisateur"],
 ];
 
@@ -43,12 +46,15 @@ export default function FiguresTab({ draft, setDraft, trial, setTrial }: { draft
     if (!file) return;
     try {
       const [{ default: JSZip }, w] = await Promise.all([import('jszip'), import('../../data/workbook')]);
-      setTrial(/\.csv$/i.test(file.name) ? w.readCsv(w.decodeText(new Uint8Array(await file.arrayBuffer())), file.name) : await w.readWorkbook(await JSZip.loadAsync(file), file.name));
+      const book = /\.csv$/i.test(file.name) ? w.readCsv(w.decodeText(new Uint8Array(await file.arrayBuffer())), file.name) : await w.readWorkbook(await JSZip.loadAsync(file), file.name);
+      setTrial({ ...trial, book });
     } catch {
       notify('Classeur illisible : un fichier .xlsx ou .csv est attendu.', 'error');
     }
   };
-  const balances = trial ? balancesOf([trial]) : [];
+  const { book } = trial;
+  const balances = book ? balancesOf([book]) : [];
+  const wanted = useMemo(() => wantedInfo(draft.figures, draft.outline.sections.flatMap((s) => s.slides.map((x) => `${x.data}\n${x.message}`))), [draft.figures, draft.outline]);
   return (
     <>
       <Card
@@ -56,16 +62,26 @@ export default function FiguresTab({ draft, setDraft, trial, setTrial }: { draft
         description="Le fichier reste dans votre navigateur : il n'est ni envoyé, ni gardé."
         actions={
           <button className="btn-secondary px-3 py-1.5 text-[13px]" onClick={() => input.current?.click()}>
-            <FileSpreadsheet className="h-3.5 w-3.5" /> {trial ? 'Changer de fichier' : 'Choisir un fichier'}
+            <FileSpreadsheet className="h-3.5 w-3.5" /> {book ? 'Changer de fichier' : 'Choisir un fichier'}
           </button>
         }
       >
         <input ref={input} type="file" accept=".xlsx,.xlsm,.csv" className="hidden" onChange={(e) => { void load(e.target.files?.[0]); e.target.value = ''; }} />
         <p className="text-[13px] text-ink-500">
-          {trial
-            ? `${trial.file} : ${trial.sheets.map((s) => s.name).join(', ')}.${balances.length ? ` Balance reconnue : ${balances.map((b) => b.year ?? (b.offset ? `N${b.offset}` : 'N')).join(', ')}.` : ''}`
+          {book
+            ? `${book.file} : ${book.sheets.map((s) => s.name).join(', ')}.${balances.length ? ` Balance reconnue : ${balances.map((b) => b.year ?? (b.offset ? `N${b.offset}` : 'N')).join(', ')}.` : ''}`
             : 'Avec un classeur ou une balance, chaque calcul montre son résultat.'}
         </p>
+        {wanted.length > 0 && (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {wanted.map((w) => (
+              <label key={w} className="block text-[12.5px] text-ink-600 dark:text-ink-300">
+                {w}
+                <input className="field mt-1 text-[13px]" placeholder="Valeur d'essai" value={trial.given[w] ?? ''} onChange={(e) => setTrial({ ...trial, given: { ...trial.given, [w]: e.target.value } })} />
+              </label>
+            ))}
+          </div>
+        )}
       </Card>
       <Card
         padded={false}
@@ -107,7 +123,7 @@ export default function FiguresTab({ draft, setDraft, trial, setTrial }: { draft
           <ul className="divide-y divide-ink-100 dark:divide-ink-800">
             {draft.figures.map((f, i) => {
               const error = errors.get(f.id);
-              const r = trial && !error ? ev.value(f.id) : undefined;
+              const r = (book || Object.values(trial.given).some(Boolean)) && !error ? ev.value(f.id) : undefined;
               return (
                 <li key={i} className="px-5 py-2.5">
                   <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">

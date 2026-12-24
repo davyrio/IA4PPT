@@ -233,6 +233,7 @@ export const testConnectorApi = (id: string) =>
 
 // ——— Skills ———
 
+export const assistCall = (messages: unknown[], signal?: AbortSignal) => call<{ text: string }>('assist', { method: 'POST', body: JSON.stringify({ messages }), signal }).then((r) => r.text);
 export const listSkills = () => call<{ skills: SkillSummary[] }>('skills').then((r) => r.skills);
 export const getSkill = (id: string) => call<{ skill: SkillDef }>(`skills/${encodeURIComponent(id)}`).then((r) => r.skill);
 export const createSkill = (skill: SkillContent) => call<{ skill: SkillDef }>('skills', { method: 'POST', body: JSON.stringify({ skill }) }).then((r) => r.skill);

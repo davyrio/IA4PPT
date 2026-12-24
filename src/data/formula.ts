@@ -1,4 +1,4 @@
-import { aggregate, Aggregate, findSheets, lookup, norm, parseCriterion, ref, textOf, colIndex, Workbook } from './workbook';
+import { aggregate, Aggregate, elementsOf, findSheets, monthName, parseMonth, shiftMonth, lookup, norm, parseCriterion, ref, textOf, colIndex, Workbook } from './workbook';
 import { Balance, selectAccounts } from './balance';
 
 /**
@@ -10,6 +10,7 @@ import { Balance, selectAccounts } from './balance';
  *   (ca - ca[-1]) / ABS(ca[-1])       [-1] : exercice précédent
  *   SOMME("Data"; "Coût"; "Mois"; "juin 2026"; "Service"; "<>Autres")
  *   VALEUR("Analyse"; "Total"; "sept.")
+ *   MOIS(DONNEE("Mois"); -1)          mois précédent, « août 2026 » ; DERNIER_MOIS("*"; "Date")
  */
 export type Result = number | string | boolean | null;
 
@@ -144,7 +145,7 @@ const FUNCTIONS = new Set([
   'SOLDE', 'DEBIT', 'CREDIT', 'DEBITEURS', 'CREDITEURS',
   'CELLULE', 'VALEUR', 'SOMME', 'MOYENNE', 'NB', 'MIN', 'MAX',
   'ABS', 'ARRONDI', 'SI', 'ET', 'OU', 'EXISTE', 'ZERO', 'TEXTE',
-  'EVOL', 'TENDANCE', 'POINTS', 'ECARTS_FORTS', 'PLUS_FORTS', 'DONNEE',
+  'EVOL', 'TENDANCE', 'POINTS', 'ECARTS_FORTS', 'PLUS_FORTS', 'DONNEE', 'MOIS', 'DERNIER_MOIS',
 ]);
 
 /** Noms de calculs utilisés par une formule. */
@@ -154,6 +155,12 @@ export function refsOf(n: Node): string[] {
   if (n.t === 'bin') return [...refsOf(n.a), ...refsOf(n.b)];
   if (n.t === 'neg' || n.t === 'shift') return refsOf(n.a);
   return [];
+}
+/** Expression dont les résultats s'additionnent d'un élément à l'autre (sommes et écarts, pas les taux). */
+export function additive(n: Node): boolean {
+  if (n.t === 'call') return (n.fn === 'SOMME' && n.args[0]?.t === 'lit') || n.fn === 'NB';
+  if (n.t === 'bin') return (n.op === '+' || n.op === '-') && additive(n.a) && additive(n.b);
+  return n.t === 'neg' && additive(n.a);
 }
 /** Informations demandées par DONNEE("…") dans une formule. */
 export function givenOf(n: Node): string[] {
@@ -243,6 +250,8 @@ function evolution(n: number, a: number): number | '' {
 export class Evaluator {
   private memo = new Map<string, Evaluated>();
   private stack: string[] = [];
+  /** Élément en cours dans une ligne répétée (« ~ Service ») */
+  private element: string | null = null;
   private byId: Map<string, FigureDef>;
   private src: Sources;
 
@@ -275,10 +284,35 @@ export class Evaluator {
     if (!f) return { value: null, sources: [], missing: [], error: `calcul « ${id} » inconnu` };
     if (this.stack.includes(key)) return { value: null, sources: [], missing: [], error: `« ${id} » dépend de lui-même` };
     this.stack.push(key);
+    // Un calcul du Skill ne dépend pas de la ligne en cours
+    const element = this.element;
+    this.element = null;
     const r = this.evaluate(f.formula, shift);
+    this.element = element;
     this.stack.pop();
     this.memo.set(key, r);
     return r;
+  }
+
+  /** Calcule avec « element » remplacé ; une somme sans ligne pour cet élément connu vaut zéro. */
+  withElement<T>(element: string, f: () => T): T {
+    this.element = element;
+    try {
+      return f();
+    } finally {
+      this.element = null;
+    }
+  }
+  /** Valeurs distinctes d'une colonne : « Service », « Date (mois) » ou « Feuille!Colonne ». */
+  elements(column: string): { list?: string[]; missing: string } {
+    const m = /^(.*)!([^!]+)$/.exec(column);
+    const name = (m ? m[2] : column).trim();
+    if (!this.src.books.length) return { missing: 'le fichier Excel' };
+    for (const { sheet } of findSheets(this.src.books, m ? m[1] : '*')) {
+      const list = elementsOf(sheet, name);
+      if (list?.length) return { list, missing: '' };
+    }
+    return { missing: `colonne « ${name} »` };
   }
 
   evaluate(formula: string, shift = 0): Evaluated {
@@ -323,6 +357,7 @@ export class Evaluator {
       return null;
     }
     if (id === 'exercices') return this.exercises;
+    if ((id === 'element' || id === 'élément') && this.element !== null) return this.element;
     if (id === 'vrai') return true;
     if (id === 'faux') return false;
     const r = this.value(id, shift);
@@ -424,13 +459,19 @@ export class Evaluator {
         if (typeof first === 'string' && args.length >= 2 && first !== '') {
           const filters = [];
           if (args.length % 2) throw new Error(`${fn}("Feuille"; "Colonne"; "Critère"; "valeur"…) : un critère n'a pas de valeur`);
-          for (let i = 2; i < args.length; i += 2) filters.push(parseCriterion(str(i), str(i + 1)));
+          for (let i = 2; i < args.length; i += 2) {
+            const v = arg(i + 1);
+            // Critère inconnu : pas de somme sur un critère vide
+            if (v === null) return null;
+            filters.push(parseCriterion(str(i), formatResult(v)));
+          }
           const op = ({ SOMME: 'somme', MOYENNE: 'moyenne', NB: 'nombre', MIN: 'min', MAX: 'max' } as Record<string, Aggregate>)[fn];
           for (const { book, sheet } of this.sheets(first, e)) {
             const r = aggregate(sheet, op, str(1), filters);
             if (!r) continue;
             const what = [r.source, ...filters.map((f) => `${f.column} ${f.op} ${f.value}`), r.skippedTotals ? 'hors lignes de total' : ''].filter(Boolean).join(', ');
             e.sources.push(`${book.file}, ${what} (${r.count} ligne${r.count > 1 ? 's' : ''})`);
+            if (!r.count && fn === 'SOMME' && this.element !== null) return 0;
             if (!r.count && fn !== 'NB') e.missing.push(`aucune ligne pour ${filters.map((f) => `${f.column} ${f.op} ${f.value}`).join(', ') || str(1)}`);
             return r.count || fn === 'NB' ? r.total : null;
           }
@@ -520,6 +561,28 @@ export class Evaluator {
         const top = list.filter((x) => Math.abs(x.d) >= 1).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, Math.max(1, this.num(arg(0))));
         const lower = (s: string) => (/^[A-ZÉÈÀ]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1));
         return top.map((x) => `${lower(x.f.label)} (${formatResult(x.d, `+${(x.f.format || '€').replace(/^\+/, '')}`)})`).join(', ');
+      }
+      case 'MOIS': {
+        need(1, 'MOIS(mois; décalage)');
+        const v = arg(0);
+        if (v === null) return null;
+        const m = parseMonth(formatResult(v));
+        if (!m) {
+          e.missing.push(`un mois et son année (reçu « ${formatResult(v)} »)`);
+          return null;
+        }
+        return monthName(shiftMonth(m, args[1] ? Math.round(this.num(arg(1))) : 0));
+      }
+      case 'DERNIER_MOIS': {
+        need(2, 'DERNIER_MOIS("Feuille"; "Colonne de dates")');
+        for (const { book, sheet } of this.sheets(str(0), e)) {
+          const last = elementsOf(sheet, `${str(1)} (mois)`)?.pop();
+          if (!last) continue;
+          e.sources.push(`${book.file}, ${sheet.name}, dernier mois de « ${str(1)} »`);
+          return last;
+        }
+        if (this.src.books.length) e.missing.push(`dates dans la colonne « ${str(1)} »`);
+        return null;
       }
       case 'DONNEE': {
         need(1, 'DONNEE("information")');

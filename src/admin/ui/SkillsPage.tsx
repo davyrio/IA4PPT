@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FileUp, Loader2, Plus, BookOpenCheck } from 'lucide-react';
+import { FileUp, Loader2, Plus, BookOpenCheck, Sparkles } from 'lucide-react';
 import { createSkill, listSkills } from '../api';
 import { emptySkill, SkillSummary } from '../../skills/types';
 import { importSkillFile } from '../../skills/importZip';
@@ -7,8 +7,8 @@ import { Badge, Card, Empty, Loading, Page } from './kit';
 import { go, useAdmin, when } from './hooks';
 import SkillEditor from './SkillEditor';
 
-export default function SkillsPage({ id }: { id?: string }) {
-  return id ? <SkillEditor key={id} id={id} /> : <SkillList />;
+export default function SkillsPage({ id, assistant }: { id?: string; assistant?: boolean }) {
+  return id ? <SkillEditor key={id} id={id} assistant={assistant} /> : <SkillList />;
 }
 
 function SkillList() {
@@ -36,10 +36,10 @@ function SkillList() {
       setBusy(false);
     }
   };
-  const add = () =>
+  const add = (assistant = false) =>
     run(async () => {
       const s = await createSkill({ ...emptySkill(), name: 'Nouveau Skill' });
-      go('skills', s.id);
+      go('skills', s.id, ...(assistant ? ['assistant'] : []));
     });
   const importFile = (f: File) =>
     run(async () => {
@@ -71,8 +71,11 @@ function SkillList() {
           <button className="btn-secondary px-3 py-1.5 text-[13px]" disabled={busy} onClick={() => file.current?.click()}>
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileUp className="h-3.5 w-3.5" />} Importer
           </button>
-          <button className="btn-primary px-3 py-1.5 text-[13px]" disabled={busy} onClick={add}>
-            <Plus className="h-3.5 w-3.5" /> Nouveau Skill
+          <button className="btn-secondary px-3 py-1.5 text-[13px]" disabled={busy} onClick={() => add()}>
+            <Plus className="h-3.5 w-3.5" /> Nouveau
+          </button>
+          <button className="btn-primary px-3 py-1.5 text-[13px]" disabled={busy} onClick={() => add(true)}>
+            <Sparkles className="h-3.5 w-3.5" /> Créer avec l'IA
           </button>
         </>
       }
@@ -83,7 +86,7 @@ function SkillList() {
         <Card padded={false}>
           {!skills.length ? (
             <Empty icon={<BookOpenCheck className="h-5 w-5" />} title="Aucun Skill pour l'instant">
-              Créez-en un, ou importez une archive .zip au format standard (SKILL.md et ses références).
+              Créez-en un avec l'IA à partir d'exemples, ou importez une archive .zip au format standard (SKILL.md et ses références).
             </Empty>
           ) : (
             <ul className="divide-y divide-ink-100 dark:divide-ink-800">

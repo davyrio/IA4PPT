@@ -72,7 +72,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   else if (page === 'bibliotheque') content = <LibraryPage />;
   else if (page === 'imports') content = <ImportsPage />;
   else if (page === 'connecteurs') content = <ConnectorsPage id={route[1]} />;
-  else if (page === 'skills') content = <SkillsPage id={route[1]} />;
+  else if (page === 'skills') content = <SkillsPage id={route[1]} assistant={route[2] === 'assistant'} />;
   else if (page === 'securite') content = <SecurityPage onChanged={() => getOverview().then(setOv)} />;
   else content = <DashboardPage overview={ov} />;
 

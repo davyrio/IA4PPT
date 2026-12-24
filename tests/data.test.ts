@@ -6,6 +6,7 @@ import { checkFigures, Evaluator, FigureDef, formatResult } from '../src/data/fo
 import { readGrid, specFromGrid } from '../src/data/grid';
 import { dataEvaluator, setDataScope, takeConnectorResult } from '../src/data/session';
 import { unsourced } from '../src/data/verify';
+import { findLeaks } from '../src/skills/sensitive';
 
 const nb = (s: string) => s.replace(/\u00a0/g, ' ');
 
@@ -119,4 +120,51 @@ test('chiffres sans origine repérés, arrondis et unités admis', () => {
   const src = 'CA 1 015 951 €, marge 68,62 %, coût 57246.19';
   assert.deepEqual(unsourced('CA de 1 016 k€, 68,6 % de marge, 57 246 € en 2025, 3 axes', src), []);
   assert.deepEqual(unsourced('Hausse de 42 % et 12 500 €', src).map(nb), ['42 %', '12 500 €']);
+});
+
+test('mois : lecture, décalage, dernier mois du fichier', () => {
+  const book = readCsv('Date;Service;Coût\n05/11/2025;A;10\n20/12/2025;A;20\n03/01/2026;A;30\n04/01/2026;B;5', 'export.csv');
+  const ev = new Evaluator({ figures: [fig('mois', 'DERNIER_MOIS("*";"Date")', 'texte'), fig('prec', 'MOIS(mois;-1)', 'texte')], books: [book], balances: new Map(), given: [] });
+  assert.deepEqual([ev.value('mois').value, ev.value('prec').value], ['janvier 2026', 'décembre 2025']);
+  for (const x of ['déc. 2025', '2025-12', '12/2025', '31/12/2025', 'Décembre 2025']) assert.equal(ev.evaluate(`MOIS("${x}")`).value, 'décembre 2025');
+  assert.equal(ev.evaluate('MOIS("jui 2025")').value, null);
+  assert.equal(ev.evaluate('SOMME("*";"Coût";"Date";prec)').value, 20);
+  // Critère inconnu : valeur manquante, jamais une somme sur tout
+  assert.equal(ev.evaluate('SOMME("*";"Coût";"Service";DONNEE("Service"))').value, null);
+});
+
+test('lignes répétées : les plus fortes, « Autres », vides et mois', () => {
+  const book = readCsv('Date;Service;Coût\n05/08/2026;A;100\n05/09/2026;A;300\n05/09/2026;B;900\n06/09/2026;C;50\n07/09/2026;D;25,4\n08/09/2026;;7\n05/08/2026;E;12', 'export.csv');
+  const ev = new Evaluator({ figures: [fig('mois', 'DERNIER_MOIS("*";"Date")', 'texte')], books: [book], balances: new Map(), given: [] });
+  const c = (m: string) => `SOMME("*";"Coût";"Service";element;"Date";${m})`;
+  const g = readGrid(ev, `Service | {mois} | Écart | Taux\n~ Service ; 2 | {${c('mois')}:€} | {${c('mois')} - ${c('MOIS(mois;-1)')}:+€} | {${c('mois')} / 1000:%}\n= Total | {SOMME("*";"Coût";"Date";mois):€} | |`, 'table');
+  assert.deepEqual(g.errors, []);
+  assert.deepEqual(g.rows.map((r) => r.map((x) => nb(x.text))), [
+    ['Service', 'septembre 2026', 'Écart', 'Taux'],
+    ['B', '900 €', '+900 €', '90 %'],
+    ['A', '300 €', '+200 €', '30 %'],
+    ['Autres (4)', '82 €', '+70 €', ''],
+    ['Total', '1 282 €', '', ''],
+  ]);
+  assert.deepEqual(g.strong, [4]);
+  const m = readGrid(ev, 'Colonnes | Coût\n~ Date (mois) | {SOMME("*";"Coût";"Date";element):€}', 'chart');
+  assert.deepEqual(m.rows.slice(1).map((r) => [r[0].text, r[1].n]), [['août 2026', 112], ['septembre 2026', 1282.4]]);
+  assert.deepEqual(readGrid(ev, '~ Date (mois) ; 12 ; MOIS(mois;-1) | {SOMME("*";"Coût";"Date";element):€}', 'chart').rows.map((r) => r[0].text), ['août 2026']);
+  assert.equal(readGrid(ev, '~ Agence | {SOMME("*";"Coût";"Agence";element)}', 'table').rows.length, 0);
+  assert.match(readGrid(ev, 'x | {element}', 'table').errors[0], /inconnu/);
+});
+
+test('CSV : dates françaises, ISO et américaines ; mois en texte', () => {
+  const day = (csv: string) => readCsv(csv, 'x.csv').sheets[0].rows[1][0];
+  assert.deepEqual([day('D;V\n05/11/2025;1'), day('D;V\n2025-11-05 10:30;1'), day('D,V\n11/05/2025,1\n11/25/2025,2')].map((c) => [c!.kind, isoDate(c!.v as number)]), Array(3).fill(['date', '2025-11-05']));
+  assert.equal(day('D;V\n31/02/2025;1')!.kind, undefined);
+  const s = readCsv('Mois;V\nsept. 2026;4\n2026-09;5\noct. 2026;9', 'x.csv').sheets[0];
+  assert.equal(aggregate(s, 'somme', 'V', [parseCriterion('Mois', 'septembre 2026')])!.total, 9);
+});
+
+test('contrôle avant publication : données de client repérées, règles générales admises', () => {
+  const base = { name: 'Suivi des coûts', description: '', instructions: 'Comparer au mois précédent. Exemple : « juin 2026 ». Seuil 10 %.', references: [], inputs: [], connectors: [], outline: { agenda: true, closing: true, extra: true, sections: [] }, figures: [fig('ca', '-SOLDE("707000 708")')] };
+  assert.deepEqual(findLeaks(base, 'Coût total 29 875 € ; compte 707000', ['Valmirande SAS']), []);
+  const bad = findLeaks({ ...base, instructions: 'Pour Valmirande SAS, 29 875 €, contact a.b@exemple.fr, SIREN 123 456 789.' }, 'Coût total 29 875 €', ['Valmirande SAS']);
+  assert.deepEqual(bad.map((l) => nb(l.text)).sort(), ['123 456 789', '29 875 €', 'Valmirande SAS', 'a.b@exemple.fr']);
 });

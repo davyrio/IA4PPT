@@ -65,6 +65,33 @@ export function isoDate(serial: number): string {
 const MONTHS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
 const MONTHS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 
+/** Cellule vide, comme élément d'un regroupement ou comme critère */
+export const EMPTY = '(vide)';
+
+export interface Month {
+  y: number;
+  /** 1 à 12 */
+  m: number;
+}
+/** Mois lu dans « septembre 2026 », « sept. 2026 », « 2026-09 », « 09/2026 » ou une date entière. */
+export function parseMonth(s: string): Month | undefined {
+  const t = norm(s);
+  const ok = (y: number, m: number) => (m >= 1 && m <= 12 && y >= 1900 && y < 2200 ? { y, m } : undefined);
+  let x = /^(\d{4})[-/.](\d{1,2})(?:[-/.]\d{1,2})?$/.exec(t);
+  if (x) return ok(Number(x[1]), Number(x[2]));
+  x = /^(?:\d{1,2}[-/.])?(\d{1,2})[-/.](\d{4})$/.exec(t);
+  if (x) return ok(Number(x[2]), Number(x[1]));
+  x = /^(?:\d{1,2}(?:er)? )?([a-z]{3,9})\.? (\d{4})$/.exec(t);
+  const i = x ? MONTHS.findIndex((n) => n === x![1] || (x![1].length >= 4 && n.startsWith(x![1])) || (n.startsWith(x![1]) && !['jui'].includes(x![1]))) : -1;
+  return i >= 0 ? ok(Number(x![2]), i + 1) : undefined;
+}
+export const monthRank = ({ y, m }: Month) => y * 12 + m - 1;
+export const monthName = ({ y, m }: Month) => `${MONTHS_FR[m - 1]} ${y}`;
+export const shiftMonth = (x: Month, by: number): Month => {
+  const n = monthRank(x) + by;
+  return { y: Math.floor(n / 12), m: (((n % 12) + 12) % 12) + 1 };
+};
+
 /** Nombre d'une cellule : valeur numérique, ou texte comme « 1 234,50 € » ou « (120) ». */
 export function numberOf(c: Cell | undefined): number | null {
   if (!c || c.v === null || typeof c.v === 'boolean') return null;
@@ -190,10 +217,23 @@ export function decodeText(bytes: Uint8Array): string {
   }
 }
 
+/** « 05/11/2025 » ou « 2025-11-05 » (avec ou sans heure) → date Excel. */
+function csvDate(t: string, american: boolean): number | undefined {
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{1,2}:\d{2}.*)?$/.exec(t);
+  const fr = iso ? null : /^(\d{1,2})[/.](\d{1,2})[/.](\d{4})(?: \d{1,2}:\d{2}.*)?$/.exec(t);
+  if (!iso && !fr) return undefined;
+  const [y, m, d] = iso ? iso.slice(1).map(Number) : american ? [Number(fr![3]), Number(fr![1]), Number(fr![2])] : [Number(fr![3]), Number(fr![2]), Number(fr![1])];
+  const at = new Date(Date.UTC(y, m - 1, d));
+  return at.getUTCMonth() === m - 1 && at.getUTCDate() === d ? at.getTime() / 86400000 + 25569 : undefined;
+}
+
 export function readCsv(text: string, file: string): Workbook {
   const head = text.slice(0, 5000).split(/\r?\n/).slice(0, 10).join('\n');
   const count = (d: string) => head.split(d).length;
   const sep = [';', '\t', ','].sort((a, b) => count(b) - count(a))[0];
+  // Dates jour/mois/année, sauf si le fichier montre l'ordre américain (« 09/25/2026 »)
+  const days = [...text.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})\/\d{4}(?!\d)/g)];
+  const american = days.some((d) => Number(d[2]) > 12) && !days.some((d) => Number(d[1]) > 12);
   const rows: Sheet['rows'] = [];
   let row: string[] = [];
   let cur = '';
@@ -208,6 +248,8 @@ export function readCsv(text: string, file: string): Workbook {
     rows.push(row.map((s) => {
       const t = s.trim();
       if (!t) return undefined;
+      const date = csvDate(t, american);
+      if (date !== undefined) return { v: date, kind: 'date' as const };
       const n = /^0\d/.test(t) ? null : parseNumber(t);
       return n !== null ? (t.endsWith('%') ? { v: n / 100, kind: 'pct' as const } : { v: n }) : { v: t };
     }));
@@ -286,6 +328,7 @@ function dateMatches(iso: string, wanted: string): boolean {
 export function passes(cell: Cell | undefined, f: Filter): boolean {
   const wanted = norm(f.value);
   const text = norm(textOf(cell));
+  if (wanted === norm(EMPTY) && (f.op === '=' || f.op === '<>')) return (text === '') === (f.op === '=');
   if (f.op === 'contient') return text.includes(wanted);
   const isDate = cell?.kind === 'date' && typeof cell.v === 'number';
   if (f.op === '=' || f.op === '<>') {
@@ -295,6 +338,11 @@ export function passes(cell: Cell | undefined, f: Filter): boolean {
       const a = numberOf(cell);
       const b = parseNumber(f.value);
       same = a !== null && b !== null && typeof cell?.v === 'number' && Math.abs(a - b) < 1e-9;
+      // Mois ou date écrits en texte (« 2026-09 », « sept. 2026 ») face à un mois
+      if (!same && typeof cell?.v === 'string' && /\d{4}/.test(text) && !/^\d{1,2}(er)?[ /.-]\S+[ /.-]\d{4}$|^\d{4}-\d+-\d+$/.test(wanted)) {
+        const [x, y] = [parseMonth(text), parseMonth(wanted)];
+        same = !!x && !!y && monthRank(x) === monthRank(y);
+      }
     }
     return f.op === '=' ? same : !same;
   }
@@ -334,8 +382,25 @@ const keyOf = (c: Cell | undefined, byMonth: boolean) => {
     const iso = isoDate(c.v);
     return byMonth ? `${MONTHS_FR[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}` : iso;
   }
-  return textOf(c) || '(vide)';
+  return textOf(c) || EMPTY;
 };
+
+/** Valeurs distinctes d'une colonne, dans l'ordre du fichier ; « Date (mois) » : mois, du plus ancien au plus récent. */
+export function elementsOf(sheet: Sheet, column: string): string[] | undefined {
+  const byMonth = /\(mois\)\s*$/i.test(column);
+  const at = locateColumns(sheet, [column.replace(/\s*\(mois\)\s*$/i, '')]);
+  if (!at) return undefined;
+  const seen = new Map<string, number>();
+  for (const row of sheet.rows.slice(at.header + 1)) {
+    if (!row.some((c) => c && c.v !== null) || isTotalRow(row)) continue;
+    const c = row[at.cols[0]];
+    const key = keyOf(c, byMonth);
+    if (byMonth && !parseMonth(key)) continue;
+    if (!seen.has(key)) seen.set(key, byMonth ? monthRank(parseMonth(key)!) : 0);
+  }
+  const list = [...seen];
+  return (byMonth ? list.sort((a, b) => a[1] - b[1]) : list).map(([k]) => (byMonth ? monthName(parseMonth(k)!) : k));
+}
 
 /** Agrégat d'une colonne avec filtres et regroupements ; undefined si une colonne est introuvable. */
 export function aggregate(sheet: Sheet, op: Aggregate, column: string, filters: Filter[] = [], groupBy: string[] = []): AggregateResult | undefined {

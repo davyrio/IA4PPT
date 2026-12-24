@@ -6,24 +6,28 @@ import { Badge, Card, Empty, Field, Loading, Notice, Page, Switch } from './kit'
 import { go, useAdmin, when } from './hooks';
 import OutlineTab from './SkillOutlineTab';
 import FiguresTab from './SkillFiguresTab';
-import type { Trial } from '../../skills/trial';
+import SkillAssistant from './SkillAssistant';
+import { findLeaks } from '../../skills/sensitive';
+import { NO_TRIAL, Trial } from '../../skills/trial';
 import { checkFigures } from '../../data/formula';
 import { Remove, SetDraft } from './SkillParts';
 
-type Tab = 'general' | 'consignes' | 'donnees' | 'calculs' | 'trame' | 'versions';
+type Tab = 'assistant' | 'general' | 'consignes' | 'donnees' | 'calculs' | 'trame' | 'versions';
 
 const contentOf = ({ name, description, instructions, references, inputs, connectors, outline, figures }: SkillDef): SkillContent => ({ name, description, instructions, references, inputs, connectors, outline, figures });
 const newId = () => Math.random().toString(36).slice(2, 10);
 
-export default function SkillEditor({ id }: { id: string }) {
+export default function SkillEditor({ id, assistant }: { id: string; assistant?: boolean }) {
   const { notify, fail } = useAdmin();
   const [saved, setSaved] = useState<SkillDef | null>(null);
   const [draft, setDraftState] = useState<SkillContent | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('general');
-  const [trial, setTrial] = useState<Trial>(null);
+  const [tab, setTab] = useState<Tab>(assistant ? 'assistant' : 'general');
+  const [trial, setTrial] = useState<Trial>(NO_TRIAL);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<'delete' | 'leave' | null>(null);
+  const [confirm, setConfirm] = useState<'delete' | 'leave' | 'publish' | null>(null);
+  // Textes et noms des exemples de l'assistant : servent au contrôle avant publication, jamais enregistrés
+  const [seen, setSeen] = useState<{ text: string; names: string[] }>({ text: '', names: [] });
 
   const take = useCallback((s: SkillDef) => {
     setSaved(s);
@@ -65,14 +69,19 @@ export default function SkillEditor({ id }: { id: string }) {
       take(s);
       notify(`Version ${s.version} enregistrée${s.enabled ? ' et proposée aux utilisateurs' : ' (brouillon)'}.`);
     });
-  const publish = (enabled: boolean) =>
-    run(async () => {
+  const leaks = confirm === 'publish' ? findLeaks(contentOf(saved), seen.text, seen.names) : [];
+  /** Publication : données de client cherchées d'abord, l'administrateur confirme s'il y en a */
+  const publish = (enabled: boolean, checked = false) => {
+    if (enabled && !checked && findLeaks(contentOf(saved), seen.text, seen.names).length) return setConfirm('publish');
+    setConfirm(null);
+    void run(async () => {
       const bad = enabled ? checkFigures(saved.figures) : new Map<string, string>();
       if (bad.size) throw new Error(`Formule à corriger avant de publier : ${[...bad].slice(0, 3).map(([k, v]) => `${k} (${v})`).join(', ')}.`);
       const s = await publishSkill(id, enabled);
       setSaved((x) => x && { ...x, enabled: s.enabled });
       notify(enabled ? 'Skill publié : il apparaît dans InexIA.' : 'Skill retiré : il redevient un brouillon.');
     });
+  };
   const duplicate = () =>
     run(async () => {
       const s = await createSkill({ ...draft, name: `${draft.name.slice(0, 70)} (copie)` });
@@ -87,6 +96,7 @@ export default function SkillEditor({ id }: { id: string }) {
     });
 
   const TABS: [Tab, string, number?][] = [
+    ['assistant', 'Assistant'],
     ['general', 'Général'],
     ['consignes', 'Consignes', draft.references.length || undefined],
     ['donnees', 'Fichiers et données', draft.inputs.length + draft.connectors.length || undefined],
@@ -124,19 +134,19 @@ export default function SkillEditor({ id }: { id: string }) {
       {confirm && (
         <Notice
           tone="warning"
-          title={confirm === 'delete' ? `Supprimer « ${saved.name} » ?` : 'Des modifications ne sont pas enregistrées.'}
+          title={confirm === 'delete' ? `Supprimer « ${saved.name} » ?` : confirm === 'publish' ? 'Ce Skill semble contenir des données de client.' : 'Des modifications ne sont pas enregistrées.'}
           action={
             <span className="flex gap-2">
               <button className="btn-secondary px-3 py-1 text-[12.5px]" onClick={() => setConfirm(null)}>
                 Annuler
               </button>
-              <button className="btn-primary px-3 py-1 text-[12.5px]" onClick={() => (confirm === 'delete' ? void remove() : go('skills'))}>
-                {confirm === 'delete' ? 'Supprimer' : 'Quitter sans enregistrer'}
+              <button className="btn-primary px-3 py-1 text-[12.5px]" onClick={() => (confirm === 'delete' ? void remove() : confirm === 'publish' ? publish(true, true) : go('skills'))}>
+                {confirm === 'delete' ? 'Supprimer' : confirm === 'publish' ? 'Publier quand même' : 'Quitter sans enregistrer'}
               </button>
             </span>
           }
         >
-          {confirm === 'delete' ? 'Il ne sera plus proposé. Ses versions restent sur le serveur, dans le dossier « skills-removed ».' : 'Quitter cette page les perd.'}
+          {confirm === 'delete' ? 'Il ne sera plus proposé. Ses versions restent sur le serveur, dans le dossier « skills-removed ».' : confirm === 'publish' ? `${leaks.slice(0, 8).map((l) => `${l.where} : ${l.text} (${l.why})`).join(' ; ')}${leaks.length > 8 ? `, et ${leaks.length - 8} autres` : ''}. Tous les utilisateurs verraient ces éléments.` : 'Quitter cette page les perd.'}
         </Notice>
       )}
       <div className="flex flex-wrap items-center gap-1 border-b border-ink-200 dark:border-ink-800">
@@ -146,6 +156,9 @@ export default function SkillEditor({ id }: { id: string }) {
             {n !== undefined && <span className="ml-1.5 text-[11.5px] tabular-nums text-ink-400">{n}</span>}
           </button>
         ))}
+      </div>
+      <div className="space-y-6" hidden={tab !== 'assistant'}>
+        <SkillAssistant draft={draft} setDraft={setDraft} trial={trial} setTrial={setTrial} onLeaks={setSeen} />
       </div>
       {tab === 'general' && <General saved={saved} draft={draft} setDraft={setDraft} changed={changed} busy={busy} publish={publish} />}
       {tab === 'consignes' && <Instructions draft={draft} setDraft={setDraft} />}

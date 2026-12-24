@@ -1,8 +1,20 @@
 import { balancesOf, byExercise } from '../data/balance';
 import { Evaluator } from '../data/formula';
+import { givenValue } from '../data/tools';
 import type { Workbook } from '../data/workbook';
 import type { SkillFigure } from './types';
 
-/** Classeur d'essai de l'administration, gardé le temps de la page : jamais envoyé au serveur. */
-export type Trial = Workbook | null;
-export const trialEvaluator = (figures: SkillFigure[], trial: Trial) => new Evaluator({ figures, books: trial ? [trial] : [], balances: trial ? byExercise(balancesOf([trial])) : new Map(), given: [] });
+/** Essai de l'administration, gardé le temps de la page : classeur et informations saisies, jamais enregistrés. */
+export interface Trial {
+  book: Workbook | null;
+  given: Record<string, string>;
+}
+export const NO_TRIAL: Trial = { book: null, given: {} };
+
+export const trialEvaluator = (figures: SkillFigure[], { book, given }: Trial) =>
+  new Evaluator({
+    figures,
+    books: book ? [book] : [],
+    balances: book ? byExercise(balancesOf([book])) : new Map(),
+    given: Object.entries(given).filter(([, v]) => v.trim()).map(([label, v]) => ({ label, shift: 0, value: givenValue(v.trim()), source: "valeur d'essai" })),
+  });

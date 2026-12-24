@@ -73,6 +73,31 @@ export function onItemChange(f: () => void): () => void {
   };
 }
 
+/** Prévient quand le volet est ouvert par « Régler ce contrôle », dans l'alerte à l'envoi (outlook-envoi.js). */
+export function onSendSettings(f: () => void): () => void {
+  const item = mailbox()?.item as unknown as Office.MessageCompose | undefined;
+  if (typeof item?.getInitializationContextAsync !== 'function') return () => {};
+  const read = () =>
+    item.getInitializationContextAsync((r) => {
+      if (String(r.status) === 'succeeded' && /"reglages-envoi"/.test(typeof r.value === 'string' ? r.value : JSON.stringify(r.value ?? ''))) f();
+    });
+  read();
+  // Volet déjà ouvert : Outlook ne le recharge pas
+  const type = typeof Office !== 'undefined' ? Office.EventType?.InitializationContextChanged : undefined;
+  try {
+    if (type) item.addHandlerAsync?.(type, read);
+  } catch {
+    /* version d'Outlook sans cet événement : lu à l'ouverture seulement */
+  }
+  return () => {
+    try {
+      if (type) item.removeHandlerAsync?.(type);
+    } catch {
+      /* rien à retirer */
+    }
+  };
+}
+
 const HTML = 'html' as unknown as Office.CoercionType;
 const itemOf = () => mailbox()?.item as unknown as Office.MessageCompose & Office.AppointmentCompose;
 

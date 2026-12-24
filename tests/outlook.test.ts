@@ -68,14 +68,14 @@ test("consignes : l'objet d'un mail ne peut pas y ajouter de ligne", () => {
 });
 
 /** Exécute le contrôle à l'envoi comme Outlook classique : le fichier seul, sans page. */
-function onSend(text: string, files: { isInline: boolean }[], prefs: unknown = { checkOnSend: true }, written?: Written, to: string[] = []) {
+function onSend(text: string, files: { isInline: boolean }[], prefs: unknown = { checkOnSend: true }, written?: Written, to: string[] = [], rich = false) {
   let handler: (e: unknown) => void = () => undefined;
   const Office = {
     actions: { associate: (_: string, f: typeof handler) => (handler = f) },
-    context: { roamingSettings: { get: (k: string) => (k === 'inexia.prefs' ? prefs : written) }, mailbox: { item: { to: { getAsync: (cb: (r: unknown) => void) => cb({ status: 'succeeded', value: to.map((emailAddress) => ({ emailAddress })) }) }, body: { getAsync: (_: string, cb: (r: unknown) => void) => cb({ status: 'succeeded', value: text }) }, getAttachmentsAsync: (cb: (r: unknown) => void) => cb({ status: 'succeeded', value: files }) } } },
+    context: { requirements: { isSetSupported: () => rich }, roamingSettings: { get: (k: string) => (k === 'inexia.prefs' ? prefs : written) }, mailbox: { item: { to: { getAsync: (cb: (r: unknown) => void) => cb({ status: 'succeeded', value: to.map((emailAddress) => ({ emailAddress })) }) }, body: { getAsync: (_: string, cb: (r: unknown) => void) => cb({ status: 'succeeded', value: text }) }, getAttachmentsAsync: (cb: (r: unknown) => void) => cb({ status: 'succeeded', value: files }) } } },
   };
   vm.runInNewContext(fs.readFileSync('public/outlook-envoi.js', 'utf8'), { Office });
-  let result: { allowEvent: boolean; errorMessage?: string } | undefined;
+  let result: { allowEvent: boolean; errorMessage?: string; errorMessageMarkdown?: string; commandId?: string; cancelLabel?: string } | undefined;
   handler({ completed: (r: typeof result) => (result = r) });
   return result!;
 }
@@ -100,6 +100,12 @@ test("envoi d'un texte d'InexIA : rappel s'il est presque intact et part dehors 
   const r = onSend(mail, [], undefined, w, ['nadia@x.fr']);
   assert.equal(r.allowEvent, false);
   assert.match(r.errorMessage!, /rédigé par InexIA.*19 400,50 €, 12 janvier.*externe : x\.fr.*Réglages > Contrôle à l'envoi/);
+  // Outlook récent : message mis en forme et bouton du manifeste vers les réglages
+  assert.equal(r.commandId, undefined);
+  const nice = onSend(mail, [], undefined, w, ['nadia@x.fr'], true);
+  assert.match(nice.errorMessageMarkdown!, /^\*\*Relisez.*\n\n[\s\S]*\*\*19 400,50 €\*\*, \*\*12 janvier\*\*\r- Destinataire externe/);
+  assert.ok(nice.errorMessageMarkdown!.length <= 500 && nice.cancelLabel!.length <= 20);
+  assert.ok(fs.readFileSync('manifest-outlook.xml', 'utf8').includes(`id="${nice.commandId}"`));
   // Interne avec un fait : rappel, sans destinataire externe
   assert.doesNotMatch(onSend(mail, [], {}, w, ['p@paris.cabinet.fr']).errorMessage!, /externe/);
   // Désactivé, retravaillé, ancien, ou sans rapport : le mail part

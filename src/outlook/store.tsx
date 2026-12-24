@@ -16,7 +16,7 @@ import { useShared } from '../state/useShared';
 import { account as readAccount, ewsId, login, logout } from './api';
 import type { Card } from './cards';
 import { openDraft, opensAlone } from './drafts';
-import { myAddress, NOTHING, onItemChange, OpenItem, openMail, readItem } from './mailbox';
+import { myAddress, NOTHING, onItemChange, onSendSettings, OpenItem, openMail, readItem } from './mailbox';
 import { domainOf } from './people';
 import { Prefs, readPrefs, savePrefs } from './prefs';
 import { outlookPrompt } from './prompt';
@@ -29,6 +29,8 @@ export type OutlookView = 'chat' | 'settings' | 'history' | 'journal';
 export interface OutlookStore {
   view: OutlookView;
   setView: (v: OutlookView) => void;
+  /** Augmente quand l'alerte à l'envoi demande ses réglages */
+  sendSettings: number;
   item: OpenItem;
   /** undefined : lecture en cours ; null : serveur injoignable */
   account: Account | null | undefined;
@@ -86,6 +88,16 @@ export function OutlookProvider({ children }: { children: ReactNode }) {
     void refreshItem();
     return onItemChange(() => void refreshItem());
   }, [refreshItem]);
+
+  const [sendSettings, setSendSettings] = useState(0);
+  useEffect(
+    () =>
+      onSendSettings(() => {
+        setView('settings');
+        setSendSettings((n) => n + 1);
+      }),
+    [item.key]
+  );
 
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
   const refreshAccount = useCallback(async () => setAccount(await readAccount().catch(() => null)), []);
@@ -257,7 +269,7 @@ export function OutlookProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const core: Core = { ...shared, settings: userSettings, live: settings, setView, busy, send, stop, retry, newConversation, openConversation };
-  const value: OutlookStore = { view, setView, item, account, connect, disconnect, refreshAccount, rules, domains, prefs, setPrefs, cards, patchCard, mailOf, show };
+  const value: OutlookStore = { view, setView, sendSettings, item, account, connect, disconnect, refreshAccount, rules, domains, prefs, setPrefs, cards, patchCard, mailOf, show };
   return (
     <CoreCtx.Provider value={core}>
       <Ctx.Provider value={value}>{children}</Ctx.Provider>

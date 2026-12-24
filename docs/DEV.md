@@ -106,6 +106,9 @@ npm run skills:outlook
   contient un montant, une date ou une référence. Le volet garde 14 jours des empreintes de phrases
   (`src/outlook/written.ts`), jamais le texte. Les autres IA ne sont pas reconnues.
 
+L'icône et le titre de l'alerte sont imposés par Outlook. Le texte est mis en forme et le bouton « Régler ce contrôle »
+ouvre le volet sur les réglages (Mailbox 1.15) ; ailleurs, texte simple qui dit où se trouve le réglage.
+
 Outlook classique exécute ce fichier seul : ni import, ni page, ni appel réseau.
 
 ### Essayer sans Outlook ni compte Microsoft

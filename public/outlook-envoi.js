@@ -15,7 +15,7 @@ function inexiaProblems(text, files) {
   var own = inexiaOwnText(text);
   var out = [];
   var todo = own.match(/\[à compléter[^\]]*\]/gi);
-  if (todo) out.push(todo.length > 1 ? 'il reste ' + todo.length + ' passages « [à compléter] »' : 'il reste un passage « ' + todo[0] + ' »');
+  if (todo) out.push(todo.length > 1 ? 'il reste ' + todo.length + ' passages « [à compléter] »' : 'il reste un passage « ' + todo[0].slice(0, 80) + ' »');
   if (!files && INEXIA_FILE.test(own)) out.push("vous annoncez une pièce jointe, mais aucun fichier n'est joint");
   return out;
 }
@@ -73,7 +73,7 @@ function inexiaWritten(text, addresses, written) {
       if (facts.indexOf(f) < 0) facts.push(f);
     });
   });
-  if (!any) return '';
+  if (!any) return null;
   var outside = [];
   addresses.forEach(function (a) {
     var d = String(a || '').toLowerCase().split('@')[1];
@@ -83,11 +83,49 @@ function inexiaWritten(text, addresses, written) {
     // Domaines internes inconnus : pas de conclusion
     if (d && !internal && (written.domains || []).length && outside.indexOf(d) < 0) outside.push(d);
   });
-  if (!facts.length && !outside.length) return '';
+  if (!facts.length && !outside.length) return null;
   function some(l, n) {
-    return l.slice(0, n).join(', ') + (l.length > n ? '…' : '');
+    return l.slice(0, n).map(function (x) {
+      return x.slice(0, 40);
+    }).concat(l.length > n ? ['…'] : []);
   }
-  return 'ce texte a été rédigé par InexIA et presque pas modifié : relisez-le' + (facts.length ? ' (à vérifier : ' + some(facts, 4) + ')' : '') + (outside.length ? '. Destinataire externe : ' + some(outside, 2) : '');
+  return { facts: some(facts, 4), outside: some(outside, 2) };
+}
+
+/** Message de l'alerte : texte simple partout ; mis en forme, avec un bouton vers les réglages, si Outlook le permet (Mailbox 1.15). */
+function inexiaAlert(problems, reread) {
+  var plain = problems.slice();
+  var rich = [];
+  function bold(x) {
+    return '**' + x.replace(/([\\*_[\]])/g, '\\$1') + '**';
+  }
+  function bullet(x) {
+    return '- ' + x + '\r';
+  }
+  if (reread) {
+    plain.push('ce texte a été rédigé par InexIA et presque pas modifié : relisez-le' + (reread.facts.length ? ' (à vérifier : ' + reread.facts.join(', ') + ')' : '') + (reread.outside.length ? '. Destinataire externe : ' + reread.outside.join(', ') : ''));
+    rich.push('**Relisez ce mail avant de l\'envoyer**\n\nInexIA l\'a rédigé et son texte n\'a presque pas changé.\n\n' + (reread.facts.length ? bullet('À vérifier : ' + reread.facts.map(bold).join(', ')) : '') + (reread.outside.length ? bullet('Destinataire externe : ' + reread.outside.map(bold).join(', ')) : ''));
+  }
+  if (problems.length)
+    rich.push('**Oubli possible**\n\n' + problems.map(function (p) {
+      return bullet(p.charAt(0).toUpperCase() + p.slice(1).replace(/([\\*_[\]])/g, '\\$1'));
+    }).join(''));
+  var alert = { allowEvent: false, errorMessage: ('InexIA : ' + plain.join(' ; ')).slice(0, 380) + '.' + INEXIA_WHERE };
+  var text = rich.join('\n\n');
+  var able = false;
+  try {
+    able = Office.context.requirements.isSetSupported('Mailbox', '1.15');
+  } catch (e) {
+    /* version inconnue : texte simple */
+  }
+  if (able && text.length <= 500) {
+    alert.errorMessageMarkdown = text;
+    // Identifiant du bouton de rédaction dans manifest-outlook.xml ; le volet lit la donnée (mailbox.ts)
+    alert.commandId = 'inexia.compose.open';
+    alert.cancelLabel = 'Régler ce contrôle';
+    alert.contextData = JSON.stringify({ inexia: 'reglages-envoi' });
+  }
+  return alert;
 }
 
 var INEXIA_WHERE = ' Pour régler ou désactiver ce contrôle : volet InexIA > Réglages > Contrôle à l\'envoi.';
@@ -123,10 +161,9 @@ function onMessageSendHandler(event) {
 
     function finish(text, files, addresses) {
       var found = prefs.checkOnSend ? inexiaProblems(text, files) : [];
-      var reread = written ? inexiaWritten(text, addresses, written) : '';
-      if (reread) found.push(reread);
-      if (!found.length) return send();
-      end({ allowEvent: false, errorMessage: ('InexIA : ' + found.join(' ; ')).slice(0, 380) + '.' + INEXIA_WHERE });
+      var reread = written ? inexiaWritten(text, addresses, written) : null;
+      if (!found.length && !reread) return send();
+      end(inexiaAlert(found, reread));
     }
     function recipients(fields, all, then) {
       if (!fields.length) return then(all);

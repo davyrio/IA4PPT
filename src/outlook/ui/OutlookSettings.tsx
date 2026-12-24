@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, LogOut, Sparkles } from 'lucide-react';
 import { useCore } from '../../state/core';
 import { Prefs, STYLE_MAX } from '../prefs';
@@ -8,7 +8,7 @@ const HOURS = Array.from({ length: 25 }, (_, h) => h);
 
 /** Réglages propres à Outlook : compte, horaires, style, contrôle à l'envoi. */
 export default function OutlookSettings() {
-  const { account, connect, disconnect, prefs, setPrefs } = useOutlook();
+  const { account, connect, disconnect, prefs, setPrefs, sendSettings } = useOutlook();
   const { send, configured, busy } = useCore();
   const [draft, setDraft] = useState<Prefs>(prefs);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
@@ -20,6 +20,15 @@ export default function OutlookSettings() {
     } catch (e) {
       setMessage({ text: e instanceof Error ? e.message : String(e), error: true });
     }
+  };
+  const sending = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (sendSettings) sending.current?.scrollIntoView({ block: 'center' });
+  }, [sendSettings]);
+  /** Enregistré tout de suite, sans toucher au reste du formulaire */
+  const toggle = (k: 'checkOnSend' | 'checkWritten', v: boolean) => {
+    setDraft((d) => ({ ...d, [k]: v }));
+    void run(() => setPrefs({ ...prefs, [k]: v }), 'Contrôle à l\'envoi enregistré.');
   };
   const title = 'text-xs font-semibold uppercase tracking-wide text-ink-500';
   const style = (k: keyof Prefs['style'], label: string) => (
@@ -80,17 +89,17 @@ export default function OutlookSettings() {
         </div>
       </section>
 
-      <section className="mt-6 space-y-3">
+      <section ref={sending} className={`mt-6 space-y-3 ${sendSettings ? 'rounded-xl p-3 ring-2 ring-brand-200' : ''}`}>
         <h2 className={title}>Contrôle à l'envoi</h2>
         <label className="flex cursor-pointer items-start gap-3 text-sm">
-          <input type="checkbox" className="mt-0.5 accent-brand-500" checked={draft.checkOnSend} onChange={(e) => setDraft({ ...draft, checkOnSend: e.target.checked })} />
+          <input type="checkbox" className="mt-0.5 accent-brand-500" checked={draft.checkOnSend} onChange={(e) => toggle('checkOnSend', e.target.checked)} />
           <span>
             Signaler les oublis
             <span className="block text-[11px] text-ink-500">Alerte si une pièce jointe annoncée manque ou s'il reste « [à compléter] ». Vérification faite par Outlook, sans IA ; vous pouvez toujours envoyer.</span>
           </span>
         </label>
         <label className="flex cursor-pointer items-start gap-3 text-sm">
-          <input type="checkbox" className="mt-0.5 accent-brand-500" checked={draft.checkWritten} onChange={(e) => setDraft({ ...draft, checkWritten: e.target.checked })} />
+          <input type="checkbox" className="mt-0.5 accent-brand-500" checked={draft.checkWritten} onChange={(e) => toggle('checkWritten', e.target.checked)} />
           <span>
             Me rappeler de relire les textes d'InexIA
             <span className="block text-[11px] text-ink-500">Alerte si un texte rédigé par InexIA part presque inchangé vers l'extérieur, ou avec un montant, une date ou une référence. InexIA garde 14 jours une empreinte de ses phrases, pas leur texte. Les autres IA ne sont pas reconnues.</span>

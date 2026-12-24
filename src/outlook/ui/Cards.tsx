@@ -301,7 +301,7 @@ function EventCard({ card }: { card: Of<'event'> }) {
       {card.repeat && <p>Se répète {REPEAT_LABEL[card.repeat.every]}{until ? ` jusqu'au ${longDate(until, false)}` : ''}</p>}
       {card.people.length > 0 && <p className="break-words text-ink-600 dark:text-ink-300">Avec {card.people.join(', ')}</p>}
       {card.body && <p className="max-h-40 overflow-y-auto whitespace-pre-line rounded-lg border border-ink-100 px-2.5 py-2 dark:border-ink-800">{plainText(card.body)}</p>}
-      <Notes notes={[...card.conflicts.map((c) => `Conflit : ${c}`), ...card.notes, ...(card.repeat && item.kind !== 'eventCompose' ? ["Outlook n'accepte la répétition que dans l'invitation ouverte : ouvrez-la, affichez InexIA dans sa fenêtre et demandez-y la même invitation, ou réglez la répétition vous-même."] : [])]} />
+      <Notes notes={[...card.conflicts.map((c) => `Conflit : ${c}`), ...card.notes, ...(card.repeat && item.kind !== 'eventCompose' ? ["Répétition à régler dans l'invitation ouverte : Outlook ne permet pas de la remplir d'avance."] : [])]} />
       {item.kind === 'eventCompose' ? (
         <button className={MAIN} disabled={!!task.busy} onClick={() => void task.run('fill', async () => { await fillEvent(event, card.repeat && { every: card.repeat.every, until }); return 'Invitation remplie : relisez, puis envoyez.'; })}>
           Remplir cette invitation

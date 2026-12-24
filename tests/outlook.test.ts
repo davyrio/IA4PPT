@@ -7,7 +7,7 @@ import { draftHtml } from '../src/outlook/html';
 import { isInternal, readAddresses, recipientNotes } from '../src/outlook/people';
 import { outlookPrompt } from '../src/outlook/prompt';
 import { freeSlots, holidays, localDate, localIso } from '../src/outlook/slots';
-import { MailRefs } from '../src/outlook/tools';
+import { MailRefs, wantsRepeat } from '../src/outlook/tools';
 import { DEFAULT_RULES, type Mail } from '../src/outlook/types';
 import { readPackage } from '../server/transfer';
 
@@ -53,6 +53,11 @@ test('repères : stables, retrouvés après rechargement', () => {
   assert.equal(again.add(mail('deux')), 'm2');
   // Un nouveau mail ne prend jamais un repère déjà affiché
   assert.equal(again.add(mail('trois')), 'm3');
+});
+
+test('répétition : seulement si elle est demandée', () => {
+  for (const t of ['Point chaque lundi', 'tous les mois', 'réunion hebdomadaire', 'une fois par semaine', 'un rendez-vous récurrent']) assert.ok(wantsRepeat(t), t);
+  for (const t of ['Trouve un créneau de 45 minutes semaine du 11 janvier', 'Propose le mardi 12 janvier à 9 h et prépare l’invitation', 'un autre jour']) assert.ok(!wantsRepeat(t), t);
 });
 
 test("consignes : l'objet d'un mail ne peut pas y ajouter de ligne", () => {

@@ -134,6 +134,7 @@ export function OutlookProvider({ children }: { children: ReactNode }) {
         const messages: ChatMessage[] = history.map((m) => ({ role: m.role, content: m.content + toolDataOf(m.tools), attachments: fullAttachments(m) }));
         const mailTools = outlookToolkit({
           item: open, refs: memory, domains, me, hours: prefs, rules,
+          asked: [...history.filter((m) => m.role === 'user').map((m) => m.content), method?.instructions ?? ''].join('\n'),
           onCard: (card) => {
             setCards((all) => {
               const mine = all[answer.id] ?? [];

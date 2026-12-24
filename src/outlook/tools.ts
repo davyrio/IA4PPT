@@ -67,6 +67,8 @@ export interface ToolContext {
   me: string;
   hours: { startHour: number; endHour: number };
   rules: { allowDelete: boolean; maxBatch: number };
+  /** Demandes de l'utilisateur et consignes du Skill : ce qu'il a vraiment demandé */
+  asked: string;
   onCard: (c: Card) => void;
   /** PDF ou image à lire par le modèle : joint à la demande en cours */
   onFile: (a: Attachment) => void;
@@ -126,8 +128,8 @@ const SPECS: Record<string, { title: string; spec: ToolSpec; when?: (c: ToolCont
   proposer_rendez_vous: {
     title: 'Rendez-vous préparé',
     spec: spec('proposer_rendez_vous', "Affiche une invitation que l'utilisateur ouvre, relit et envoie lui-même. Plusieurs propositions : un appel par créneau.", {
-      objet: S, debut: { ...S, description: 'AAAA-MM-JJTHH:MM' }, fin: { ...S, description: 'AAAA-MM-JJTHH:MM' }, participants: list('Adresses ; vide pour un temps de concentration'), lieu: S, corps: { ...S, description: 'Ordre du jour' },
-      repetition: { ...S, enum: ['jour', 'semaine', 'mois'] }, repetition_fin: DAY('Dernière date'), concentration: { type: 'boolean', description: 'Temps réservé pour travailler seul' },
+      objet: S, debut: { ...S, description: 'AAAA-MM-JJTHH:MM' }, fin: { ...S, description: 'AAAA-MM-JJTHH:MM' }, participants: list('Adresses ; vide pour un temps de concentration'), lieu: { ...S, description: 'Salle ou adresse ; vide si inconnu' }, corps: { ...S, description: 'Ordre du jour' },
+      repetition: { ...S, enum: ['aucune', 'jour', 'semaine', 'mois'], description: "« aucune », sauf si l'utilisateur demande lui-même un rendez-vous qui se répète" }, repetition_fin: DAY('Dernière date'), concentration: { type: 'boolean', description: 'Temps réservé pour travailler seul' },
     }, ['objet', 'debut', 'fin']),
   },
   proposer_style: { title: 'Guide de style préparé', spec: spec('proposer_style', "Affiche un guide de style que l'utilisateur corrige et enregistre.", { guide: { ...S, description: 'Règles générales, courtes et concrètes' }, clients: { ...S, description: 'Particularités avec les clients' }, collegues: { ...S, description: 'Particularités avec les collègues' }, constats: list('Ce que tu as observé, sans citer de nom ni de contenu') }, ['guide']) },
@@ -142,6 +144,8 @@ const integer = (v: unknown, def: number, min: number, max: number) => Math.min(
 /** Le texte reçu ne peut pas refermer la balise qui l'entoure. */
 const data = (s: string) => s.replace(/<(\/?)(mail|piece_jointe|brouillon|rendez_vous)\b/gi, '‹$1$2');
 const cardId = () => crypto.randomUUID();
+/** Certains modèles remplissent la répétition sans raison : elle n'est gardée que si on l'a demandée. */
+export const wantsRepeat = (asked: string) => /\b(chaque|tou(s|tes) les|hebdo|quotidien|mensuel|bimensuel|récurren|périodi|répét|répèt|réguli|(fois )?par (jour|semaine|mois)\b|every|weekly|daily|monthly)/i.test(asked);
 class ToolError extends Error {}
 
 /** Outils d'Outlook pour une réponse, dans l'état où est Outlook quand la demande part. */
@@ -344,13 +348,17 @@ export function outlookToolkit(ctx: ToolContext): ConnectorToolkit {
       const who = readAddresses(a.participants);
       const agenda = await getAgenda(start, end, signal, true).catch(() => null);
       const busy = agenda?.events.filter((e) => e.showAs !== 'free' && Date.parse(e.start) < end.getTime() && Date.parse(e.end) > start.getTime()) ?? [];
-      const every = ({ jour: 'day', semaine: 'week', mois: 'month' } as const)[text(a.repetition) as 'jour'];
+      const every = wantsRepeat(ctx.asked) && ({ jour: 'day', semaine: 'week', mois: 'month' } as const)[text(a.repetition) as 'jour'];
       const until = localDate(a.repetition_fin);
-      const repeat: Repeat | undefined = every && { every, ...(until ? { until: dayKey(until) } : {}) };
+      const repeat: Repeat | undefined = !every ? undefined : { every, ...(until ? { until: dayKey(until) } : {}) };
       const notes = recipientNotes(who.ok, ctx.domains, refs.seen);
       if (who.bad.length) notes.push(`Adresses à saisir vous-même : ${who.bad.join(', ')}.`);
+      // Un complément ne peut pas créer de lien Teams : le lieu laisserait croire qu'il existe
+      const place = text(a.lieu);
+      const teams = /\bteams\b/i.test(place);
+      if (teams) notes.push('Lien Teams : vérifiez que « Réunion Teams » est activé dans l\'invitation.');
       if (!agenda || agenda.calendars.some((c) => !c.read)) notes.push("Conflits non vérifiés sur tous vos calendriers.");
-      ctx.onCard({ id: cardId(), kind: 'event', subject: text(a.objet, 255), start: start.toISOString(), end: end.toISOString(), people: who.ok, place: text(a.lieu), body: text(a.corps, 10_000), repeat, conflicts: busy.map((e) => `${e.subject}, ${e.allDay ? 'journée' : `${hour(e.start)} à ${hour(e.end)}`}`), notes, focus: a.concentration === true });
+      ctx.onCard({ id: cardId(), kind: 'event', subject: text(a.objet, 255), start: start.toISOString(), end: end.toISOString(), people: who.ok, place: teams ? '' : place, body: text(a.corps, 10_000), repeat, conflicts: busy.map((e) => `${e.subject}, ${e.allDay ? 'journée' : `${hour(e.start)} à ${hour(e.end)}`}`), notes, focus: a.concentration === true });
       return `Proposition affichée.${busy.length ? ` Conflit avec : ${busy.map((e) => data(e.subject)).join(', ')} ; dis-le.` : ''}`;
     },
     async proposer_style(a) {

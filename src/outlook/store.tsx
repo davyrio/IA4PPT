@@ -21,6 +21,7 @@ import { domainOf } from './people';
 import { Prefs, readPrefs, savePrefs } from './prefs';
 import { outlookPrompt } from './prompt';
 import { MailRefs, outlookToolkit } from './tools';
+import { rememberWritten } from './written';
 import { Account, DEFAULT_RULES, Mail, OutlookRules } from './types';
 
 export type OutlookView = 'chat' | 'settings' | 'history' | 'journal';
@@ -136,6 +137,7 @@ export function OutlookProvider({ children }: { children: ReactNode }) {
           item: open, refs: memory, domains, me, hours: prefs, rules,
           asked: [...history.filter((m) => m.role === 'user').map((m) => m.content), method?.instructions ?? ''].join('\n'),
           onCard: (card) => {
+            if (card.kind === 'draft') rememberWritten(card.body, domains);
             setCards((all) => {
               const mine = all[answer.id] ?? [];
               // Un nouveau tri ou un nouveau guide remplace celui de la même réponse

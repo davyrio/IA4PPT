@@ -85,8 +85,15 @@ export default function OutlookSettings() {
         <label className="flex cursor-pointer items-start gap-3 text-sm">
           <input type="checkbox" className="mt-0.5 accent-brand-500" checked={draft.checkOnSend} onChange={(e) => setDraft({ ...draft, checkOnSend: e.target.checked })} />
           <span>
-            Vérifier mes mails quand j'envoie
+            Signaler les oublis
             <span className="block text-[11px] text-ink-500">Alerte si une pièce jointe annoncée manque ou s'il reste « [à compléter] ». Vérification faite par Outlook, sans IA ; vous pouvez toujours envoyer.</span>
+          </span>
+        </label>
+        <label className="flex cursor-pointer items-start gap-3 text-sm">
+          <input type="checkbox" className="mt-0.5 accent-brand-500" checked={draft.checkWritten} onChange={(e) => setDraft({ ...draft, checkWritten: e.target.checked })} />
+          <span>
+            Me rappeler de relire les textes d'InexIA
+            <span className="block text-[11px] text-ink-500">Alerte si un texte rédigé par InexIA part presque inchangé vers l'extérieur, ou avec un montant, une date ou une référence. InexIA garde 14 jours une empreinte de ses phrases, pas leur texte. Les autres IA ne sont pas reconnues.</span>
           </span>
         </label>
         <div className="flex items-center gap-2">

@@ -99,8 +99,14 @@ npm run skills:outlook
 
 ### Contrôle à l'envoi
 
-`public/outlook-envoi.js`, activé par chacun dans les réglages du volet : pièce jointe annoncée mais absente,
-passage `[à compléter]`. Outlook classique exécute ce fichier seul : ni import, ni page, ni appel réseau.
+`public/outlook-envoi.js`, au choix de chacun (volet → Réglages → Contrôle à l'envoi) :
+
+- oublis, désactivé par défaut : pièce jointe annoncée mais absente, passage `[à compléter]` ;
+- texte d'InexIA à relire, **activé par défaut** : texte presque intact (4 phrases sur 5) qui part à l'extérieur ou
+  contient un montant, une date ou une référence. Le volet garde 14 jours des empreintes de phrases
+  (`src/outlook/written.ts`), jamais le texte. Les autres IA ne sont pas reconnues.
+
+Outlook classique exécute ce fichier seul : ni import, ni page, ni appel réseau.
 
 ### Essayer sans Outlook ni compte Microsoft
 

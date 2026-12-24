@@ -10,12 +10,13 @@ import ToolUses from '../../ui/ToolUses';
 import { draftHtml } from '../html';
 import { openReply } from '../mailbox';
 import { useOutlook } from '../store';
+import { rememberWritten } from '../written';
 import Cards from './Cards';
 import Markdown from './Markdown';
 
 export default function Message({ message, isLast }: { message: Msg; isLast: boolean }) {
   const { retry, busy, conversation } = useCore();
-  const { item, cards } = useOutlook();
+  const { item, cards, domains } = useOutlook();
   const [error, setError] = useState('');
   const onError = useCallback((m: string) => setError(m), []);
   if (message.role === 'user')
@@ -72,7 +73,10 @@ export default function Message({ message, isLast }: { message: Msg; isLast: boo
             </button>
           )}
           {writes && (
-            <button className="icon-btn h-7 w-auto gap-1 px-2 text-[11px]" title="Ouvre une réponse au mail affiché avec ce texte" onClick={() => void openReply(draftHtml(clean), false).catch((e) => setError(e instanceof Error ? e.message : String(e)))}>
+            <button className="icon-btn h-7 w-auto gap-1 px-2 text-[11px]" title="Ouvre une réponse au mail affiché avec ce texte" onClick={() => {
+              rememberWritten(clean, domains);
+              void openReply(draftHtml(clean), false).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+            }}>
               <Reply className="h-3.5 w-3.5" /> Répondre avec ce texte
             </button>
           )}

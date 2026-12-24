@@ -14,7 +14,7 @@ import { Remove, SetDraft } from './SkillParts';
 
 type Tab = 'assistant' | 'general' | 'consignes' | 'donnees' | 'calculs' | 'trame' | 'versions';
 
-const contentOf = ({ name, description, instructions, references, inputs, connectors, outline, figures }: SkillDef): SkillContent => ({ name, description, instructions, references, inputs, connectors, outline, figures });
+const contentOf = ({ mode, name, description, instructions, references, inputs, connectors, outline, figures }: SkillDef): SkillContent => ({ mode, name, description, instructions, references, inputs, connectors, outline, figures });
 const newId = () => Math.random().toString(36).slice(2, 10);
 
 export default function SkillEditor({ id, assistant }: { id: string; assistant?: boolean }) {
@@ -202,6 +202,29 @@ function General({ saved, draft, setDraft, changed, busy, publish }: { saved: Sk
             <textarea className="field min-h-20" value={draft.description} maxLength={500} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} />
           </Field>
         </div>
+      </Card>
+      <Card title="Type de Skill" description="Ce que l'utilisateur peut encore choisir.">
+        <div className="grid gap-3 md:grid-cols-2" role="radiogroup" aria-label="Type de Skill">
+          {(
+            [
+              ['fixed', 'Restitution imposée', "Diapositives, ordre, tableaux et calculs sont fixés par la trame. L'IA n'écrit que les commentaires laissés libres."],
+              ['free', 'Méthode', "Règles, vocabulaire et calculs du métier. L'utilisateur choisit librement la forme ; la trame, s'il y en a une, n'est qu'un conseil."],
+            ] as const
+          ).map(([m, label, text]) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={draft.mode === m}
+              onClick={() => setDraft((d) => ({ ...d, mode: m }))}
+              className={`rounded-xl border px-4 py-3 text-left ${draft.mode === m ? 'border-brand-500 bg-brand-50/60 dark:bg-brand-700/10' : 'border-ink-200 hover:border-ink-400 dark:border-ink-700'}`}
+            >
+              <span className="block text-[13.5px] font-medium">{label}</span>
+              <span className="mt-1 block text-[12.5px] text-ink-500">{text}</span>
+            </button>
+          ))}
+        </div>
+        {draft.mode === 'fixed' && !draft.outline.sections.some((s) => s.slides.length) && <p className="mt-3 text-[12.5px] text-amber-700 dark:text-amber-400">La trame est vide : décrivez les diapositives dans l'onglet Trame, sinon rien n'est imposé.</p>}
       </Card>
       <Card
         title="Publication"

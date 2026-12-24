@@ -8,7 +8,7 @@ import { describeCharter, PLAN_MARKER } from '../prompts/system';
 import { planSystemPrompt, planUserPrompt } from '../prompts/plan';
 import { availablePatterns } from './catalog';
 import { applyOutline, hasOutline, outlinePrompt } from '../skills/outline';
-import type { SkillOutline } from '../skills/types';
+import type { SkillMode, SkillOutline } from '../skills/types';
 import { fromDraft, lockedSlides, planSchema, PlanDoc, PlanDraft, toDraft } from './plan';
 
 /** Nombre de messages récents transmis pour rédiger le plan. */
@@ -37,6 +37,8 @@ export async function generatePlan(opts: {
   /** Trame du Skill : respectée par le plan */
   outline?: SkillOutline;
   /** Lecture et calcul sur les fichiers joints */
+  /** Restitution imposée ou méthode libre (Skill) */
+  mode?: SkillMode;
   tools?: ConnectorTools;
   onSources?: (s: WebSource[]) => void;
   /** Avancement : réflexion du modèle et JSON du plan produit jusqu'ici */
@@ -50,7 +52,7 @@ export async function generatePlan(opts: {
   const locked = lockedSlides(keep).map(({ id, title, message, pattern, content }) => ({ id, title, message, pattern, content }));
   const draft = await client.structured(
     [
-      { role: 'system', content: planSystemPrompt(patterns, charter) + (opts.skill ?? '') + (trame ? outlinePrompt(trame) : '') + (opts.tools?.prompt ? `\n\n${opts.tools.prompt}` : '') },
+      { role: 'system', content: planSystemPrompt(patterns, charter) + (opts.skill ?? '') + (trame ? outlinePrompt(trame, opts.mode) : '') + (opts.tools?.prompt ? `\n\n${opts.tools.prompt}` : '') },
       {
         role: 'user',
         content: planUserPrompt(transcriptOf(opts.messages), opts.current ? JSON.stringify(toDraft(opts.current)) : undefined, !!opts.attachments?.length, opts.settings.webSearch, locked.length ? JSON.stringify(locked) : undefined),
@@ -63,5 +65,5 @@ export async function generatePlan(opts: {
   );
   if (!draft.sections.some((s) => s.slides.length)) throw new Error('Le plan proposé ne contient aucune diapositive');
   const plan = fromDraft(draft as PlanDraft, (opts.current?.revision ?? 0) + 1, opts.settings.model, keep);
-  return trame ? applyOutline(plan, trame, patterns, opts.current) : plan;
+  return trame ? applyOutline(plan, trame, patterns, opts.current, opts.mode) : plan;
 }

@@ -28,7 +28,8 @@ import PhotoPicker from './PhotoPicker';
 import Sources from './Sources';
 import { hasImageKeys } from '../state/settings';
 import { latestPlanId, useStore } from '../state/store';
-import { availablePatterns } from '../planner/catalog';
+import { availablePatterns, patternLabel } from '../planner/catalog';
+import PatternThumb from './PatternThumb';
 import LayoutPicker from './LayoutPicker';
 import { countSlides, emptySection, emptySlide, lockedSlides, partialOutline, PlanDoc, planToText, sectionNumbers } from '../planner/plan';
 import type { LLMProgress } from '../llm/client';
@@ -527,6 +528,11 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
                         </div>
                         <AutoText label="Message" value={x.message} readOnly={frozen} placeholder="Phrase à retenir" onChange={(v) => edit((p) => void (p.sections[si].slides[xi].message = v))} className="text-xs text-ink-600 dark:text-ink-300" />
                         <div className="mt-1 flex items-center gap-2">
+                          {plan.imposed && x.trame ? (
+                            <span className="flex items-center gap-1.5 text-[10.5px] text-ink-500" title="Le Skill impose la forme de cette diapositive">
+                              <PatternThumb id={x.pattern} className="h-5 w-9" /> {patternLabel(x.pattern)} · imposé
+                            </span>
+                          ) : (
                           <LayoutPicker
                             pattern={x.pattern}
                             visual={x.visual}
@@ -543,6 +549,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
                               })
                             }
                           />
+                          )}
                           <button className="text-[10.5px] text-ink-400 hover:text-ink-600 hover:underline" onClick={() => setDetails((d) => ({ ...d, [x.id]: !d[x.id] }))}>
                             {details[x.id] ? 'Masquer le contenu' : 'Contenu prévu'}
                           </button>

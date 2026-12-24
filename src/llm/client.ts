@@ -440,7 +440,7 @@ export class LLMClient {
     let body: unknown;
     let sources: WebSource[] = [];
     const turns: ToolTurn[] = [];
-    const maxRounds = opts.tools?.length && opts.onToolCall ? (opts.maxToolRounds ?? 8) : 0;
+    const maxRounds = opts.tools?.length && opts.onToolCall ? (opts.maxToolRounds ?? 12) : 0;
     // Réflexion du modèle (résumé), signalée au plus 4 fois par seconde
     let thinking = '';
     let at = 0;

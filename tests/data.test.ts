@@ -3,7 +3,7 @@ import test from 'node:test';
 import { aggregate, lookup, parseCriterion, parseNumber, readCsv, isoDate } from '../src/data/workbook';
 import { balancesOf, byExercise, balanceFromSums, imbalance, selectAccounts } from '../src/data/balance';
 import { checkFigures, Evaluator, FigureDef, formatResult } from '../src/data/formula';
-import { readGrid, specFromGrid } from '../src/data/grid';
+import { fillText, readGrid, specFromGrid } from '../src/data/grid';
 import { dataEvaluator, setDataScope, takeConnectorResult } from '../src/data/session';
 import { unsourced } from '../src/data/verify';
 import { findLeaks } from '../src/skills/sensitive';
@@ -163,8 +163,50 @@ test('CSV : dates françaises, ISO et américaines ; mois en texte', () => {
 });
 
 test('contrôle avant publication : données de client repérées, règles générales admises', () => {
-  const base = { name: 'Suivi des coûts', description: '', instructions: 'Comparer au mois précédent. Exemple : « juin 2026 ». Seuil 10 %.', references: [], inputs: [], connectors: [], outline: { agenda: true, closing: true, extra: true, sections: [] }, figures: [fig('ca', '-SOLDE("707000 708")')] };
+  const base = { mode: 'fixed' as const, name: 'Suivi des coûts', description: '', instructions: 'Comparer au mois précédent. Exemple : « juin 2026 ». Seuil 10 %.', references: [], inputs: [], connectors: [], outline: { agenda: true, closing: true, extra: true, sections: [] }, figures: [fig('ca', '-SOLDE("707000 708")')] };
   assert.deepEqual(findLeaks(base, 'Coût total 29 875 € ; compte 707000', ['Valmirande SAS']), []);
   const bad = findLeaks({ ...base, instructions: 'Pour Valmirande SAS, 29 875 €, contact a.b@exemple.fr, SIREN 123 456 789.' }, 'Coût total 29 875 €', ['Valmirande SAS']);
   assert.deepEqual(bad.map((l) => nb(l.text)).sort(), ['123 456 789', '29 875 €', 'Valmirande SAS', 'a.b@exemple.fr']);
+});
+
+test('effectifs et secteur lus par connecteur : année incomplète et petit échantillon écartés', () => {
+  const months = (y: number, v: (m: number) => number | null) => Array.from({ length: 12 }, (_, i) => ({ x: `${y}-${String(i + 1).padStart(2, '0')}-01T00:00:00.000Z`, y: v(i + 1) }));
+  const atom = (name: string, computationType: string, values: unknown[]) => ({ atomDefinition: { name, computationType }, values });
+  const dsn = JSON.stringify({ data: { valuesByDataType: [atom("Nombre d'employés", 'LAST', [...months(2024, (m) => (m < 6 ? null : 4)), ...months(2025, (m) => (m < 7 ? 4 : 6))]), atom('Heures', 'SUM', [...months(2024, (m) => (m < 6 ? null : 10)), ...months(2025, () => 10)])] } });
+  const bench = (quality: string) => JSON.stringify({ data: { multiSourcesBenchmark: { accounting: { info: { sampleSize: 36.2, sampleQuality: quality }, items: [{ name: 'Achats', values: [{ date: '2025-01-01', benchmarkValue: 1000, benchmarkRatio: 0.33 }] }] } } } });
+  setDataScope('c3', []);
+  const sums = (y: number) => JSON.stringify({ sums: [{ account: '707', type: 'G', period: `12/${y}`, debit: 0, credit: 5 }] });
+  takeConnectorResult(sums(2025), { companyId: 1 }, 'Fulll');
+  takeConnectorResult(dsn, { companyId: 1 }, 'Fulll');
+  assert.match(takeConnectorResult(bench('INSUFFICIENT'), { companyId: 1 }, 'Fulll')!, /insuffisant/);
+  assert.equal(dataEvaluator([]).evaluate('SECTEUR("Achats")').value, null);
+  takeConnectorResult(bench('GOOD'), { companyId: 1 }, 'Fulll');
+  const v = (f: string) => dataEvaluator([]).evaluate(f).value;
+  assert.deepEqual([v('INDICATEUR("Nombre d\'employés")'), v('INDICATEUR("Heures")'), v('INDICATEUR("Heures")[-1]')], [5, 120, null]);
+  assert.deepEqual([v('SECTEUR("Achats")'), v('SECTEUR("Achats";"montant")'), v('SECTEUR("Échantillon")')], [0.33, 1000, 36]);
+  // Un autre dossier ne reprend pas ces valeurs
+  takeConnectorResult(sums(2025), { companyId: 2 }, 'Fulll');
+  assert.equal(dataEvaluator([]).evaluate('SECTEUR("Achats")').value, null);
+});
+
+test('grille : groupes de lignes, écart, tuiles et bilan empilé', () => {
+  const e = ev([fig('ca', '-SOLDE("70")', '€')]);
+  const g = readGrid(e, '| {annee} | {annee[-1]}\nCA | {ca} | {ca[-1]}\n--- Charges\n? Vide | {ca - ca} |\n---\n= Total | {ca} | {ca[-1]}', 'table');
+  const t = specFromGrid('table', g)!.spec as { rows: string[][]; breaks: unknown; strong: number[] };
+  assert.deepEqual([t.rows.length, t.breaks, t.strong], [2, [{ at: 1, title: '' }], [1]]);
+  const s = specFromGrid('gap', readGrid(e, '| {annee} | {annee[-1]} | Écart | Évolution\nCA | {ca} | {ca[-1]} | {ca - ca[-1]:+€} | {EVOL(ca):+%1}\n* 12 % | Rappel\n---\n{annee[-2..0]} | {ca[-2..0]:k€}', 'gap'))!.spec as { periods: string[]; rows: { gap: string }[]; history: { label: string; value: number }[]; unit: string; reminders: unknown[] };
+  assert.deepEqual([s.periods, nb(s.rows[0].gap), s.history, s.unit, s.reminders.length], [['2025', '2024'], '+8 500 €', [{ label: '2024', value: 30 }, { label: '2025', value: 38.5 }], 'k€', 1]);
+  const k = specFromGrid('tiles', readGrid(e, '= {ca} | CA | |\n{ca} | Part | | {ca[-1] / ca:%1}', 'tiles'))!.spec as { lead: number; tiles: { ring: number }[] };
+  assert.deepEqual([k.lead, k.tiles.map((x) => x.ring)], [1, [-1, 77.9]]);
+  const b = specFromGrid('balance', readGrid(e, '| {annee} | {annee[-1]}\nA | {ca} | {ca[-1]}\n---\nP | {ca} | {ca[-1]}\nN | {-ca} | {ca[-1]}', 'balance'))!.spec as { years: { assets: unknown[]; liabilities: unknown[] }[] };
+  assert.deepEqual(b.years.map((y) => [y.assets.length, y.liabilities.length]), [[1, 1], [1, 2]]);
+});
+
+test('grille : colonne sans valeur retirée, phrase à valeur manquante reconnue', () => {
+  const e = ev([fig('ca', '-SOLDE("70")', '€')]);
+  const t = specFromGrid('table', readGrid(e, '| {annee} | Secteur\nCA | {ca} | {SECTEUR("Achats")}\nCA bis | {ca} |', 'table'))!.spec as { headers: string[]; rows: string[][] };
+  assert.deepEqual([t.headers, t.rows[0].length], [['', '2025'], 2]);
+  assert.equal(fillText(e, 'Secteur {SECTEUR("Achats")}.', true).missing.length > 0, true);
+  // Emplacement laissé à l'IA : ce n'est pas une valeur manquante
+  assert.deepEqual(fillText(e, '{nom de la société}', true).missing, []);
 });

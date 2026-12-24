@@ -573,6 +573,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           discarded,
           skill: method && skillPlanPrompt(method),
           outline: trame?.outline,
+          mode: method?.mode,
           tools: writerTools(history, method),
           attachments: conversationAttachments(history),
           signal: controller.signal,

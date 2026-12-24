@@ -156,6 +156,38 @@ function shapes(id: PatternId) {
           ))}
         </>
       );
+    case 'gap':
+      return (
+        <>
+          {box([4, 5, 16, 16], A)}
+          {box([22, 5, 16, 16], N)}
+          {box([4, 23.5, 34, 6], 'fill-amber-300', 1)}
+          {range(3).map((i) => (
+            <g key={i}>{box([43 + i * 6, 20 - i * 5, 4.5, 10 + i * 5], i === 2 ? A : N, 0.6)}</g>
+          ))}
+        </>
+      );
+    case 'tiles':
+      return (
+        <>
+          {box([4, 5, 16, 26], A)}
+          {range(6).map((i) => (
+            <g key={i}>
+              {box([22 + (i % 3) * 13, 5 + Math.floor(i / 3) * 13.5, 12, 12.5], N, 1)}
+              {i < 2 && <circle cx={28 + i * 13} cy={11} r={3} fill="none" strokeWidth={1.6} className="stroke-brand-500" />}
+            </g>
+          ))}
+        </>
+      );
+    case 'balance':
+      return [0, 1].map((k) => (
+        <g key={k}>
+          {box([6 + k * 28, 5 + k * 3, 11, 14 - k], A, 0.6)}
+          {box([6 + k * 28, 20 + k, 11, 11 - k], T, 0.6)}
+          {box([18.5 + k * 28, 5 + k * 3, 11, 9], T, 0.6)}
+          {box([18.5 + k * 28, 15 + k * 3, 11, 16 - k * 3], N, 0.6)}
+        </g>
+      ));
     case 'bullets':
     default:
       return range(4).map((i) => (

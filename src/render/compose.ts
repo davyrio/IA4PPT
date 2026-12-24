@@ -1,5 +1,5 @@
 import { Rect } from '../template/profile';
-import { AnySpec, SpecOf } from './specs';
+import { AnySpec, SpecOf, TableExtras } from './specs';
 import { addBox, addFill, fitSize, para, Para, pt, PT_PER_CM } from './office';
 
 /**
@@ -247,50 +247,266 @@ function comparison(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'c
 /** Valeur chiffrée d'un tableau : « 1 234 € », « +12,5 % », « 45 jours », « n.d. » */
 const FIGURE = /^[-+−]?\d[\d\s\u00a0\u202f.,]*(%|€|k€|M€|pts?|jours?|j|h)?$|^n\.d\.$/i;
 
-function table(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'table'> & { strong?: number[] }, st: Style) {
+/**
+ * Huitièmes de point : leur somme est exacte en virgule flottante. PowerPoint refuse (InvalidArgument)
+ * un tableau dont la taille diffère, même d'un arrondi, de la somme de ses colonnes.
+ */
+const exact = (v: number) => Math.floor(v * 8) / 8;
+
+function table(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'table'> & TableExtras, st: Style) {
   const rest = reserve(area, s.takeaway);
-  const rows = [s.headers, ...s.rows];
   const n = s.headers.length;
-  const rowH = Math.min(1.2, rest.h / rows.length);
-  const widest = Math.max(...rows.flat().map((c) => c.length), 1);
-  const size = widest > 60 || rows.length > 13 ? 10 : widest > 35 || rows.length > 9 ? 11 : 12;
-  const border = { color: st.rule, weight: 0.75 };
+  const blank = (title = '') => [title, ...Array.from({ length: n - 1 }, () => '')];
+  // Lignes affichées : les séparations de groupe s'intercalent entre les lignes de données
+  const lines: { cells: string[]; kind: 'head' | 'row' | 'strong' | 'gap' | 'title' }[] = [{ cells: s.headers, kind: 'head' }];
+  s.rows.forEach((r, i) => {
+    const cut = s.breaks?.find((b) => b.at === i);
+    if (cut) lines.push(cut.title ? { cells: blank(cut.title), kind: 'title' } : { cells: blank(), kind: 'gap' });
+    lines.push({ cells: r, kind: s.strong?.includes(i) ? 'strong' : 'row' });
+  });
+  const GAP_H = 0.18;
+  const gaps = lines.filter((l) => l.kind === 'gap').length;
+  const full = lines.length - gaps;
+  const rowH = Math.min(1.2, (rest.h - gaps * GAP_H) / full);
+  const all = [s.headers, ...s.rows];
+  const widest = Math.max(...all.flat().map((c) => c.length), 1);
+  // Ligne moins haute que son texte (interligne 1,2 et marges d'un point) : PowerPoint refuse tout le tableau
+  const fits = Math.floor(((pt(rowH) - 2.2) / 1.2) * 2) / 2;
+  const size = Math.max(7, Math.min(fits, widest > 60 || full > 13 ? 10 : widest > 35 || full > 9 ? 11 : 12));
+  const headSize = Math.max(7, Math.min(fits, 11));
+  const rule = { color: st.rule, weight: 0.75 };
   // Colonnes de chiffres : alignées à droite, titre compris
   const right = s.headers.map((_, j) => {
     const filled = s.rows.map((r) => r[j]?.trim()).filter(Boolean);
     return j > 0 && filled.length > 0 && filled.filter((c) => FIGURE.test(c)).length >= filled.length * 0.7;
   });
-  const weight = s.headers.map((_, j) => Math.sqrt(Math.max(6, ...rows.map((r) => r[j].length))));
+  const aside = s.headers.map((h) => /^(écart|évolution|variation|secteur)/i.test(h.trim()));
+  const weight = s.headers.map((_, j) => Math.sqrt(Math.max(6, ...all.map((r) => r[j].length))));
+  if (s.band) {
+    // Colonnes de chiffres de même largeur, libellés au large
+    const figures = Math.max(...weight.filter((_, j) => right[j]), 0);
+    right.forEach((r, j) => r && (weight[j] = figures));
+    if (n > 1) weight[0] *= 1.25;
+  }
   const sum = weight.reduce((x, y) => x + y, 0);
   // Largeur du tableau = somme exacte des colonnes : PowerPoint refuse le moindre écart d'arrondi
-  const columns = weight.map((w) => ({ columnWidth: pt((rest.w * w) / sum) }));
-  const t = shapes.addTable(rows.length, n, {
+  const columns = weight.map((w) => ({ columnWidth: exact(pt((rest.w * w) / sum)) }));
+  const heights = lines.map((l) => (l.kind === 'gap' ? GAP_H : rowH));
+  const total = heights.reduce((x, y) => x + y, 0);
+  type Cell = PowerPoint.TableCellProperties;
+  const cell = (l: (typeof lines)[number], j: number): Cell => {
+    const align: Cell = right[j] ? { horizontalAlignment: 'Right' } : {};
+    if (l.kind === 'gap') return { font: { name: st.body, size: 1, color: '#FFFFFF' }, borders: { bottom: { color: '#FFFFFF', weight: 0 } }, margins: { top: 0, bottom: 0 } };
+    if (l.kind === 'title') return { font: { name: st.heading, size: size, bold: true, color: readableAccent(st.accent) }, borders: { bottom: { color: st.accent, weight: 1 } } };
+    if (l.kind === 'head') {
+      if (!s.band) return { ...align, font: { name: st.heading, size: headSize, bold: true, color: st.accent }, borders: { bottom: { color: st.accent, weight: 1.5 } } };
+      if (!l.cells[j].trim()) return { borders: { bottom: { color: '#FFFFFF', weight: 0 } } };
+      return { ...align, font: { name: st.heading, size: headSize, bold: true, color: aside[j] ? st.text : st.onAccent }, fill: { color: aside[j] ? mix(st.accent, '#FFFFFF', 0.7) : st.accent }, borders: { left: { color: '#FFFFFF', weight: 3 }, right: { color: '#FFFFFF', weight: 3 } } };
+    }
+    const strong = l.kind === 'strong';
+    return {
+      ...align,
+      ...(strong || (j === 0 && !s.band && !s.strong?.length) ? { font: { name: st.body, size, bold: true, color: st.text } } : {}),
+      ...(strong ? { fill: { color: s.band ? st.tint : st.panel } } : {}),
+    };
+  };
+  const t = shapes.addTable(lines.length, n, {
     style: 'NoStyleNoGrid',
     columns,
-    left: rest.x * (72 / 2.54),
-    top: rest.y * (72 / 2.54),
+    rows: heights.map((h) => ({ rowHeight: exact(pt(h)) })),
+    left: pt(rest.x),
+    top: pt(rest.y),
     width: columns.reduce((a, c) => a + c.columnWidth, 0),
-    height: rowH * rows.length * (72 / 2.54),
-    values: rows.map((r, i) => r.map((c) => (i === 0 ? caps(c) : c))),
+    height: heights.reduce((a, h) => a + exact(pt(h)), 0),
+    values: lines.map((l) => l.cells.map((c) => (l.kind === 'head' ? caps(c) : c))),
     uniformCellProperties: {
       fill: { color: '#FFFFFF' },
       font: { name: st.body, size, color: st.text },
-      borders: { bottom: border },
+      borders: { bottom: rule },
       horizontalAlignment: 'Left',
+      ...(s.band || rowH < 0.75 ? { verticalAlignment: 'Middle' as const, margins: { top: 1, bottom: 1 } } : {}),
     },
-    specificCellProperties: rows.map((r, i) =>
-      r.map((_, j) => ({
-        ...(right[j] ? { horizontalAlignment: 'Right' as const } : {}),
-        ...(i === 0
-          ? { font: { name: st.heading, size: 11, bold: true, color: st.accent }, borders: { bottom: { color: st.accent, weight: 1.5 } } }
-          : j === 0 || s.strong?.includes(i - 1)
-            ? { font: { name: st.body, size, bold: j === 0 ? !s.strong?.length || s.strong.includes(i - 1) : true, color: st.text }, ...(s.strong?.includes(i - 1) ? { fill: { color: st.panel } } : {}) }
-            : {}),
-      }))
-    ),
+    specificCellProperties: lines.map((l) => l.cells.map((_, j) => cell(l, j))),
   });
   t.name = 'inexia-table';
-  return rest.y + rowH * rows.length;
+  return rest.y + total;
+}
+
+// ---------- modèles de restitution ----------
+
+/** Place de l'histogramme d'un écart : à droite des deux cartes. */
+export function gapChartBox(area: Rect, s: SpecOf<'gap'>): Rect | undefined {
+  if (s.history.length < 2) return undefined;
+  const rest = reserve(area, s.takeaway);
+  const w = rest.w * 0.36;
+  return { x: rest.x + rest.w - w, y: rest.y + 0.9, w, h: Math.min(10.5, rest.h - 0.9) };
+}
+
+/** Une couleur par période : la plus récente à la couleur de la partie. */
+export const gapColors = (n: number, st: Style) => Array.from({ length: n }, (_, i) => (i === n - 1 ? st.accent : mix(st.accent, '#8C8C8C', 0.35 + (0.65 * (n - 2 - i)) / Math.max(1, n - 1)))).map((c, i) => (i === n - 1 ? c : mix(c, '#FFFFFF', 0.35)));
+
+/** Écart entre deux périodes : deux cartes, bandeau d'écart, rappels ; l'histogramme est posé ensuite. */
+function gap(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'gap'>, st: Style): number {
+  const rest = reserve(area, s.takeaway);
+  const box = gapChartBox(area, s);
+  const w = box ? box.x - rest.x - 1 : rest.w;
+  const h = Math.min(11.4, rest.h);
+  const [main, ...more] = s.rows;
+  const remindH = s.reminders.length ? 0.9 : 0;
+  const bandH = main.gap || main.change ? 1.7 : 0;
+  const cardH = h - (bandH ? bandH + 0.35 : 0) - (remindH ? remindH + 0.2 : 0);
+  const cols = columnsOf({ x: rest.x, y: rest.y, w, h: cardH }, 2, 0.6);
+  const headH = 0.95;
+  cols.forEach((c, i) => {
+    const now = i === 0;
+    const value = now ? main.current : main.previous;
+    addBox(shapes, { ...c, h: headH }, [para(s.periods[i])], { fill: now ? st.accent : st.muted, font: st.heading, size: 14, bold: true, color: now ? st.onAccent : '#FFFFFF', align: 'Center', valign: 'Middle', name: `inexia-gap-period-${i + 1}` });
+    const inner = c.w - 0.6;
+    const vSize = fitSize([value], inner, 1.5, 30, 18, 0.58);
+    const lines: Para[] = [para([{ t: value || '-', font: st.heading, size: vSize, bold: true, color: now ? readableAccent(st.accent) : st.text }]), para([{ t: main.label, bold: true }])];
+    for (const r of more) {
+      const v = now ? r.current : r.previous;
+      if (v.trim()) lines.push(para([{ t: `${r.label} : ` }, { t: v, bold: true }]));
+    }
+    addBox(shapes, { x: c.x, y: c.y + headH, w: c.w, h: cardH - headH }, lines, { fill: now ? st.tint : st.panel, font: st.body, size: fitSize(more.map((r) => `${r.label} : ${r.current}`).concat(main.label), inner, Math.max(1.5, cardH - headH - 2.2), 14, 10), color: st.text, align: 'Center', valign: 'Middle', margin: [8, 6, 8, 6], name: `inexia-gap-card-${i + 1}` });
+  });
+  let y = rest.y + cardH + 0.35;
+  if (bandH) {
+    const side = more.find((r) => r.gap.trim());
+    const runs = [{ t: 'Écart  ', bold: false, size: 13 }, { t: [main.gap, main.change].filter((x) => x.trim()).join('   '), bold: true, size: 22, font: st.heading }, ...(side ? [{ t: `   ${side.label} : ${side.gap}`, bold: false, size: 12 }] : [])];
+    addBox(shapes, { x: rest.x, y, w, h: bandH }, [para(runs)], { fill: '#FFE08A', font: st.body, size: 13, color: st.dark, align: 'Center', valign: 'Middle', margin: [8, 2, 8, 2], name: 'inexia-gap-band' });
+    y += bandH + 0.2;
+  }
+  if (remindH) {
+    addBox(shapes, { x: rest.x, y, w, h: remindH }, [para(s.reminders.flatMap((r, i) => [{ t: `${i ? '     ' : ''}${r.label} : ` }, { t: r.value, bold: true }]))], { font: st.body, size: 12.5, color: st.text, align: 'Center', valign: 'Middle', name: 'inexia-gap-reminders' });
+    y += remindH;
+  }
+  if (box) addBox(shapes, { x: box.x, y: rest.y, w: box.w, h: 0.9 }, [para(`${main.label}${s.unit ? ` (${s.unit})` : ''}`)], { font: st.heading, size: 12, bold: true, color: st.text, align: 'Center', valign: 'Middle', name: 'inexia-gap-chart-title' });
+  return Math.max(y, box ? box.y + box.h : 0) - 0.3;
+}
+
+/** Place de chaque tuile : l'indicateur principal en grand à gauche, les autres sur deux rangées. */
+function tileBoxes(area: Rect, s: SpecOf<'tiles'>): Rect[] {
+  const rest = reserve(area, s.takeaway);
+  const n = s.tiles.length;
+  const zone = { ...rest, h: Math.min(rest.h, 11.6) };
+  const others = s.lead ? n - 1 : n;
+  const leadW = s.lead ? Math.max(6.5, zone.w * 0.27) : 0;
+  const right = s.lead ? { ...zone, x: zone.x + leadW + GAP, w: zone.w - leadW - GAP } : zone;
+  const slots = gridOf(right, others, 4);
+  let k = 0;
+  return s.tiles.map((_, i) => (i === s.lead - 1 ? { ...zone, w: leadW } : slots[k++]));
+}
+/** Anneau d'une tuile, centré dans sa partie haute. */
+function ringBox(r: Rect): Rect {
+  const d = Math.min(3, r.w * 0.5, r.h - 2.1);
+  return { x: r.x + (r.w - d) / 2, y: r.y + 0.35, w: d, h: d };
+}
+
+function tiles(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'tiles'>, st: Style): number {
+  const boxes = tileBoxes(area, s);
+  const small = boxes.filter((_, i) => i !== s.lead - 1);
+  const vSize = fitSize(longest(s.tiles.filter((_, i) => i !== s.lead - 1).map((t) => t.value)), Math.min(...small.map((b) => b.w)) - 0.6, 1.2, 24, 14, 0.58);
+  boxes.forEach((r, i) => {
+    const t = s.tiles[i];
+    const lead = i === s.lead - 1;
+    const ink = lead ? st.onAccent : st.text;
+    const ring = t.ring >= 0 ? ringBox(r) : undefined;
+    addFill(shapes, r, lead ? st.accent : st.panel, 'Rectangle', `inexia-tile-back-${i + 1}`);
+    if (ring) {
+      const share = `${t.ring.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}\u00a0%`;
+      addBox(shapes, ring, [para(share)], { font: st.heading, size: fitSize([share], ring.w * 0.66, 1, 17, 10, 0.58), bold: true, color: ink, align: 'Center', valign: 'Middle', name: `inexia-tile-share-${i + 1}` });
+    }
+    const top = ring ? ring.y + ring.h + 0.1 : r.y;
+    const size = lead ? fitSize([t.value], r.w - 0.8, 1.8, 34, 20, 0.58) : ring ? Math.min(vSize, 17) : vSize;
+    addBox(
+      shapes,
+      { x: r.x, y: top, w: r.w, h: r.y + r.h - top - 0.1 },
+      [para([{ t: t.value, font: st.heading, size, bold: true, color: lead ? st.onAccent : readableAccent(st.accent) }]), para([{ t: t.label, bold: true }]), ...(t.detail.trim() ? [para([{ t: t.detail, color: lead ? st.onAccent : st.muted }])] : [])],
+      { font: st.body, size: fitSize([t.label, t.detail].filter(Boolean), r.w - 0.8, lead ? 3 : 1.5, lead ? 15 : 12, 9.5), color: ink, align: 'Center', valign: 'Middle', margin: [8, 2, 8, 2], name: `inexia-tile-${i + 1}` }
+    );
+  });
+  return Math.max(...boxes.map((b) => b.y + b.h)) - 0.4;
+}
+
+const EMU = 360000;
+/** Anneaux des tuiles, en formes PowerPoint (l'API n'offre pas leurs réglages) : piste claire et part colorée. */
+export function tileRings(area: Rect, s: SpecOf<'tiles'>, st: Style): string {
+  const shape = (id: number, name: string, geom: string, adj: [string, number][], r: Rect, color: string) =>
+    `<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.round(r.x * EMU)}" y="${Math.round(r.y * EMU)}"/><a:ext cx="${Math.round(r.w * EMU)}" cy="${Math.round(r.h * EMU)}"/></a:xfrm><a:prstGeom prst="${geom}"><a:avLst>${adj.map(([k, v]) => `<a:gd name="${k}" fmla="val ${Math.round(v)}"/>`).join('')}</a:avLst></a:prstGeom><a:solidFill><a:srgbClr val="${color.replace('#', '')}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>`;
+  const THICK = 14000;
+  return tileBoxes(area, s)
+    .map((r, i) => {
+      const share = s.tiles[i].ring;
+      if (share < 0) return '';
+      const lead = i === s.lead - 1;
+      const at = ringBox(r);
+      const color = lead ? st.onAccent : st.accent;
+      const track = shape(4800 + i * 2, `inexia-ring-back-${i + 1}`, 'donut', [['adj', THICK]], at, lead ? mix(st.accent, '#FFFFFF', 0.3) : '#D9D9D9');
+      if (share <= 0) return track;
+      // Départ en haut, dans le sens des aiguilles d'une montre (angles en 60 000e de degré)
+      const part = share >= 99.95 ? shape(4801 + i * 2, `inexia-ring-${i + 1}`, 'donut', [['adj', THICK]], at, color) : shape(4801 + i * 2, `inexia-ring-${i + 1}`, 'blockArc', [['adj1', 16200000], ['adj2', (16200000 + share * 216000) % 21600000], ['adj3', THICK]], at, color);
+      return track + part;
+    })
+    .join('');
+}
+
+/** Couleur d'un poste : ressources stables, exploitation, trésorerie, les trois étages de l'équilibre du bilan. */
+function postColor(label: string, st: Style): string {
+  const second = st.rotation.find((c) => c.toUpperCase() !== st.accent.toUpperCase()) ?? '#7F7F7F';
+  if (/tr[ée]sorerie|disponib|d[ée]couvert/i.test(label)) return mix(st.dark, '#FFFFFF', 0.25);
+  if (/immobilis|capitaux propres|provision|financi[eè]re|emprunt|fonds de roulement|pertes/i.test(label) && !/besoin|exc[ée]dent/i.test(label)) return st.accent;
+  return second;
+}
+
+/** Bilans empilés : actif et passif côte à côte, tous les exercices à la même échelle. */
+function balance(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'balance'>, st: Style): number {
+  const rest = reserve(area, s.takeaway);
+  const h = Math.min(rest.h, 12);
+  const sideW = s.reminders.length ? Math.min(6.5, rest.w * 0.22) : 0;
+  const zone = { ...rest, h, w: rest.w - (sideW ? sideW + 0.9 : 0) };
+  const totals = s.years.map((y) => Math.max(...[y.assets, y.liabilities].map((l) => l.reduce((a, x) => a + x.value, 0))));
+  const top = Math.max(...totals, 1);
+  const headH = 1.65;
+  const room = h - headH;
+  const money = (v: number) => `${v.toLocaleString('fr-FR', { maximumFractionDigits: 0 })}${s.unit ? `\u00a0${s.unit}` : ''}`;
+  const MIN = 0.52;
+  columnsOf(zone, s.years.length, 1.4).forEach((g, k) => {
+    const y = s.years[k];
+    addBox(shapes, { ...g, h: 0.85 }, [para(y.label)], { fill: k ? st.muted : st.accent, font: st.heading, size: 13, bold: true, color: k ? '#FFFFFF' : st.onAccent, align: 'Center', valign: 'Middle', name: `inexia-balance-year-${k + 1}` });
+    columnsOf({ ...g, y: g.y + 0.95, h: h - 0.95 }, 2, 0.25).forEach((c, j) => {
+      const posts = j ? y.liabilities : y.assets;
+      const sum = posts.reduce((a, x) => a + x.value, 0);
+      addBox(shapes, { ...c, h: 0.65 }, [para([{ t: `${j ? 'Passif' : 'Actif'} `, bold: true }, { t: money(sum) }])], { font: st.body, size: 10.5, color: st.text, align: 'Center', valign: 'Middle', name: `inexia-balance-total-${k + 1}-${j + 1}` });
+      const height = (sum / top) * room;
+      // Postes minuscules : hauteur minimale pour rester lisibles, prise sur les plus grands
+      const raw = posts.map((x) => (x.value / sum) * height);
+      const min = Math.min(MIN, height / Math.max(1, posts.length));
+      const lack = raw.reduce((a, v) => a + Math.max(0, min - v), 0);
+      const spare = raw.reduce((a, v) => a + Math.max(0, v - min), 0) || 1;
+      let at = g.y + headH + room - height;
+      posts.forEach((x, i) => {
+        const v = raw[i] <= min ? min : raw[i] - (lack * (raw[i] - min)) / spare;
+        const base = postColor(x.label, st);
+        const color = mix(base, '#FFFFFF', Math.min(0.6, posts.slice(0, i).filter((p) => postColor(p.label, st) === base).length * 0.25));
+        const text = [x.label, money(x.value)];
+        const two = v >= 1.25;
+        addBox(shapes, { x: c.x, y: at, w: c.w, h: Math.max(0.1, v - 0.05) }, two ? [para([{ t: text[0], bold: true }]), para(text[1])] : [para([{ t: `${text[0]}  `, bold: true }, { t: text[1] }])], {
+          fill: color,
+          font: st.body,
+          size: fitSize(two ? longest(text) : [text.join('  ')], c.w - 0.3, two ? v * 0.5 : v, two ? 12 : 10, 7.5, 0.55),
+          color: darkText(color) ? st.dark : '#FFFFFF',
+          align: 'Center',
+          valign: 'Middle',
+          margin: [3, 0, 3, 0],
+          name: `inexia-balance-${k + 1}-${j ? 'passif' : 'actif'}-${i + 1}`,
+        });
+        at += v;
+      });
+    });
+  });
+  if (sideW) sideFigures(shapes, { x: rest.x + rest.w - sideW, y: rest.y, w: sideW, h }, s.reminders, st, (l) => postColor(l, st));
+  return rest.y + h - 0.4;
 }
 
 function rows(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'rows'>, st: Style) {
@@ -346,37 +562,39 @@ export function chartBoxes(area: Rect, s: SpecOf<'chart'>) {
   return { chart, side, source };
 }
 
+/** Chiffres à retenir, l'un sous l'autre dans une colonne. */
+function sideFigures(shapes: PowerPoint.ShapeCollection, side: Rect, figures: { value: string; label: string }[], st: Style, colorOf: (label: string) => string = () => st.accent) {
+  const each = Math.min(4, side.h / figures.length);
+  figures.forEach((k, i) => {
+    const y = side.y + i * each;
+    if (i) addFill(shapes, { x: side.x, y: y - 0.02, w: side.w, h: 0.03 }, st.rule);
+    const size = fitSize([k.label], side.w - 0.2, each - 1.9, 13, 10);
+    addBox(
+      shapes,
+      { x: side.x, y: y + 0.25, w: side.w, h: each - 0.4 },
+      [para([{ t: k.value, font: st.heading, size: k.value.length > 7 ? 24 : 28, bold: true, color: readableAccent(colorOf(k.label)) }]), para([{ t: k.label }])],
+      { font: st.body, size, color: st.text, valign: 'Top', margin: [0, 0, 0, 0], name: `inexia-highlight-${i + 1}` }
+    );
+  });
+}
+
 /** Graphique : chiffres à retenir et source (le graphique lui-même est posé ensuite, en XML). */
 function chartFrame(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'chart'>, st: Style) {
   const { chart, side, source } = chartBoxes(area, s);
-  if (side) {
-    const n = s.highlights.length;
-    const each = Math.min(4, side.h / n);
-    s.highlights.forEach((k, i) => {
-      const y = side.y + i * each;
-      if (i) addFill(shapes, { x: side.x, y: y - 0.02, w: side.w, h: 0.03 }, st.rule);
-      const size = fitSize([k.label], side.w - 0.2, each - 1.9, 13, 10);
-      addBox(
-        shapes,
-        { x: side.x, y: y + 0.25, w: side.w, h: each - 0.4 },
-        [para([{ t: k.value, font: st.heading, size: k.value.length > 7 ? 24 : 28, bold: true, color: readableAccent(st.accent) }]), para([{ t: k.label }])],
-        { font: st.body, size, color: st.text, valign: 'Top', margin: [0, 0, 0, 0], name: `inexia-highlight-${i + 1}` }
-      );
-    });
-  }
+  if (side) sideFigures(shapes, side, s.highlights, st);
   if (source) addBox(shapes, source, [para(`Source : ${s.source.replace(/^source\s*:\s*/i, '')}`)], { font: st.body, size: 9.5, italic: true, color: st.muted, margin: [0, 0, 0, 0], name: 'inexia-source' });
   return (source ? source.y + source.h : chart.y + chart.h) - 0.6;
 }
 
 /** Valeurs du graphique en tableau (si le graphique n'a pas pu être posé). */
-export function chartAsTable(shapes: PowerPoint.ShapeCollection, area: Rect, s: SpecOf<'chart'>, st: Style) {
+export function chartAsTable(shapes: PowerPoint.ShapeCollection, box: Rect, s: SpecOf<'chart'>, st: Style) {
   const unit = s.unit.trim() ? ` (${s.unit.trim()})` : '';
   const fmt = (v: number) => v.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
   const t: SpecOf<'table'> =
     s.categories.length <= 6
       ? { headers: ['', ...s.categories], rows: s.series.map((x) => [x.name + unit, ...x.values.map(fmt)]), highlight: 0, takeaway: '' }
       : { headers: ['', ...s.series.map((x) => x.name + unit)], rows: s.categories.map((c, j) => [c, ...s.series.map((x) => fmt(x.values[j] ?? 0))]), highlight: 0, takeaway: '' };
-  table(shapes, chartBoxes(area, s).chart, t, st);
+  table(shapes, box, t, st);
 }
 
 const GANTT_COLORS = ['#F58220', '#FFCB05', '#8981B5', '#7F7F7F', '#00A3AD'];
@@ -512,6 +730,12 @@ export function compose(shapes: PowerPoint.ShapeCollection, area: Rect, s: AnySp
         return [chartFrame(shapes, area, s.spec, st), s.spec.takeaway];
       case 'gantt':
         return [gantt(shapes, area, s.spec, st), s.spec.takeaway];
+      case 'gap':
+        return [gap(shapes, area, s.spec, st), s.spec.takeaway];
+      case 'tiles':
+        return [tiles(shapes, area, s.spec, st), s.spec.takeaway];
+      case 'balance':
+        return [balance(shapes, area, s.spec, st), s.spec.takeaway];
       // Modèles de la trame graphique, quand le visuel n'est pas disponible : cartes
       case 'swot':
       case 'pyramid':

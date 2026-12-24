@@ -616,6 +616,9 @@ Un Skill est une méthode réutilisable (consignes, fichiers attendus, calculs, 
 - **Lot 4. Chiffres** (`src/data/`) : voir ci-dessous.
 - **Lot 5. Assistant de création** (`src/admin/assist.ts`, `server/assist.ts`) : conversation avec le modèle par défaut et la clé de l'application, exemples (Excel, CSV, PDF, Word, PPTX) lus dans le navigateur et jamais enregistrés. Après chaque réponse, le code essaie les formules sur le classeur, compare les chiffres à la présentation d'exemple et renvoie les erreurs à l'IA (deux corrections au plus). Avant publication, `src/skills/sensitive.ts` cherche les données de client (noms et chiffres des exemples, e-mail, SIREN, IBAN, montants).
 
+- **Deux types de Skills** (`SkillContent.mode`) : « Restitution imposée » (diapositives, ordre, tableaux, couverture, dessin et couleurs fixés par la trame ; l'IA n'écrit que les phrases laissées libres) et « Méthode » (règles, vocabulaire et calculs ; forme choisie par l'utilisateur). Un Skill enregistré avant ce choix est « imposé » s'il a une trame.
+- **Formes de restitution** (`src/render/compose.ts`) : écart entre deux périodes avec histogramme (`gap`), tuiles avec anneaux (`tiles`), bilans empilés (`balance`), tableaux à groupes de lignes.
+
 #### Trajet d'un chiffre
 1. Le classeur joint est lu en entier dans le volet ; l'IA n'en reçoit qu'un aperçu s'il est volumineux. Une balance est reconnue dans un fichier ou dans la réponse d'un connecteur (un dossier à la fois, appels filtrés écartés).
 2. Les calculs du Skill sont évalués par `src/data/formula.ts`, sans exécuter de code. Une donnée absente vaut « manquant », jamais zéro.
@@ -632,14 +635,21 @@ Les données restent en mémoire du volet : après une fermeture, le fichier est
 | `VALEUR("Synthèse";"Total";"2026")`, `CELLULE("Synthèse";"B12")` | tableau croisé, cellule précise |
 | `MOIS(DONNEE("Mois");-1)`, `DERNIER_MOIS("*";"Date")` | mois décalé, mois le plus récent |
 | `DONNEE("Effectif moyen")` | information donnée par l'utilisateur |
+| `INDICATEUR("Nombre d'employés")` | indicateur social lu mois par mois par Fulll : moyenne, ou cumul si les douze mois sont connus |
+| `SECTEUR("Achats consommés")`, `SECTEUR("…";"montant")`, `SECTEUR("Échantillon")` | moyenne du secteur, nombre d'entreprises ; vide si l'échantillon est insuffisant |
 
-Données d'une diapositive, une ligne par rangée, cellules séparées par « | » : `Marge | {marge} | {EVOL(marge):+%1}` ; `=` ligne de total ; `?` omise si nulle ; `{ca[-4..0]}` une cellule par exercice ; `~ Service ; 8 | {…element…}` une ligne par service, les 8 plus forts puis « Autres » ; `~ Date (mois) ; 12 ; mois | {…}` les 12 mois finissant au mois présenté ; `* {…} | légende` chiffre à retenir d'un graphique ; `> phrase` conclusion.
+Données d'une diapositive, une ligne par rangée, cellules séparées par « | » : `Marge | {marge} | {EVOL(marge):+%1}` ; `=` ligne de total ; `?` omise si nulle ; `{ca[-4..0]}` une cellule par exercice ; `~ Service ; 8 | {…element…}` une ligne par service, les 8 plus forts puis « Autres » ; `~ Date (mois) ; 12 ; mois | {…}` les 12 mois finissant au mois présenté ; `* {…} | légende` chiffre à retenir d'un graphique ; `> phrase` conclusion ; `---` ou `--- Titre` sépare deux groupes de lignes.
+Écart : en-tête `| {annee} | {annee[-1]} | Écart | Évolution`, ligne principale, lignes secondaires, `* valeur | rappel`, puis `---` et `{annee[-2..0]} | {achats[-2..0]:k€}`. Tuiles : `= valeur | libellé | détail | part de l'anneau` (`=` : tuile principale). Bilans : postes d'actif, `---`, postes de passif, `* {frng} | Fonds de roulement`. Une colonne titrée sans aucune valeur est retirée.
+
+Après chaque lecture d'un connecteur, l'application rappelle à l'IA ce que le Skill attend encore (exercices, indicateurs, secteur), puis lui donne les calculs faits.
 
 #### Vérifications
 - Tests : `npm test` (données fictives).
 - Skill « Présentation des indicateurs financiers » : 101 calculs repris de son script Python, 370 valeurs identiques sur 5 exercices fictifs. Seule différence voulue : pas de pourcentage quand le signe change.
 - Assistant : 22 chiffres sur 22 d'une présentation d'exemple fictive retrouvés au premier essai (gpt-6-luna).
-- Non vérifié : lecture d'une balance réelle par Fulll jusqu'aux diapositives.
+- Fulll jusqu'aux diapositives : essayé sur trois dossiers réels avec claude-haiku-5-5, chiffres comparés aux présentations du cabinet.
+- Limites connues : la rémunération du dirigeant n'est isolée que si elle est au compte 644 ; un emprunt repris en brut dans les à-nouveaux gonfle du même montant les nouveaux emprunts et les remboursements ; les délais clients et fournisseurs diffèrent parfois de quelques jours.
+- PowerPoint refuse un tableau dont une ligne est moins haute que son texte : la taille du texte suit la hauteur disponible.
 
 ### Décisions
 1. Relecture automatique par l'IA en option ; mesures gratuites toujours actives.

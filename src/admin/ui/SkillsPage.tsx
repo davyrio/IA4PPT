@@ -102,6 +102,7 @@ function SkillList() {
                         <Badge tone={s.enabled ? 'success' : 'neutral'} dot>
                           {s.enabled ? 'Publié' : 'Brouillon'}
                         </Badge>
+                        <Badge>{s.mode === 'fixed' ? 'Restitution imposée' : 'Méthode'}</Badge>
                       </span>
                       <span className="mt-0.5 line-clamp-2 block text-[12.5px] text-ink-500">{s.description || 'Sans description'}</span>
                     </span>

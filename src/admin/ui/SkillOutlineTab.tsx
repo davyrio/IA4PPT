@@ -41,7 +41,15 @@ export default function OutlineTab({ draft, setDraft, trial }: { draft: SkillCon
   let n = 0;
   return (
     <>
-      <Card title="Structure" description="La couverture est ajoutée par l'application. Sans trame, l'IA construit le plan d'après les consignes.">
+      <Card title="Structure" description={draft.mode === 'fixed' ? "Restitution imposée : ces diapositives sont reprises à l'identique, sans choix de visuel." : "Méthode : cette trame n'est qu'un conseil, l'utilisateur choisit la forme."}>
+        <div className="mb-4 grid gap-4 md:grid-cols-2">
+          <Field label="Titre de couverture" hint="Vide : rédigé par l'IA. Entre accolades, une partie à remplacer : « {nom de la société} ».">
+            <input className="field" value={o.title ?? ''} onChange={(e) => setOutline((x) => ({ ...x, title: e.target.value }))} />
+          </Field>
+          <Field label="Sous-titre de couverture">
+            <input className="field" value={o.subtitle ?? ''} onChange={(e) => setOutline((x) => ({ ...x, subtitle: e.target.value }))} />
+          </Field>
+        </div>
         <div className="flex flex-wrap gap-x-8 gap-y-3 text-[13.5px]">
           {(
             [

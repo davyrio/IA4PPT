@@ -20,6 +20,8 @@ export interface ChartStyle {
   /** Quadrillage et axe */
   grid: string;
   font: string;
+  /** Une couleur par catégorie (série unique) */
+  pointColors?: string[];
 }
 
 const EMU_PER_CM = 360000;
@@ -71,7 +73,8 @@ export function chartXml(spec: ChartSpec, st: ChartStyle): string {
       const dLbls = fewBars
         ? `<c:dLbls><c:numFmt formatCode="${esc(fmt)}" sourceLinked="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>${labelText}<c:dLblPos val="outEnd"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>`
         : '';
-      return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${tx}<c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr><c:invertIfNegative val="0"/>${dLbls}${cats}${val}</c:ser>`;
+      const points = i === 0 && st.pointColors ? s.values.map((_, j) => `<c:dPt><c:idx val="${j}"/><c:invertIfNegative val="0"/><c:bubble3D val="0"/><c:spPr><a:solidFill><a:srgbClr val="${hex(st.pointColors![j % st.pointColors!.length])}"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr></c:dPt>`).join('') : '';
+      return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${tx}<c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr><c:invertIfNegative val="0"/>${points}${dLbls}${cats}${val}</c:ser>`;
     })
     .join('');
 

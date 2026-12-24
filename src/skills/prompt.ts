@@ -4,6 +4,12 @@ import type { SkillDef } from './types';
 
 /** Consignes d'un Skill données au modèle, selon l'étape. */
 
+/** Ce que l'utilisateur peut encore choisir, selon le type de Skill. */
+const formText = (s: SkillDef) =>
+  s.mode === 'free'
+    ? "\nCe Skill est une méthode : ses règles, son vocabulaire et ses calculs s'imposent, mais la forme (nombre de diapositives, ordre, tableaux, graphiques, visuels) est au choix de l'utilisateur. Suis ce qu'il demande."
+    : "\nCe Skill est une restitution imposée : diapositives, ordre, tableaux et graphiques sont fixés et posés par l'application. Tu n'écris que les commentaires laissés libres. Si l'utilisateur demande une autre forme, dis-lui que ce Skill la fixe et qu'il peut retoucher les diapositives une fois créées.";
+
 const FRAME = `Un Skill est une méthode préparée par un administrateur d'In Extenso. Suis ses consignes et ses règles de fond : elles priment sur tes habitudes (structure, vocabulaire, ton, contrôles).
 Il a pu être écrit pour un autre assistant. Tu n'exécutes pas de script et tu n'écris pas de fichier : ce que le Skill confie à un script ou à un « agent PPT » est fait par l'application (calculs, charte, mise en page). Ne parle pas de ces scripts à l'utilisateur.
 Le Skill ne change ni le format de réponse demandé, ni les marqueurs, ni la règle de ne jamais inventer un chiffre.`;
@@ -34,7 +40,7 @@ function inputsText(s: SkillDef, files: string[], offline: string[]): string {
 
 export function skillChatPrompt(s: SkillDef, files: string[], offline: string[] = []): string {
   return `## Skill choisi par l'utilisateur
-${FRAME}
+${FRAME}${formText(s)}
 
 ${block(s, CHAT_REFS)}${inputsText(s, files, offline)}${figuresText(s)}
 
@@ -47,11 +53,11 @@ ${s.figures.length ? "- Les calculs du Skill sont faits par l'application dès q
 export const skillPlanPrompt = (s: SkillDef) => `
 
 Skill à appliquer.
-${FRAME}
+${FRAME}${formText(s)}
 
 ${block(s, CHAT_REFS)}
 
-Le plan suit ce Skill : ses diapositives, leur ordre, leurs conditions et ses commentaires types passent avant les règles générales ci-dessus (volume, variété des modèles, structure en pyramide). Ce qui est omis faute de données est signalé dans « notes ».${figuresText(s)}`;
+${s.mode === 'free' ? "Le plan applique les règles de fond de ce Skill ; la demande de l'utilisateur décide de la forme." : 'Le plan suit ce Skill : ses diapositives, leur ordre, leurs conditions et ses commentaires types passent avant les règles générales ci-dessus (volume, variété des modèles, structure en pyramide).'} Ce qui est omis faute de données est signalé dans « notes ».${figuresText(s)}`;
 
 /** Pour la rédaction d'une diapositive : les règles de fond, sans la collecte. */
 export const skillWritePrompt = (s: SkillDef) => `Méthode à suivre (Skill « ${s.name} »).

@@ -1,5 +1,7 @@
 import type { ToolCall, ToolSpec } from '../llm/client';
 import { takeConnectorResult } from '../data/session';
+import { activeSkillDef } from '../skills/active';
+import { figuresText, stillToRead } from '../skills/figures';
 import { callConnectorTool, ConnectorError, connectorTools, UserConnector } from './client';
 
 /** Appel d'outil affiché sous la réponse (le résultat lui-même n'est gardé qu'en mémoire). */
@@ -125,10 +127,12 @@ export async function connectorToolkit(connectors: UserConnector[], onNeedsLogin
       const balance = r.isError || r.truncated ? undefined : takeConnectorResult(r.text, call.args, m.c.name);
       const text = (balance ?? r.text).slice(0, MODEL_RESULT);
       const truncated = r.truncated || text.length < (balance ?? r.text).length;
+      // Lecture refusée : l'IA reçoit les calculs possibles avec ce qui est déjà lu
+      const next = balance ? stillToRead(activeSkillDef()) : r.isError ? figuresText(activeSkillDef()) : '';
       results.set(call.id, text);
       return {
         use: { ...use, status: r.isError ? ('error' as const) : ('done' as const), ms: Math.round(performance.now() - t), truncated, ...(r.isError ? { error: r.text.slice(0, 200) } : {}) },
-        output: (r.isError ? `Erreur renvoyée par ${m.c.name} : ` : '') + (text || '(résultat vide)') + (truncated ? '\n…(résultat tronqué : affine les filtres si besoin)' : ''),
+        output: (r.isError ? `Erreur renvoyée par ${m.c.name} : ` : '') + (text || '(résultat vide)') + (truncated ? '\n…(résultat tronqué : affine les filtres si besoin)' : '') + next,
       };
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') throw e;

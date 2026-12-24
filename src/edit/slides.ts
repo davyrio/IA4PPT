@@ -329,6 +329,14 @@ const REWRITE = {
 };
 
 /** Contenu modifié selon la demande de l'utilisateur : même modèle ; titre et message modifiables. */
+/** Groupes, lignes fortes et bandeaux d'un tableau posé par le code : l'IA ne les voit pas, ils suivent si les lignes sont les mêmes. */
+function keepTableForm(before: AnySpec, after: AnySpec): AnySpec {
+  if (before.pattern !== 'table' || after.pattern !== 'table') return after;
+  const { strong, breaks, band } = before.spec as { strong?: number[]; breaks?: unknown[]; band?: boolean };
+  const same = before.spec.rows.length === after.spec.rows.length;
+  return { ...after, spec: { ...after.spec, ...(band ? { band } : {}), ...(same && strong ? { strong } : {}), ...(same && breaks ? { breaks } : {}) } } as AnySpec;
+}
+
 async function instructSpec(sel: SelectedSlide, meta: SlideMeta, text: string, ctx: ActionContext): Promise<{ spec: AnySpec; title: string; message: string }> {
   const spec = sel.spec!;
   const schema = z.object({ title: z.string(), message: z.string(), content: SPEC_SCHEMAS[spec.pattern] });
@@ -356,7 +364,7 @@ async function instructSpec(sel: SelectedSlide, meta: SlideMeta, text: string, c
     `modif_${spec.pattern}`,
     { signal: ctx.signal, onProgress: ctx.onProgress, ...toolOptions(ctx.tools) }
   );
-  return { spec: normalise({ pattern: spec.pattern, spec: out.content } as AnySpec), title: out.title.trim() || meta.title, message: out.message.trim() };
+  return { spec: keepTableForm(spec, normalise({ pattern: spec.pattern, spec: out.content } as AnySpec)), title: out.title.trim() || meta.title, message: out.message.trim() };
 }
 
 /** Contenu raccourci ou reformulé, même modèle. */
@@ -371,7 +379,7 @@ async function rewriteSpec(spec: AnySpec, how: 'shorten' | 'reword', ctx: Action
     `retouche_${spec.pattern}`,
     { signal: ctx.signal, onProgress: ctx.onProgress }
   );
-  return normalise({ pattern: spec.pattern, spec: out } as AnySpec);
+  return keepTableForm(spec, normalise({ pattern: spec.pattern, spec: out } as AnySpec));
 }
 
 /** Titre posé faute de mieux à l'ajout d'une diapositive : à remplacer. */

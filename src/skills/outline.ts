@@ -1,11 +1,12 @@
 import type { PlanDoc, PlanSection, PlanSlide } from '../planner/plan';
 import type { Pattern, PatternId } from '../planner/catalog';
 import { newId } from '../state/conversation';
-import type { SkillOutline, SkillSlide } from './types';
+import type { SkillMode, SkillOutline, SkillSlide } from './types';
 
 /**
  * Trame d'un Skill : l'IA remplit et choisit les diapositives facultatives, le code garantit la
- * présence, l'ordre, les titres et les modèles de celles qui sont obligatoires.
+ * présence, l'ordre, les titres et les modèles de celles qui sont obligatoires. Pour une « méthode »,
+ * la trame n'est qu'une proposition : seuls les chiffres posés sont garantis.
  */
 
 export const hasOutline = (o?: SkillOutline) => !!o?.sections.some((s) => s.slides.length);
@@ -13,7 +14,8 @@ export const hasOutline = (o?: SkillOutline) => !!o?.sections.some((s) => s.slid
 /** Titre à compléter par l'IA (« Bilan {année} », « […] ») : seulement un modèle, pas un texte imposé. */
 const open = (t: string) => !t.trim() || /[{[…]|\.\.\./.test(t);
 
-export function outlinePrompt(o: SkillOutline): string {
+export function outlinePrompt(o: SkillOutline, mode: SkillMode = 'fixed'): string {
+  const cover = o.title && !open(o.title) ? `Titre de la présentation : « ${o.title} ».${o.subtitle && !open(o.subtitle) ? ` Sous-titre : « ${o.subtitle} ».` : ''}\n` : o.title ? `Titre de la présentation, à compléter : « ${o.title} »${o.subtitle ? `, sous-titre : « ${o.subtitle} »` : ''}.\n` : '';
   const lines = o.sections.map((s) => {
     const head = `Partie « ${s.title} » (divider : ${s.divider})`;
     const slides = s.slides.map(
@@ -22,10 +24,18 @@ export function outlinePrompt(o: SkillOutline): string {
     );
     return [head, ...slides].join('\n');
   });
+  if (mode === 'free')
+    return `
+
+TRAME CONSEILLÉE par le Skill. L'utilisateur choisit la forme : sa demande (nombre de diapositives, ordre, type de visuel, sujets retenus) passe avant cette trame. Sans indication de sa part, inspire-t'en.
+${cover}${lines.join('\n').replace(/OBLIGATOIRE/g, 'conseillée')}
+
+- « trame » : l'identifiant donné ci-dessus quand une diapositive en reprend une (ses données sont alors posées par l'application) ; chaîne vide sinon.
+- Titres, modèles et ordre sont libres.`;
   return `
 
 TRAME OBLIGATOIRE du Skill. Reprends ces parties et ces diapositives dans cet ordre, avec leur identifiant dans « trame » :
-${lines.join('\n')}
+${cover}${lines.join('\n')}
 
 - « trame » : l'identifiant donné ci-dessus ; chaîne vide pour une diapositive hors trame.
 - Une diapositive obligatoire est toujours présente ; s'il manque des données, écris « [à compléter : …] » dans « content ».
@@ -48,8 +58,13 @@ const placeholder = (x: SkillSlide, pattern: PatternId): PlanSlide => ({
  * Remet le plan rédigé dans la trame. `previous` : plan que l'utilisateur a pu retoucher ; ce qu'il
  * a retiré ou renommé n'est pas rétabli.
  */
-export function applyOutline(plan: PlanDoc, o: SkillOutline, patterns: Pattern[], previous?: PlanDoc): PlanDoc {
+export function applyOutline(plan: PlanDoc, o: SkillOutline, patterns: Pattern[], previous?: PlanDoc, mode: SkillMode = 'fixed'): PlanDoc {
   if (!hasOutline(o)) return plan;
+  if (mode === 'free') {
+    // Forme libre : les chiffres posés suivent la diapositive, quel que soit le modèle choisi
+    const data = new Map(o.sections.flatMap((s) => s.slides.filter((x) => x.data).map((x) => [x.id, x.content] as const)));
+    return { ...plan, sections: plan.sections.map((s) => ({ ...s, slides: s.slides.map((x) => (x.trame && data.has(x.trame) && !x.locked ? { ...x, content: data.get(x.trame)! } : x)) })) };
+  }
   const known = new Map(o.sections.flatMap((s) => s.slides.map((x) => [x.id, { x, section: s.id }] as const)));
   const before = previous?.sections.flatMap((s) => s.slides) ?? [];
   const followed = before.some((x) => x.trame && known.has(x.trame));
@@ -95,10 +110,11 @@ export function applyOutline(plan: PlanDoc, o: SkillOutline, patterns: Pattern[]
             ? got
             : {
                 ...got,
+                visual: undefined,
                 title: open(x.title) || renamed ? got.title : x.title,
                 message: x.message && !open(x.message) && !(old && old.message !== x.message) ? x.message : got.message,
                 ...(x.data ? { content: x.content } : {}),
-                pattern: usable(x.pattern) && !(old && old.pattern !== x.pattern) ? x.pattern : got.pattern,
+                pattern: usable(x.pattern) ? x.pattern : got.pattern,
               }
         );
       } else if (followed && !before.some((b) => b.trame === x.id)) {
@@ -114,5 +130,8 @@ export function applyOutline(plan: PlanDoc, o: SkillOutline, patterns: Pattern[]
   }
   const quoted = (l: string[]) => l.map((t) => `« ${t} »`).join(', ');
   const notes = [plan.notes, missing.length && `Diapositives obligatoires à compléter, faute de données : ${quoted(missing)}.`, omitted.length && `Diapositives facultatives non retenues : ${quoted(omitted)}.`].filter(Boolean).join(' ');
-  return { ...plan, agenda: o.agenda, closing: o.closing, sections, notes };
+  // Couverture imposée, sauf si l'utilisateur l'a retouchée dans le plan précédent
+  const cover = (k: 'title' | 'subtitle') => (o[k] && !open(o[k]!) && !(previous?.imposed && previous[k] !== o[k]) ? o[k]! : plan[k]);
+  // Couleurs de parties toujours les mêmes : deux restitutions du même Skill se ressemblent
+  return { ...plan, imposed: true, palette: previous?.palette ?? 1, title: cover('title'), subtitle: cover('subtitle'), agenda: o.agenda, closing: o.closing, sections, notes };
 }

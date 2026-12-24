@@ -63,6 +63,8 @@ export function cleanSkill(v: Partial<SkillContent>): SkillContent {
     return [{ id, label: line(f.label, 120) || id, formula: line(f.formula, 1000), format: line(f.format, 20) }];
   });
   return {
+    // Skills antérieurs aux deux types : une trame était déjà imposée
+    mode: v.mode === 'fixed' || v.mode === 'free' ? v.mode : list(o.sections, 1).length ? 'fixed' : 'free',
     name,
     description: line(v.description, 500),
     instructions: str(v.instructions, 60_000).trim(),
@@ -74,6 +76,8 @@ export function cleanSkill(v: Partial<SkillContent>): SkillContent {
       .filter((i) => i.label),
     connectors: Array.isArray(v.connectors) ? v.connectors.filter((c): c is string => typeof c === 'string' && /^[\w-]{1,60}$/.test(c)).slice(0, 20) : [],
     outline: {
+      title: line(o.title, 200),
+      subtitle: line(o.subtitle, 200),
       agenda: o.agenda !== false,
       closing: o.closing !== false,
       extra: o.extra !== false,
@@ -121,6 +125,7 @@ export const summary = (s: SkillDef, admin = false): SkillSummary => ({
   inputs: s.inputs,
   connectors: s.connectors,
   slides: s.outline.sections.reduce((n, x) => n + x.slides.length, 0),
+  mode: s.mode,
   figures: s.figures.length,
   ...(admin ? { code: s.code } : {}),
 });

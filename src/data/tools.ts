@@ -15,8 +15,9 @@ export const FORMULA_HELP = `Formules (comme dans Excel, séparateur « ; », te
 - SOMME("Feuille";"Colonne";"Critère";"valeur"…), MOYENNE, NB, MIN, MAX : critères "juin 2026", ">=100", "<>Total", "*partie*". Feuille "*" : la première qui a ces colonnes, à préférer quand le nom du fichier ou de la feuille peut changer.
 - VALEUR("Feuille";"libellé de ligne";"libellé de colonne"), CELLULE("Feuille";"B5").
 - MOIS("septembre 2026";-1) : mois décalé (« août 2026 »), utilisable comme critère sur une colonne de dates. DERNIER_MOIS("*";"Date") : mois le plus récent du fichier.
+- INDICATEUR("Nombre d'employés") : indicateur social lu mois par mois par un connecteur (moyenne pour un effectif, cumul pour des heures ou des entrées ; manquant si l'année est incomplète). SECTEUR("Achats consommés") : part moyenne du chiffre d'affaires dans l'échantillon du secteur ; SECTEUR("…";"montant") : montant moyen ; SECTEUR("Échantillon") : nombre d'entreprises.
 - + - * / ( ) & = <> < > <= >=, SI, ET, OU, ABS, ARRONDI, EXISTE, ZERO, EVOL(a;b) variation relative, TENDANCE(a;b) phrase.
-- calcul[-1] : même calcul sur l'exercice précédent ; annee : exercice présenté.`;
+- calcul[-1] : même calcul sur l'exercice précédent ; annee : exercice présenté. L'outil « calculer » donne chaque formule pour tous les exercices lus : une seule formule suffit, sans la répéter par année.`;
 
 /** Valeur donnée en texte : nombre, pourcentage, sinon le texte. */
 export const givenValue = (raw: string): number | string => {
@@ -38,6 +39,14 @@ export function wantedInfo(figures: SkillFigure[], texts: string[] = []): string
   return [...out];
 }
 
+/** Information facultative : le calcul qui l'emploie a déjà sa valeur par un connecteur (indicateurs, secteur). */
+function alreadyRead(figures: SkillFigure[], label: string): boolean {
+  const uses = figures.filter((f) => /INDICATEUR\(|SECTEUR\(/i.test(f.formula) && norm(f.formula).includes(norm(`DONNEE("${label}")`)));
+  if (!uses.length) return false;
+  const ev = dataEvaluator(figures);
+  return uses.every((f) => ev.value(f.id).value !== null);
+}
+
 const str = { type: 'string' };
 const obj = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
 
@@ -46,6 +55,7 @@ const obj = (properties: Record<string, unknown>, required: string[]) => ({ type
  * toutes les lignes. `source` : textes où une information donnée par l'utilisateur doit se trouver.
  */
 export function dataToolkit(opts: { figures: SkillFigure[]; wanted: string[]; calc: boolean; source?: () => string }): ConnectorToolkit | null {
+  opts = { ...opts, wanted: opts.wanted.filter((x) => !alreadyRead(opts.figures, x)) };
   const books = sessionBooks();
   const specs: ToolSpec[] = [];
   if (books.length)
@@ -74,8 +84,13 @@ ${specs.some((s) => s.name === 'calculer') ? FORMULA_HELP : ''}`;
       return list
         .slice(0, 60)
         .map((f) => {
-          const r = ev.evaluate(String(f.formule ?? ''));
-          const value = r.error ? `ERREUR, ${r.error}` : r.value === null ? `manquant (${r.missing.join(' ; ') || 'division par zéro'})` : formatResult(r.value, f.format ?? (typeof r.value === 'number' ? 'nb2' : ''));
+          const at = (shift: number) => ev.evaluate(String(f.formule ?? ''), shift);
+          const show = (x: ReturnType<typeof at>) =>
+            x.error ? `ERREUR, ${x.error}` : x.value === null ? `manquant (${x.missing.join(' ; ') || 'division par zéro'})` : formatResult(x.value, f.format ?? (typeof x.value === 'number' ? 'nb2' : ''));
+          const r = at(0);
+          // Balance lue sur plusieurs exercices : chaque exercice avec son année, pour ne jamais prendre l'un pour l'autre
+          const n = r.error || typeof r.value !== 'number' ? 1 : Math.min(5, ev.exercises);
+          const value = n > 1 ? Array.from({ length: n }, (_, i) => `${formatResult(ev.evaluate('annee', -i).value)} : ${show(at(-i))}`).join(' ; ') : show(r);
           return `${f.nom ?? f.formule} = ${value}${r.sources.length ? `   [${r.sources.slice(0, 3).join(' ; ')}]` : ''}`;
         })
         .join('\n');
@@ -87,6 +102,7 @@ ${specs.some((s) => s.name === 'calculer') ? FORMULA_HELP : ''}`;
         .map((x) => {
           const label = opts.wanted.find((w) => norm(w) === norm(x.information));
           if (!label) return `« ${x.information} » : information inconnue`;
+          if (alreadyRead(opts.figures, label) && !Number(x.exercice)) return `« ${label} » : déjà lu par le connecteur et utilisé par les calculs, rien à enregistrer ni à confirmer`;
           const raw = String(x.valeur ?? '').trim();
           const n = parseNumber(raw);
           if (!raw || (n !== null ? !hasNumber(src, n) : !norm(src).includes(norm(raw)))) return `« ${label} » : ${raw || 'valeur vide'} refusé, introuvable dans la conversation et les données`;

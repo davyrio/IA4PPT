@@ -42,10 +42,22 @@ test('ce que l\'utilisateur a retiré, renommé ou protégé est respecté', () 
   const r = run(plan([ps('1', 'a', { title: 'Mon titre', pattern: 'rows' }), ps('2', 'c', { locked: true, title: 'Protégée' })]), outline(), prev);
   assert.deepEqual(ids(r), ['a', 'c'], 'd retirée par l\'utilisateur, non rétablie');
   assert.equal(r.sections[0].slides[0].title, 'Mon titre');
-  assert.equal(r.sections[0].slides[0].pattern, 'rows');
+  assert.equal(r.sections[0].slides[0].pattern, 'cards', 'la forme reste celle de la trame');
   assert.equal(r.sections[1].slides[0].title, 'Protégée');
 });
 
 test('identifiant de trame répété : la seconde devient une diapositive ordinaire', () => {
   assert.deepEqual(ids(run(plan([ps('1', 'a'), ps('2', 'a'), ps('3', 'c'), ps('4', 'd')]))), ['a,2', 'c,d']);
+});
+
+test('couverture imposée, et méthode libre : forme gardée, chiffres posés', () => {
+  const o = { ...outline(), title: 'Société', subtitle: 'Vos indicateurs' };
+  const r = run(plan([ps('1', 'a'), ps('2', 'c')]), o);
+  assert.deepEqual([r.imposed, r.title, r.subtitle], [true, 'Société', 'Vos indicateurs']);
+  const withData = { ...outline(), sections: [{ ...outline().sections[0], slides: [ts('a', { data: 'A | {ca}', content: 'chiffres posés' })] }] };
+  const free = applyOutline(plan([ps('x'), ps('1', 'a', { title: 'Mon angle', pattern: 'rows' })]), withData, PATTERNS, undefined, 'free');
+  assert.equal(free.imposed, undefined);
+  assert.deepEqual(ids(free), ['x,a']);
+  const s = free.sections[0].slides[1];
+  assert.deepEqual([s.title, s.pattern, s.content], ['Mon angle', 'rows', 'chiffres posés']);
 });

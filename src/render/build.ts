@@ -10,7 +10,7 @@ import { unsourced } from '../data/verify';
 import type { ConnectorTools } from '../llm/client';
 import { AnySpec, SpecOf } from './specs';
 import { placeChart } from './chart';
-import { chartAsTable, chartBoxes, readableAccent, compose, hasTodo, labelledParas, mix, reserve, Style, takeaway } from './compose';
+import { chartAsTable, chartBoxes, gapChartBox, gapColors, readableAccent, tileRings, compose, hasTodo, labelledParas, mix, reserve, Style, takeaway } from './compose';
 import { CARD_LOOKS } from './variety';
 import { fillVisual, loadVisuals, pickVisual, placeVisual, takeawayOf, Visual, visualFits } from './visuals';
 import { addBox, addSlide, fitSize, KEEP_ZONES, mapZones, para, Para, setZone } from './office';
@@ -146,8 +146,8 @@ export async function renderItem(
   visual?: Visual,
   look = 0
 ): Promise<RenderedSlide> {
-  let pending: { xml: string } | undefined;
-  let chart: { spec: SpecOf<'chart'>; box: Rect; st: Style } | undefined;
+  let pending: { xml: string; extra?: boolean } | undefined;
+  let chart: { spec: SpecOf<'chart'>; box: Rect; st: Style; points?: string[] } | undefined;
   const rendered = await PowerPoint.run(async (ctx) => {
     const layout = item.layout ?? deck.frame;
     if (!layout?.layoutId) throw new Error('Aucune disposition utilisable dans le masque');
@@ -178,6 +178,12 @@ export async function renderItem(
         if (spec.pattern === 'cards') slide.tags.add('INEXIA_LOOK', String(look));
         // Graphique natif : posé après coup, comme les visuels
         if (spec.pattern === 'chart') chart = { spec: spec.spec, box: chartBoxes(profile.contentArea, spec.spec).chart, st };
+        if (spec.pattern === 'gap') {
+          const s = spec.spec;
+          const box = gapChartBox(profile.contentArea, s);
+          if (box) chart = { spec: { kind: 'column', categories: s.history.map((h) => h.label), series: [{ name: s.rows[0].label, values: s.history.map((h) => h.value) }], unit: s.unit, highlights: [], source: '', takeaway: '' }, box, st, points: gapColors(s.history.length, st) };
+        }
+        if (spec.pattern === 'tiles' && spec.spec.tiles.some((t) => t.ring >= 0)) pending = { xml: tileRings(profile.contentArea, spec.spec, st), extra: true };
       }
       else if (fallbackText) addBox(slide.shapes, profile.contentArea, [para(fallbackText)], { font: st.body, size: 14, color: st.muted, name: 'inexia-fallback' });
     }
@@ -213,12 +219,12 @@ export async function renderItem(
   if (chart) {
     const c = chart;
     try {
-      const slideId = await placeChart(rendered.slideId, c.spec, c.box, { colors: [c.st.accent, '#8C8C8C', c.st.rotation.find((x) => x.toUpperCase() !== c.st.accent.toUpperCase()) ?? c.st.dark], text: c.st.muted, accentText: readableAccent(c.st.accent), grid: '#D9D9D9', font: c.st.body });
+      const slideId = await placeChart(rendered.slideId, c.spec, c.box, { colors: [c.st.accent, '#8C8C8C', c.st.rotation.find((x) => x.toUpperCase() !== c.st.accent.toUpperCase()) ?? c.st.dark], text: c.st.muted, accentText: readableAccent(c.st.accent), grid: '#D9D9D9', font: c.st.body, pointColors: c.points });
       return { ...rendered, slideId };
     } catch (e) {
       // Graphique refusé : les valeurs en tableau, à la même place
       await PowerPoint.run(async (ctx) => {
-        chartAsTable(ctx.presentation.slides.getItem(rendered.slideId).shapes, profile.contentArea, c.spec, c.st);
+        chartAsTable(ctx.presentation.slides.getItem(rendered.slideId).shapes, c.box, c.spec, c.st);
         await ctx.sync();
       });
       console.warn('Graphique non posé', e);
@@ -230,6 +236,11 @@ export async function renderItem(
     const slideId = await placeVisual(rendered.slideId, pending.xml);
     return { ...rendered, slideId };
   } catch (e) {
+    // Anneaux refusés : les tuiles gardent leurs pourcentages en clair
+    if (pending.extra) {
+      console.warn('Anneaux non posés', e);
+      return rendered;
+    }
     // Visuel refusé : la diapositive reste, composée comme d'habitude
     await PowerPoint.run(async (ctx) => {
       const slide = ctx.presentation.slides.getItem(rendered.slideId);
@@ -430,7 +441,9 @@ export async function buildPresentation(opts: {
     let r: RenderedSlide;
     try {
       let visual: Visual | undefined;
-      if (library && spec && item.kind === 'content' && item.slide.visual !== 'none') {
+      // Restitution imposée par un Skill : toujours le même dessin, sans tirage de visuel
+      const imposed = item.kind === 'content' && !!plan.imposed && !!item.slide.trame;
+      if (library && spec && item.kind === 'content' && item.slide.visual !== 'none' && !imposed) {
         const area = reserve(profile.contentArea, takeawayOf(spec));
         // Visuel choisi dans le plan, s'il sait présenter le contenu rédigé ; sinon choix automatique
         const chosen = library.find((v) => v.id === item.slide.visual);
@@ -444,7 +457,7 @@ export async function buildPresentation(opts: {
         }
       }
       if (item.kind === 'content') lastVisual = visual?.id;
-      r = await renderItem(item, deck, profile, spec, fallback, buildId, visual, spec?.pattern === 'cards' && !visual ? looks++ % CARD_LOOKS : 0);
+      r = await renderItem(item, deck, profile, spec, fallback, buildId, visual, spec?.pattern === 'cards' && !visual && !imposed ? looks++ % CARD_LOOKS : 0);
     } catch (e) {
       // Contenu refusé par PowerPoint : diapositive refaite en texte simple, signalée
       if (item.kind !== 'content' || !spec) throw e;

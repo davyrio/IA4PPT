@@ -46,7 +46,16 @@ export interface SkillSection {
   slides: SkillSlide[];
 }
 
+/**
+ * Restitution imposée : diapositives, ordre, tableaux et calculs fixés, l'IA n'écrit que les
+ * commentaires laissés libres. Méthode : règles et calculs du métier, forme au choix de l'utilisateur.
+ */
+export type SkillMode = 'fixed' | 'free';
+
 export interface SkillOutline {
+  /** Titre et sous-titre de couverture ; vides : rédigés par l'IA */
+  title?: string;
+  subtitle?: string;
   agenda: boolean;
   closing: boolean;
   /** L'IA peut ajouter des diapositives à la trame */
@@ -64,6 +73,7 @@ export interface SkillFigure {
 }
 
 export interface SkillContent {
+  mode: SkillMode;
   name: string;
   description: string;
   instructions: string;
@@ -98,11 +108,13 @@ export interface SkillSummary {
   inputs: SkillInput[];
   connectors: string[];
   slides: number;
+  mode: SkillMode;
   figures: number;
   code?: string;
 }
 
 export const emptySkill = (): SkillContent => ({
+  mode: 'free',
   name: '',
   description: '',
   instructions: '',

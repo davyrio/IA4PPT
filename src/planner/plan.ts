@@ -39,6 +39,8 @@ export interface PlanDoc {
   createdAt: string;
   /** Tirage de l'ordre des couleurs des parties ; absent : ordre du masque (anciens plans) */
   palette?: number;
+  /** Restitution imposée par un Skill : ses diapositives gardent leur forme */
+  imposed?: boolean;
   /** 1 pour le premier plan, puis +1 à chaque nouvelle proposition */
   revision: number;
 }

@@ -145,7 +145,7 @@ const FUNCTIONS = new Set([
   'SOLDE', 'DEBIT', 'CREDIT', 'DEBITEURS', 'CREDITEURS',
   'CELLULE', 'VALEUR', 'SOMME', 'MOYENNE', 'NB', 'MIN', 'MAX',
   'ABS', 'ARRONDI', 'SI', 'ET', 'OU', 'EXISTE', 'ZERO', 'TEXTE',
-  'EVOL', 'TENDANCE', 'POINTS', 'ECARTS_FORTS', 'PLUS_FORTS', 'DONNEE', 'MOIS', 'DERNIER_MOIS',
+  'EVOL', 'TENDANCE', 'POINTS', 'ECARTS_FORTS', 'PLUS_FORTS', 'DONNEE', 'INDICATEUR', 'SECTEUR', 'MOIS', 'DERNIER_MOIS',
 ]);
 
 /** Noms de calculs utilisés par une formule. */
@@ -223,7 +223,26 @@ export interface Given {
   value: number | string;
   source: string;
 }
+/** Indicateur lu par un connecteur (effectifs, heures, entrées…), mois par mois. */
+export interface Indicator {
+  name: string;
+  /** Cumul de l'année (heures, entrées) ; sinon moyenne des mois connus (effectif) */
+  total: boolean;
+  points: { year: number; month: number; value: number | null }[];
+  source: string;
+}
+/** Moyenne d'un échantillon d'entreprises comparables. */
+export interface SectorValue {
+  name: string;
+  year: number;
+  /** Part du chiffre d'affaires (0,35 pour 35 %) */
+  ratio: number | null;
+  value: number | null;
+  source: string;
+}
 export interface Sources {
+  indicators?: Indicator[];
+  sector?: SectorValue[];
   figures: FigureDef[];
   books: Workbook[];
   balances: Map<number, Balance>;
@@ -583,6 +602,35 @@ export class Evaluator {
         }
         if (this.src.books.length) e.missing.push(`dates dans la colonne « ${str(1)} »`);
         return null;
+      }
+      case 'INDICATEUR': {
+        need(1, 'INDICATEUR("Nombre d\'employés")');
+        const label = str(0);
+        const y = this.src.balances.get(0)?.year === undefined ? undefined : this.src.balances.get(0)!.year! + shift;
+        const s = this.src.indicators?.find((x) => norm(x.name) === norm(label));
+        const pts = s?.points.filter((p) => p.year === y) ?? [];
+        const known = pts.filter((p) => p.value !== null);
+        // Un cumul sur une année incomplète tromperait : il reste manquant
+        if (!s || !known.length || (s.total && known.length < 12)) {
+          e.missing.push(`${label}${y ? ` ${y}` : ''}${s && known.length ? ` : ${known.length} mois connus sur 12` : ''}`);
+          return null;
+        }
+        const sum = known.reduce((a, p) => a + p.value!, 0);
+        e.sources.push(`${s.source}, « ${s.name} » ${y}${s.total ? '' : `, moyenne de ${known.length} mois`}`);
+        return s.total ? sum : sum / known.length;
+      }
+      case 'SECTEUR': {
+        need(1, 'SECTEUR("Achats consommés"; "taux" ou "montant")');
+        const label = str(0);
+        const y = this.src.balances.get(0)?.year === undefined ? undefined : this.src.balances.get(0)!.year! + shift;
+        const s = this.src.sector?.find((x) => norm(x.name) === norm(label) && x.year === y);
+        const v = s ? (args[1] && /montant|valeur/i.test(str(1)) ? s.value : (s.ratio ?? (args[1] ? null : s.value))) : null;
+        if (v === null) {
+          e.missing.push(`moyenne du secteur : ${label}`);
+          return null;
+        }
+        e.sources.push(s!.source);
+        return v;
       }
       case 'DONNEE': {
         need(1, 'DONNEE("information")');

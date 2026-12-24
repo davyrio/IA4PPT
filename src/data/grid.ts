@@ -11,6 +11,7 @@ import { additive, Evaluator, formatResult, parseFormat, parseFormula, Result } 
  *   = Total | {total} | {total[-1]}                   « = » : ligne de total, mise en valeur
  *   ~ Service ; 8 | {SOMME("*";"Coût";"Service";element)}   une ligne par service, les 8 premiers puis « Autres »
  *   ~ Date (mois) ; 12 ; mois | {…}                    les 12 mois finissant au mois présenté
+ *   --- Charges                                       « --- » : nouveau groupe, avec ou sans titre
  *   SIG | {ca[-4..0]}                                 une cellule par exercice disponible
  *   > L'activité {TENDANCE(ca)}.                      phrase de conclusion
  *   * {ca:k€} | Chiffre d'affaires                    chiffre à retenir d'un graphique
@@ -26,6 +27,8 @@ export interface Grid {
   rows: GridCell[][];
   /** Lignes mises en valeur (index dans `rows`) */
   strong: number[];
+  /** Groupes : séparation avant la ligne indiquée (index dans `rows`), avec son titre */
+  breaks: { at: number; title: string }[];
   takeaway: string;
   highlights: GridCell[][];
   /** Valeurs calculées, et celles qui manquent */
@@ -93,7 +96,10 @@ export function fillText(ev: Evaluator, s: string, keep = false): { text: string
       }
     }
     const p = piece(ev, body);
-    if (keep && (p.error || p.result === null)) return whole;
+    if (keep && (p.error || p.result === null)) {
+      if (!p.error) missing.push(...(p.missing.length ? p.missing : [body]));
+      return whole;
+    }
     if (p.error) errors.push(p.error);
     missing.push(...p.missing);
     if (p.result !== null) values++;
@@ -201,7 +207,7 @@ function loopRows(ev: Evaluator, parts: string[], grid: Grid, pattern: string): 
 }
 
 export function readGrid(ev: Evaluator, data: string, pattern: string): Grid {
-  const grid: Grid = { rows: [], strong: [], takeaway: '', highlights: [], values: 0, missing: [], errors: [] };
+  const grid: Grid = { rows: [], strong: [], breaks: [], takeaway: '', highlights: [], values: 0, missing: [], errors: [] };
   for (const raw of data.split('\n')) {
     const line = raw.trim();
     if (!line) continue;
@@ -211,6 +217,14 @@ export function readGrid(ev: Evaluator, data: string, pattern: string): Grid {
       // Phrase dont une valeur manque : retirée plutôt que d'afficher « n.d. »
       if (!t.missing.length) grid.takeaway = [grid.takeaway, t.text].filter(Boolean).join(' ');
       else grid.missing.push(...t.missing);
+      continue;
+    }
+    if (line.startsWith('---')) {
+      const at = grid.rows.length;
+      const title = fillText(ev, line.replace(/^-+/, '')).text;
+      // Groupe resté vide (lignes facultatives omises) : remplacé par le suivant
+      if (grid.breaks[grid.breaks.length - 1]?.at === at) grid.breaks.pop();
+      grid.breaks.push({ at, title });
       continue;
     }
     if (line.startsWith('~')) {
@@ -232,7 +246,7 @@ export function readGrid(ev: Evaluator, data: string, pattern: string): Grid {
     }
     if (star) grid.highlights.push(got.flat());
     // Graphique : une ligne par exercice quand les cellules en couvrent plusieurs
-    else if (pattern === 'chart' && got.some((g) => g.length > 1)) {
+    else if ((pattern === 'chart' || (pattern === 'gap' && grid.breaks.length)) && got.some((g) => g.length > 1)) {
       const n = Math.max(...got.map((g) => g.length));
       for (let k = 0; k < n; k++) grid.rows.push(got.map((g) => g[k] ?? g[0] ?? { text: '' }));
     } else {
@@ -249,7 +263,7 @@ export function readGrid(ev: Evaluator, data: string, pattern: string): Grid {
 export const gridText = (g: Grid) => [...g.rows.map((r) => r.map((c) => c.text).join(' | ')), ...g.highlights.map((r) => `À retenir : ${r.map((c) => c.text).join(', ')}`), g.takeaway && `Conclusion : ${g.takeaway}`].filter(Boolean).join('\n');
 
 /** Modèles dont le contenu peut être posé entièrement par le code. */
-export const DATA_PATTERNS = ['table', 'comparison', 'chart', 'kpis', 'cards', 'rows', 'bullets', 'swot', 'pyramid', 'funnel'] as const;
+export const DATA_PATTERNS = ['table', 'comparison', 'chart', 'kpis', 'cards', 'rows', 'bullets', 'swot', 'pyramid', 'funnel', 'gap', 'tiles', 'balance'] as const;
 
 const KINDS: [RegExp, 'line' | 'column' | 'bar'][] = [
   [/courbe|ligne/i, 'line'],
@@ -267,8 +281,12 @@ export function specFromGrid(pattern: string, g: Grid, source = ''): AnySpec | u
     case 'table': {
       if (g.rows.length < 2) return undefined;
       const width = Math.max(...g.rows.map((r) => r.length));
-      const pad = (r: GridCell[]) => [...r.map(t), ...Array.from({ length: width - r.length }, () => '')];
-      return { pattern, spec: { headers: pad(g.rows[0]), rows: g.rows.slice(1).map(pad), highlight: 0, takeaway, ...(g.strong.length ? { strong: g.strong.map((i) => i - 1) } : {}) } } as AnySpec;
+      // Colonne titrée sans aucune valeur connue (secteur non comparé) : retirée plutôt que laissée vide
+      const kept = Array.from({ length: width }, (_, j) => j).filter((j) => j === 0 || !t(g.rows[0][j]) || g.rows.slice(1).some((r) => r[j] && !r[j].missing && r[j].text.trim()));
+      if (kept.length < 2) return undefined;
+      const breaks = g.breaks.filter((b) => b.at > 0 && b.at < g.rows.length && (b.at > 1 || b.title)).map((b) => ({ at: b.at - 1, title: b.title }));
+      const pad = (r: GridCell[]) => kept.map((j) => t(r[j]));
+      return { pattern, spec: { headers: pad(g.rows[0]), rows: g.rows.slice(1).map(pad), highlight: 0, takeaway, ...(g.strong.length ? { strong: g.strong.map((i) => i - 1) } : {}), ...(breaks.length ? { breaks } : {}), band: true } } as AnySpec;
     }
     case 'comparison':
       if (g.rows.length < 2) return undefined;
@@ -291,6 +309,34 @@ export function specFromGrid(pattern: string, g: Grid, source = ''): AnySpec | u
           takeaway,
         },
       };
+    }
+    case 'gap': {
+      const at = g.breaks[0]?.at ?? g.rows.length;
+      const [head, ...rows] = g.rows.slice(0, at);
+      if (!head || !rows.length || rows[0][1]?.n === undefined) return undefined;
+      const past = g.rows.slice(at).filter((r) => r[1]?.n !== undefined);
+      return {
+        pattern,
+        spec: {
+          periods: [t(head[1]), t(head[2])],
+          rows: rows.map((r) => ({ label: t(r[0]), current: t(r[1]), previous: t(r[2]), gap: t(r[3]), change: t(r[4]) })),
+          history: past.map((r) => ({ label: t(r[0]), value: r[1].n! })),
+          unit: past[0]?.[1].unit ?? '',
+          reminders: g.highlights.slice(0, 2).map((r) => ({ value: t(r[0]), label: r.slice(1).map(t).join(' ') })),
+          takeaway,
+        },
+      };
+    }
+    case 'tiles':
+      return { pattern, spec: { tiles: g.rows.map((r) => ({ value: t(r[0]), label: t(r[1]), detail: t(r[2]), ring: r[3]?.n === undefined || r[3].n < 0 ? -1 : Math.min(100, r[3].n) })), lead: g.strong.length ? g.strong[0] + 1 : 0, takeaway } };
+    case 'balance': {
+      const at = g.breaks[0]?.at ?? 0;
+      const head = g.rows[0];
+      if (at < 2 || at >= g.rows.length || head.length < 2) return undefined;
+      const posts = (rows: GridCell[][], j: number) => rows.filter((r) => (r[j]?.n ?? 0) > 0).map((r) => ({ label: t(r[0]), value: r[j].n! }));
+      const years = head.slice(1, 3).map((h, j) => ({ label: t(h), assets: posts(g.rows.slice(1, at), j + 1), liabilities: posts(g.rows.slice(at), j + 1) })).filter((y) => y.assets.length && y.liabilities.length);
+      if (!years.length) return undefined;
+      return { pattern, spec: { years, unit: g.rows[1][1]?.unit ?? '', reminders: g.highlights.slice(0, 3).map((r) => ({ value: t(r[0]), label: r.slice(1).map(t).join(' ') })), takeaway } };
     }
     case 'kpis':
       return { pattern, spec: { kpis: g.rows.map((r) => ({ value: t(r[0]), label: t(r[1]), detail: t(r[2]) })), takeaway } };

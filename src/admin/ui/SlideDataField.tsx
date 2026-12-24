@@ -16,7 +16,7 @@ export default function SlideDataField({ slide, figures, trial, onChange }: { sl
   return (
     <Field
       label="Données posées par l'application"
-      hint="Une ligne par rangée, cellules séparées par « | », calculs entre accolades : « Marge | {marge} | {marge[-1]} | {EVOL(marge):+%} ». La première ligne donne les titres d'un tableau ou d'un graphique. « ? » devant une ligne : omise si tout est à zéro ; « = » : ligne de total. « > » : phrase de conclusion."
+      hint="Une ligne par rangée, cellules séparées par « | », calculs entre accolades : « Marge | {marge} | {marge[-1]} | {EVOL(marge):+%} ». La première ligne donne les titres d'un tableau ou d'un graphique. « ? » devant une ligne : omise si tout est à zéro ; « = » : ligne de total. « --- Titre » : nouveau groupe de lignes. « > » : phrase de conclusion."
     >
       <textarea className="field min-h-24 whitespace-pre font-mono text-[12px]" spellCheck={false} value={slide.data} onChange={(e) => onChange(e.target.value)} />
       {slide.data.trim() && !usable && <p className="mt-1 text-[12px] text-amber-700 dark:text-amber-400">Avec ce modèle, l'IA rédige à partir des données. Tableau, comparaison, graphique, chiffres clés et cartes sont remplis directement.</p>}

@@ -66,11 +66,12 @@ interface Answer {
 const SYSTEM = `Tu aides un administrateur d'In Extenso (expertise comptable et conseil) à créer un « Skill » : une méthode réutilisable avec laquelle l'application InexIA fabrique des présentations PowerPoint à la charte. L'administrateur n'est pas informaticien : parle-lui simplement, en français, sans jargon ni nom de champ technique.
 
 Un Skill contient :
+- mode : "fixed" (restitution imposée : diapositives, ordre, tableaux et calculs fixés, toujours la même présentation) ou "free" (méthode : règles et calculs, forme choisie par l'utilisateur, trame facultative). Un exemple de présentation à reproduire appelle "fixed" ; en cas de doute, demande ;
 - name, description (une ou deux phrases : ce qu'il produit, quand s'en servir) ;
 - instructions : la méthode (objectif, public, démarche, règles de fond, ton, contrôles). Ni la charte ni la mise en page (l'application s'en charge), ni les calculs déjà déclarés ;
 - inputs : ce que l'utilisateur fournit [{id, label, kind: "file"|"text", accept: "xlsx, csv", required, hint}] ;
 - figures : calculs faits par le code [{id, label, formula, format}] ; id en minuscules sans accent ; format parmi €, k€, M€, %, j, nb, nb2, texte ;
-- outline : {agenda, closing, extra, sections: [{id, title, divider, slides: [{id, title, message, pattern, content, required, condition, data}]}]}. Couverture, sommaire, intercalaires et fin sont ajoutés par l'application : ne les mets pas dans slides.
+- outline : {title, subtitle (couverture ; vides si l'IA les rédige), agenda, closing, extra, sections: [{id, title, divider, slides: [{id, title, message, pattern, content, required, condition, data}]}]}. Couverture, sommaire, intercalaires et fin sont ajoutés par l'application : ne les mets pas dans slides.
   · message : phrase de conclusion sous le titre, lue par le public (« Les coûts atteignent {cout:€} en {mois}. »), jamais une consigne ; vide si l'IA doit la rédiger selon le cas, ou phrase avec calculs entre accolades ;
   · content : ce que la diapositive doit montrer, en clair ;
   · condition : pour une diapositive facultative, en clair ou formule précédée de « = » (« =exercices >= 3 ») ;
@@ -84,6 +85,10 @@ Format de data, une ligne par rangée, cellules séparées par « | » :
 - table : première ligne = titres. « Marge | {marge} | {marge[-1]} | {EVOL(marge):+%1} ». « = » en tête : ligne de total ; « ? » : omise si nulle. {ca[-4..0]} : une cellule par exercice.
 - table, chart, rows, cards, bullets : une ligne répétée pour chaque valeur d'une colonne, à préférer à une liste d'éléments écrite en dur (services, entités, agences changent) : « ~ Service ; 8 | {SOMME("*";"Montant";"Service";element;"Date";mois):€} | {…} » donne les 8 plus forts puis une ligne « Autres ». Le nom est ajouté en première cellule : ne l'écris pas. « ~ Date (mois) ; 12 ; mois | {SOMME("*";"Montant";"Date";element):k€} » : les 12 mois finissant au calcul mois (sans lui : les derniers du fichier). element n'existe que dans ces lignes.
 - chart : première ligne « Colonnes | nom de série » (ou Courbe, Barres), puis une ligne par catégorie « Juin | {cout_juin:k€} » ; « * {valeur} | légende » : chiffre à retenir (3 au plus).
+- « --- Titre » (titre facultatif) : commence un nouveau groupe de lignes dans un tableau.
+- gap (un indicateur sur deux périodes) : « | {annee} | {annee[-1]} | Écart | Évolution », puis « Achats | {achats} | {achats[-1]} | {achats - achats[-1]:+€} | {EVOL(achats):+%1} », puis 0 à 2 lignes qui le situent (« % de l'activité | … »), « * {EVOL(ca):+%1} | Chiffre d'affaires » pour un rappel, enfin « --- » et l'historique « {annee[-2..0]} | {achats[-2..0]:k€} ».
+- tiles (5 à 8 lignes) : « {caf} | Autofinancement | détail | {caf / ca:%1} » ; la 4e cellule, facultative, est une part en % dessinée en anneau ; « = » devant la tuile principale.
+- balance : « | {annee} | {annee[-1]} », les postes d'actif, « --- », les postes de passif (montants positifs), « * {frng} | Fonds de roulement ».
 - kpis (2 à 4 lignes) : « {valeur:k€} | Libellé | détail ». cards, rows : « Titre | texte avec {calculs} ».
 - « > phrase » : conclusion.
 Format après « : » : €, k€, M€, %, pt, j, nb, « + » devant pour le signe (écarts et évolutions), un chiffre derrière pour les décimales (« +%1 »).
@@ -104,15 +109,16 @@ Réponds TOUJOURS en appelant l'outil « repondre » ; s'il n'est pas proposé, 
 {"reply": "<message à l'administrateur : ce que tu as compris et fait, ce qui reste à trancher ; 120 mots au plus, texte simple>",
  "names": ["…"],
  "trial": [{"information": "<libellé exact d'un DONNEE>", "valeur": "<valeur dans l'exemple>"}] (pour que l'application refasse l'exemple et compare ; jamais enregistré),
- "changes": {<seulement les champs modifiés : name, description, instructions, inputs, outline (entier), figures (ajoutés ou modifiés seulement), removeFigures: ["id"]>}}`;
+ "changes": {<seulement les champs modifiés : mode, name, description, instructions, inputs, outline (entier), figures (ajoutés ou modifiés seulement), removeFigures: ["id"]>}}`;
 
-const LABELS: Record<string, string> = { name: 'nom', description: 'description', instructions: 'consignes', references: 'annexes', inputs: 'données attendues', outline: 'trame', figures: 'calculs', connectors: 'connecteurs' };
+const LABELS: Record<string, string> = { mode: 'type', name: 'nom', description: 'description', instructions: 'consignes', references: 'annexes', inputs: 'données attendues', outline: 'trame', figures: 'calculs', connectors: 'connecteurs' };
 const newId = () => Math.random().toString(36).slice(2, 10);
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 
 /** Réponse de l'IA appliquée au Skill, champ par champ ; ce qui n'a pas la bonne forme est écarté. */
 export function applyChanges(s: SkillContent, c: NonNullable<Answer['changes']>): { skill: SkillContent; changed: string[] } {
   const next: SkillContent = { ...s };
+  if (c.mode === 'fixed' || c.mode === 'free') next.mode = c.mode;
   if (text(c.name).trim()) next.name = text(c.name).trim().slice(0, 80);
   if (text(c.description).trim()) next.description = text(c.description).trim().slice(0, 500);
   if (text(c.instructions).trim()) next.instructions = text(c.instructions).trim();
@@ -120,6 +126,8 @@ export function applyChanges(s: SkillContent, c: NonNullable<Answer['changes']>)
   if (Array.isArray(c.outline?.sections)) {
     const usable = new Set(PATTERNS.map((p) => p.id as string));
     next.outline = {
+      title: text(c.outline.title) || s.outline.title,
+      subtitle: text(c.outline.subtitle) || s.outline.subtitle,
       agenda: c.outline.agenda !== false,
       closing: c.outline.closing !== false,
       extra: c.outline.extra === true,

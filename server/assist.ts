@@ -25,6 +25,7 @@ const TOOL = {
           type: 'object',
           description: 'Seulement les champs modifiés',
           properties: {
+            mode: { type: 'string', enum: ['fixed', 'free'] },
             name: { type: 'string' },
             description: { type: 'string' },
             instructions: { type: 'string' },
@@ -34,6 +35,8 @@ const TOOL = {
             outline: {
               type: 'object',
               properties: {
+                title: { type: 'string' },
+                subtitle: { type: 'string' },
                 agenda: { type: 'boolean' },
                 closing: { type: 'boolean' },
                 extra: { type: 'boolean' },

@@ -44,16 +44,39 @@ export function resolveOutline(s: SkillDef, ev = skillEvaluator(s)): { outline: 
     } else content = text(content);
     // Phrase imposée dont une valeur manque : l'IA rédige avec ce qui est connu
     const m = fillText(ev, x.message, true);
-    return [{ ...x, title, required, condition, content, message: /\{[^}]*\}/.test(m.text) && m.text !== x.message ? '' : m.text }];
+    return [{ ...x, title, required, condition, content, message: m.missing.length || (/\{[^}]*\}/.test(m.text) && m.text !== x.message) ? '' : m.text }];
   };
   const sections = s.outline.sections.map((p) => ({ ...p, title: text(p.title), slides: p.slides.flatMap(slides) })).filter((p) => p.slides.length);
-  return { outline: { ...s.outline, sections }, dropped };
+  // Valeur manquante : la couverture est laissée à l'IA
+  const cover = (t?: string) => (t && !fillText(ev, t, true).missing.length ? text(t) : '');
+  return { outline: { ...s.outline, title: cover(s.outline.title), subtitle: cover(s.outline.subtitle), sections }, dropped };
 }
 
 /** Contenu de la diapositive entièrement posé par le code, quand son modèle et ses données le permettent. */
 export function dataSpec(s: SkillDef | undefined, x: SkillSlide | undefined, pattern: string, content: string): AnySpec | undefined {
   if (!s || !x?.data || !content.startsWith(DATA_MARK)) return undefined;
   return specFromGrid(pattern, slideGrid(skillEvaluator(s), { ...x, pattern }));
+}
+
+/**
+ * Ce que le Skill attend encore des connecteurs, rappelé à l'IA après chaque balance lue : exercices,
+ * indicateurs sociaux, moyennes du secteur. Un modèle rapide s'arrête volontiers à la première balance.
+ */
+export function stillToRead(s: SkillDef | undefined): string {
+  if (!s) return '';
+  const ev = skillEvaluator(s);
+  const texts = [...s.figures.map((f) => f.formula), ...s.outline.sections.flatMap((p) => p.slides.map((x) => `${x.data}\n${x.condition}`))].join('\n');
+  const named = (fn: string) => [...new Set([...texts.matchAll(new RegExp(`${fn}\\(\\s*"([^"]+)"`, 'gi'))].map((m) => m[1]))];
+  const known = (fn: string, x: string) => ev.evaluate(`${fn}("${x}")`).value !== null || ev.evaluate(`${fn}("${x}")`, -1).value !== null;
+  const depth = 1 + Math.max(0, ...[...texts.matchAll(/\[\s*-(\d+)/g)].map((m) => Number(m[1])));
+  const out: string[] = [];
+  if (ev.exercises < depth) out.push(`les balances des exercices précédents (${ev.exercises} lu${ev.exercises > 1 ? 's' : ''}, le Skill en présente ${depth}), si elles existent`);
+  const social = named('INDICATEUR').filter((x) => !known('INDICATEUR', x));
+  if (social.length) out.push(`les indicateurs ${social.map((x) => `« ${x} »`).join(', ')}, mois par mois sur deux ans`);
+  const sector = named('SECTEUR');
+  if (sector.length && !sector.some((x) => known('SECTEUR', x))) out.push("les moyennes du secteur d'activité");
+  if (!out.length) return figuresText(s);
+  return `\n\nÀ lire encore avec ce connecteur, avant de répondre ou de déclencher le plan (paramètres dans les annexes du Skill) : ${out.join(' ; ')}. Un refus du connecteur ne bloque pas la suite. Les calculs du Skill sont faits par l'application sur ces lectures : ne les refais pas.`;
 }
 
 /** Tableau des calculs donné à l'IA pour ses commentaires. */

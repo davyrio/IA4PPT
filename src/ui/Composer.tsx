@@ -9,6 +9,7 @@ import AttachmentChip from './AttachmentChip';
 import { slideTitles } from '../edit/slides';
 import { SkillChip, SkillList } from './SkillPicker';
 import { useSkillSearch } from './useSkillSearch';
+import { fetchTrial, parseSlash } from '../skills/client';
 import type { SkillSummary } from '../skills/types';
 
 interface Pending {
@@ -48,14 +49,18 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
 
   // « / » en début de saisie : liste des Skills, filtrée au fil de la frappe
   const [slashClosed, setSlashClosed] = useState(false);
-  const slash = !slashClosed && /^\/[^\n]{0,60}$/.test(text) ? text.slice(1) : null;
+  const slash = !slashClosed && /^\/(?:[^\n]{0,60}|essai-[^\n]*)$/i.test(text) ? text.slice(1) : null;
   const slashSearch = useSkillSearch(slash);
   const [skillQuery, setSkillQuery] = useState('');
   const menuSearch = useSkillSearch(menu === 'skills' ? skillQuery : null);
   const [at, setAt] = useState(0);
   useEffect(() => setAt(0), [slash]);
+  /** « / » suivi d'un Skill introuvable : le message n'est pas envoyé */
+  const [slashError, setSlashError] = useState('');
+  const [resolving, setResolving] = useState(false);
   useEffect(() => {
     if (!text.startsWith('/')) setSlashClosed(false);
+    setSlashError('');
   }, [text]);
   const choose = (s: SkillSummary) => {
     pickSkill(s);
@@ -131,11 +136,29 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
 
   const reading = files.some((f) => !f.attachment && !f.error);
   const ready = files.filter((f) => f.attachment).map((f) => f.attachment!);
-  const canSend = !busy && !reading && !modelBlocker && (text.trim() || ready.length > 0 || (!!skill?.def && !conversation.messages.some((m) => m.role === 'user')));
+  const canSend = !busy && !reading && !resolving && !modelBlocker && (text.trim() || ready.length > 0 || (!!skill?.def && !conversation.messages.some((m) => m.role === 'user')));
 
-  const submit = () => {
+  const submit = async () => {
     if (!canSend) return;
-    const t = text;
+    let t = text;
+    // « /Skill demande » en un seul message : le Skill est activé, puis la demande est envoyée
+    const start = parseSlash(t, skills ?? []);
+    if (start) {
+      if ('unknown' in start) return setSlashError(`Aucun Skill ne correspond à « /${start.unknown} ». Choisissez-le dans la liste, ou retirez « / » pour envoyer ce texte tel quel.`);
+      let s: SkillSummary;
+      if ('code' in start) {
+        setResolving(true);
+        try {
+          s = await fetchTrial(start.code);
+        } catch (e) {
+          return setSlashError(`Le Skill « ${start.code} » n'a pas pu être activé : ${e instanceof Error ? e.message : String(e)} Votre message n'est pas envoyé.`);
+        } finally {
+          setResolving(false);
+        }
+      } else s = start.skill;
+      pickSkill(s);
+      t = start.rest;
+    }
     setText('');
     setFiles([]);
     send(t, ready);
@@ -155,7 +178,11 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
       }
       if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
         e.preventDefault();
-        if (n) choose(slashSearch.list[Math.min(at, n - 1)]);
+        // Une demande suit le code ou le nom du Skill : tout part en un seul message
+        const start = parseSlash(text, skills ?? []);
+        const whole = !!start && ('unknown' in start ? !n : !!start.rest);
+        if (whole && e.key === 'Enter') void submit();
+        else if (n) choose(slashSearch.list[Math.min(at, n - 1)]);
         return;
       }
     }
@@ -165,7 +192,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      submit();
+      void submit();
     }
   };
 
@@ -229,6 +256,11 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
               <AttachmentChip key={f.key} name={f.name} attachment={f.attachment} loading={!f.attachment && !f.error} error={f.error} onRemove={() => setFiles((cur) => cur.filter((x) => x.key !== f.key))} />
             ))}
           </div>
+        )}
+        {slashError && (
+          <p role="alert" className="px-3.5 pt-2 text-[12px] leading-snug text-red-700 dark:text-red-300">
+            {slashError}
+          </p>
         )}
         <textarea
           ref={ref}

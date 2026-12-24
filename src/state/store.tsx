@@ -420,7 +420,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void loadSkill(skillRef);
   }, [skillRef?.id, skillRef?.code, loadSkill]); // eslint-disable-line react-hooks/exhaustive-deps
   const skill = useMemo<Store['skill']>(() => (skillRef ? { ref: skillRef, def: skillDef?.id === skillRef.id ? skillDef.def : undefined, error: skillDef?.id === skillRef.id ? skillDef.error : undefined } : null), [skillRef, skillDef]);
-  const pickSkill = useCallback<Store['pickSkill']>((s) => setConversation((c) => ({ ...c, updatedAt: new Date().toISOString(), skill: s ? { id: s.id, name: s.name, ...(s.enabled ? {} : { code: s.code }) } : undefined })), []);
+  const pickSkill = useCallback<Store['pickSkill']>((s) => {
+    const skill = s ? { id: s.id, name: s.name, ...(s.enabled ? {} : { code: s.code }) } : undefined;
+    // Posé tout de suite : la demande peut partir dans la foulée (« /Skill demande »)
+    conversationRef.current = { ...conversationRef.current, skill };
+    setConversation((c) => ({ ...c, updatedAt: new Date().toISOString(), skill }));
+  }, []);
   // Données des calculs : classeurs et balances de cette conversation seulement
   useEffect(() => setDataScope(conversation.id, conversationAttachments(conversation.messages)), [conversation.id, conversation.messages]);
   /** Demande de l'utilisateur donnée au rédacteur, précédée de la méthode du Skill. */

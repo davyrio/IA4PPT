@@ -8,7 +8,9 @@ export function useSkillSearch(query: string | null) {
   const { skills, refreshSkills } = useStore();
   const [trial, setTrial] = useState<{ code: string; skill?: SkillSummary; error?: string } | null>(null);
   const open = query !== null;
-  const code = query && TRIAL.test(query.trim()) ? query.trim().toLowerCase() : undefined;
+  // Le code peut être suivi de la demande : « /essai-ab12cd prépare le point d'août »
+  const first = query?.trim().split(/\s/)[0] ?? '';
+  const code = TRIAL.test(first) ? first.toLowerCase() : undefined;
   useEffect(() => {
     if (open) void refreshSkills();
   }, [open, refreshSkills]);

@@ -21,6 +21,24 @@ const plain = (s: string) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
 
+export type SlashStart = { code: string; rest: string } | { skill: SkillSummary; rest: string } | { unknown: string };
+
+/** Message commençant par « / » : code d'essai ou nom complet d'un Skill, suivi de la demande. */
+export function parseSlash(text: string, skills: SkillSummary[]): SlashStart | null {
+  const t = text.trim();
+  if (!/^\/\S/.test(t)) return null;
+  const [, first, after] = t.slice(1).match(/^(\S+)([\s\S]*)$/)!;
+  const code = first.replace(/[:,;.]+$/, '');
+  if (TRIAL.test(code)) return { code: code.toLowerCase(), rest: after.replace(/^[\s:,;.]+/, '').trimEnd() };
+  // Le nom le plus long d'abord : « Suivi des coûts » ne masque pas « Suivi des coûts mensuels »
+  const body = t.slice(1);
+  for (const s of [...skills].sort((a, b) => b.name.length - a.name.length)) {
+    const n = s.name.trim().length;
+    if (n && plain(body.slice(0, n)) === plain(s.name.trim()) && !/[\p{L}\p{N}]/u.test(body[n] ?? '')) return { skill: s, rest: body.slice(n).replace(/^[\s:,;.]+/, '') };
+  }
+  return { unknown: first };
+}
+
 /** Recherche sans accents, tous les mots présents ; le nom passe avant la description. */
 export function searchSkills(skills: SkillSummary[], q: string): SkillSummary[] {
   const words = plain(q).split(/[\s-]+/).filter(Boolean);

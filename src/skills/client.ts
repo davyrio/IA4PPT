@@ -1,4 +1,5 @@
 import { sessionId } from '../connectors/client';
+import { currentApp } from '../apps/current';
 import type { SkillDef, SkillInput, SkillSummary } from './types';
 
 /** Skills proposés par le serveur, côté volet. */
@@ -13,7 +14,7 @@ export class SkillAccessError extends Error {
 }
 
 async function api<T>(path: string): Promise<T> {
-  const res = await fetch(`${import.meta.env.BASE_URL}api/skills${path}`, { cache: 'no-store', headers: { 'X-Inexia-Session': sessionId() } });
+  const res = await fetch(`${import.meta.env.BASE_URL}api/skills${path}`, { cache: 'no-store', headers: { 'X-Inexia-Session': sessionId(), 'X-Inexia-App': currentApp } });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new SkillAccessError((body as { error?: string }).error || `Erreur ${res.status}`, res.status === 403 || res.status === 404);
   return body as T;

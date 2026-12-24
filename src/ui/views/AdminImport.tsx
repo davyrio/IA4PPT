@@ -123,7 +123,7 @@ export function ImportVisuals({ lib, onLibrary, fail }: { lib: Lib; onLibrary: (
           </button>
         </header>
         {error && (
-          <p className="mx-5 mt-4 flex items-start gap-2 rounded-lg bg-brand-50 px-3 py-2 text-[13px] text-brand-700 dark:bg-brand-700/10 dark:text-brand-100">
+          <p className="mx-5 mt-4 flex items-start gap-2 rounded-lg bg-danger-50 px-3 py-2 text-[13px] text-danger-700 dark:bg-danger-700/10 dark:text-danger-100">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {error}
           </p>
         )}
@@ -404,7 +404,7 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
         })}
       </div>
 
-      {analysis.error && <p className="text-[11px] text-brand-700">Analyse impossible : {analysis.error}</p>}
+      {analysis.error && <p className="text-[11px] text-danger-700">Analyse impossible : {analysis.error}</p>}
       {analysis.diagnostic && (
         <div className={`rounded-md border px-2.5 py-1.5 text-[11px] ${analysis.unsuitable ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-ink-200 bg-ink-50 text-ink-700 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-200'}`}>
           <span className="font-semibold">Diagnostic de l'IA{analysis.model ? ` (${analysis.model})` : ''} : </span>
@@ -553,7 +553,7 @@ function SlideEditor({ imp, deck, slide, lib, preview, onBack, onLibrary, fail }
       )}
 
       <div className="flex items-center gap-2">
-        {state.error && <span className="text-[11px] text-brand-700">{state.error}</span>}
+        {state.error && <span className="text-[11px] text-danger-700">{state.error}</span>}
         <button className="btn-primary ml-auto px-3 py-1 text-xs" onClick={build} disabled={!info || state.busy || checks.length > 0 || !label.trim()} title={!label.trim() ? 'Donnez un nom au visuel' : undefined}>
           {state.busy && !built ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wand2 className="h-3 w-3" />} Construire le visuel
         </button>

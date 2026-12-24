@@ -6,7 +6,9 @@ import type { SkillContent } from './types';
  */
 export const PACKAGE_FORMAT = 'inexia-skill';
 /** À augmenter quand un fichier ne peut plus être compris par une version antérieure de l'application. */
-export const PACKAGE_VERSION = 1;
+export const PACKAGE_VERSION = 2;
+/** Un Skill PowerPoint reste lisible par une version qui ne connaît que PowerPoint. */
+export const packageVersionOf = (s: Pick<SkillContent, 'app'>) => (s.app === 'powerpoint' ? 1 : PACKAGE_VERSION);
 
 /** Élément dont le Skill dépend, à retrouver dans l'environnement d'arrivée. */
 export interface PackageRef {

@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
+import type { AppId } from '../src/apps/app.ts';
+import { DEFAULT_RULES } from '../src/outlook/types.ts';
+import type { OutlookRules } from '../src/outlook/types.ts';
 
 /**
  * Fichiers administrables du serveur (YAML), dans le dossier de données :
@@ -42,6 +45,8 @@ export interface Secrets {
   admin?: { user?: string; password?: string; passwordHash?: string; changedAt?: string };
   /** Clé de chiffrement du coffre des jetons des utilisateurs (base64, créée au premier usage) */
   vaultKey?: string;
+  /** Application Entra ID : connexion des utilisateurs et accès à Microsoft Graph en leur nom */
+  microsoft?: { tenantId?: string; clientId?: string; clientSecret?: string };
   /** Connecteurs : client OAuth inscrit, ou en-tête partagé (clé d'API du service) */
   connectors?: Record<string, ConnectorSecret>;
 }
@@ -57,9 +62,9 @@ export interface ConnectorSecret {
 }
 
 export const readSecrets = () => readYaml<Secrets>('secrets.yaml', {});
-export const writeSecrets = (s: Secrets) => writeYaml('secrets.yaml', s, 'Secrets du serveur InexIA PowerPoint : ne pas partager, ne pas versionner.');
+export const writeSecrets = (s: Secrets) => writeYaml('secrets.yaml', s, 'Secrets du serveur InexIA : ne pas partager, ne pas versionner.');
 
-/** Modèles autorisés pour PowerPoint (config/models.yaml). */
+/** Modèles autorisés, communs aux applications (config/models.yaml). */
 export interface ModelsConfig {
   version: number;
   updatedAt?: string;
@@ -68,12 +73,14 @@ export interface ModelsConfig {
   default?: string;
   /** Modèle qui relit l'image des diapositives ; absent : celui de l'utilisateur */
   review?: string;
+  /** Modèle par défaut par application ; absent : `default` */
+  defaults?: Partial<Record<AppId, string>>;
   allowed: { id: string; label?: string }[];
 }
 
 export const readModels = () => readYaml<ModelsConfig>('config/models.yaml', { version: 0, allowed: [] });
 export const writeModels = (m: ModelsConfig) =>
-  writeYaml('config/models.yaml', m, "Modèles autorisés pour InexIA PowerPoint. Côté utilisateur : modèles de sa clé LiteLLM ∩ cette liste.\nListe vide : aucun filtre.");
+  writeYaml('config/models.yaml', m, "Modèles autorisés pour InexIA. Côté utilisateur : modèles de sa clé LiteLLM ∩ cette liste.\nListe vide : aucun filtre.");
 
 /** Connecteurs déclarés par l'admin (config/connectors.yaml), sans secret. */
 export interface ConnectorAuth {
@@ -99,6 +106,8 @@ export interface ConnectorDef {
   /** Description donnée à l'IA : quand utiliser ce connecteur */
   description: string;
   enabled: boolean;
+  /** Applications où il est proposé ; absent : toutes */
+  apps?: AppId[];
   auth: ConnectorAuth;
   /** Outils autorisés ; absent : tous ceux en lecture seule */
   allowedTools?: string[];
@@ -117,4 +126,20 @@ export interface ConnectorsConfig {
 
 export const readConnectors = () => readYaml<ConnectorsConfig>('config/connectors.yaml', { version: 0, connectors: [] });
 export const writeConnectors = (c: ConnectorsConfig) =>
-  writeYaml('config/connectors.yaml', c, "Connecteurs MCP d'InexIA PowerPoint (sans secret : clients OAuth et clés dans secrets.yaml).");
+  writeYaml('config/connectors.yaml', c, "Connecteurs MCP d'InexIA (sans secret : clients OAuth et clés dans secrets.yaml).");
+
+/** Règles d'Outlook (config/outlook.yaml) : valeurs prudentes tant que rien n'est enregistré. */
+export function readRules(): OutlookRules {
+  return cleanRules(readYaml<Partial<OutlookRules>>('config/outlook.yaml', {}));
+}
+export const writeRules = (r: OutlookRules) => writeYaml('config/outlook.yaml', r, "Règles d'InexIA dans Outlook.");
+
+export function cleanRules(v: Partial<OutlookRules>): OutlookRules {
+  const n = Math.round(Number(v.maxBatch));
+  return {
+    allowDelete: v.allowDelete === true,
+    maxBatch: n >= 1 ? Math.min(200, n) : DEFAULT_RULES.maxBatch,
+    charter: typeof v.charter === 'string' ? v.charter.trim().slice(0, 8000) : '',
+    internalDomains: [...new Set((Array.isArray(v.internalDomains) ? v.internalDomains : []).map((d) => String(d).trim().toLowerCase().replace(/^@/, '')).filter((d) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d)))].slice(0, 50),
+  };
+}

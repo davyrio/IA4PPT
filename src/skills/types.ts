@@ -1,7 +1,9 @@
+import type { AppId } from '../apps/app.ts';
+
 /**
- * Skill : méthode réutilisable pour créer une présentation. Des consignes, des fichiers attendus,
- * une trame et des calculs déclaratifs ; jamais de code exécutable.
- * Types partagés par le volet, l'administration et le serveur (aucune dépendance).
+ * Skill : méthode réutilisable d'une application. Des consignes, des fichiers attendus et des calculs
+ * déclaratifs, avec une trame (PowerPoint) ou un contexte et un résultat (Outlook) ; jamais de code exécutable.
+ * Types partagés par le volet, l'administration et le serveur.
  */
 
 /** Texte de référence joint au Skill (règles de calcul, catalogue, vocabulaire…). */
@@ -81,7 +83,15 @@ export interface SkillFigure {
   format: string;
 }
 
+/** Outlook : ce que l'utilisateur doit avoir ouvert, et ce que le Skill produit. */
+export type SkillContext = 'any' | 'mail' | 'draft' | 'event';
+export type SkillOutput = 'answer' | 'draft' | 'invitation';
+
 export interface SkillContent {
+  /** Application du Skill, choisie à la création */
+  app: AppId;
+  context: SkillContext;
+  output: SkillOutput;
   mode: SkillMode;
   name: string;
   description: string;
@@ -124,6 +134,7 @@ export interface SkillDef extends SkillContent {
 /** Entrée de la liste (sans les textes). */
 export interface SkillSummary {
   id: string;
+  app: AppId;
   name: string;
   description: string;
   enabled: boolean;
@@ -134,11 +145,15 @@ export interface SkillSummary {
   connectors: string[];
   slides: number;
   mode: SkillMode;
+  output: SkillOutput;
   figures: number;
   code?: string;
 }
 
-export const emptySkill = (): SkillContent => ({
+export const emptySkill = (app: AppId = 'powerpoint'): SkillContent => ({
+  app,
+  context: 'any',
+  output: 'answer',
   mode: 'free',
   name: '',
   description: '',

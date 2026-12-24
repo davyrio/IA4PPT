@@ -23,7 +23,7 @@ export default function CheckCard({ message }: { message: Message }) {
     );
   if (message.status === 'error' || !r)
     return (
-      <div className="flex items-start gap-2 rounded-xl border border-brand-100 bg-brand-50 px-3 py-2 text-xs text-brand-700 dark:border-brand-700/40 dark:bg-brand-700/10 dark:text-brand-100">
+      <div className="flex items-start gap-2 rounded-xl border border-danger-100 bg-danger-50 px-3 py-2 text-xs text-danger-700 dark:border-danger-700/40 dark:bg-danger-700/10 dark:text-danger-100">
         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> <span className="min-w-0 flex-1">Vérification impossible : {message.error ?? 'erreur inconnue'}</span>
         <button className="icon-btn h-6 w-6" title="Fermer" onClick={() => removeCheck(message.id)}>
           <X className="h-3 w-3" />

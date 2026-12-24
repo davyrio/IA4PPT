@@ -131,7 +131,7 @@ function Attention({ profile }: { profile: TemplateProfile }) {
   ) : r.status === 'done' ? (
     <span>Relu par l'IA ({r.model}) · {r.corrections.length ? `${r.corrections.length} correction${r.corrections.length > 1 ? 's' : ''} de rôle` : 'aucune correction de rôle'}</span>
   ) : r.status === 'error' ? (
-    <span className="text-brand-600">Relecture IA impossible : {r.error}</span>
+    <span className="text-danger-600">Relecture IA impossible : {r.error}</span>
   ) : (
     <span>{configured ? "Pas encore relu par l'IA" : 'Relecture IA : configurez le modèle dans les Réglages'}</span>
   );

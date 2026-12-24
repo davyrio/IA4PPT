@@ -27,10 +27,11 @@ export default function DashboardPage({ overview: o }: { overview: Overview | nu
   const todo: { text: string; to: string; action: string }[] = [];
   if (o.security.provisional) todo.push({ text: "Le mot de passe d'administration est encore le mot de passe provisoire.", to: 'securite', action: 'Le changer' });
   if (!o.litellm.keySet) todo.push({ text: "La clé LiteLLM de l'application n'est pas renseignée : la liste des modèles et l'analyse des imports sont indisponibles.", to: 'modeles', action: 'La renseigner' });
+  if (!o.microsoft) todo.push({ text: "La connexion Microsoft n'est pas configurée : le volet Outlook ne peut pas lire les mails.", to: 'microsoft', action: 'Configurer' });
   if (!o.models.allowed) todo.push({ text: 'Aucun modèle autorisé : les utilisateurs voient tous les modèles de leur clé.', to: 'modeles', action: 'Choisir' });
 
   return (
-    <Page title="Tableau de bord" description="État de l'application InexIA pour PowerPoint : ce que voient les utilisateurs et ce qui reste à régler.">
+    <Page title="Tableau de bord" description="État d'InexIA pour PowerPoint et Outlook : ce que voient les utilisateurs et ce qui reste à régler.">
       {todo.length > 0 && (
         <div className="space-y-2">
           {todo.map((t) => (

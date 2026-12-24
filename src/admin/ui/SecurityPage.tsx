@@ -55,7 +55,7 @@ export default function SecurityPage({ onChanged }: { onChanged: () => void }) {
             <Field label="Mot de passe actuel">
               <input className="field" type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" />
             </Field>
-            <Field label="Nouveau mot de passe" hint={strength && <span className={next.length < 10 ? 'text-brand-600' : next.length >= 16 ? 'text-emerald-700' : ''}>{strength}</span>}>
+            <Field label="Nouveau mot de passe" hint={strength && <span className={next.length < 10 ? 'text-danger-600' : next.length >= 16 ? 'text-emerald-700' : ''}>{strength}</span>}>
               <input className="field" type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" />
             </Field>
             <Field label="Confirmation">

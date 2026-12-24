@@ -1,4 +1,5 @@
 import { getDocSetting, setDocSetting } from '../office/documentSettings';
+import { currentApp } from '../apps/current';
 import type { Conversation } from './conversation';
 
 /**
@@ -7,8 +8,9 @@ import type { Conversation } from './conversation';
  * mais ceux-ci ne sont conservés que si le fichier est enregistré ensuite : l'historique local
  * permet de la retrouver par l'identifiant du document ou son chemin.
  */
-const INDEX = 'inexia.history';
-const ITEM = 'inexia.conv.';
+const PREFIX = currentApp === 'powerpoint' ? 'inexia' : `inexia.${currentApp}`;
+const INDEX = `${PREFIX}.history`;
+const ITEM = `${PREFIX}.conv.`;
 const DOC_ID = 'inexia.docId';
 const KEEP = 30;
 

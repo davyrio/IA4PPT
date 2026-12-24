@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useStore } from '../state/store';
+import { useCore } from '../state/core';
 import { fetchTrial, searchSkills, TRIAL } from '../skills/client';
 import type { SkillSummary } from '../skills/types';
 
 /** Skills correspondant à la recherche ; un code d'essai (« essai-… ») donne accès au brouillon. */
 export function useSkillSearch(query: string | null) {
-  const { skills, refreshSkills } = useStore();
+  const { skills, refreshSkills } = useCore();
   const [trial, setTrial] = useState<{ code: string; skill?: SkillSummary; error?: string } | null>(null);
   const open = query !== null;
   // Le code peut être suivi de la demande : « /essai-ab12cd prépare le point d'août »

@@ -194,7 +194,7 @@ function BuildSummaryView({ messageId, summary: b, current }: { messageId: strin
         </div>
       )}
       {b.failed.map((f, i) => (
-        <p key={i} className="text-brand-700 dark:text-brand-100">
+        <p key={i} className="text-danger-700 dark:text-danger-100">
           {f.slideId ? <SlideLink title={f.title} onClick={() => go(f.slideId)} gone={missing === f.slideId} /> : f.title} : {f.error}
         </p>
       ))}
@@ -309,7 +309,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
   if (message.status === 'streaming') return <PendingPlan progress={planProgress?.id === message.id ? planProgress.p : undefined} />;
   if (!message.plan) {
     return (
-      <div className="rounded-xl border border-brand-100 bg-brand-50 px-3 py-2 text-xs text-brand-700 dark:border-brand-700/40 dark:bg-brand-700/10 dark:text-brand-100">
+      <div className="rounded-xl border border-danger-100 bg-danger-50 px-3 py-2 text-xs text-danger-700 dark:border-danger-700/40 dark:bg-danger-700/10 dark:text-danger-100">
         <p className="flex items-start gap-2">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="flex-1">{message.status === 'stopped' ? 'Préparation du plan interrompue.' : `Le plan n'a pas pu être préparé : ${message.error ?? 'erreur inconnue'}`}</span>
@@ -417,7 +417,7 @@ export default function PlanCard({ message, isLast }: { message: Message; isLast
                   <PenLine className="h-3 w-3 shrink-0" /> À compléter {todoCount}
                 </span>
               )}
-              {built.failed.length > 0 && <span className="text-brand-700 dark:text-brand-100">{built.failed.length} en échec</span>}
+              {built.failed.length > 0 && <span className="text-danger-700 dark:text-danger-100">{built.failed.length} en échec</span>}
             </>
           ) : (
             <>{total} diapositives</>

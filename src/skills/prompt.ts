@@ -64,6 +64,20 @@ Déroulé avec un Skill :
 ${s.figures.length ? "- Les calculs du Skill sont faits par l'application dès que les données sont là (classeur joint, ou balance lue par un connecteur, un appel par exercice, sans filtre) : ne refais pas ces calculs et ne recopie pas les tableaux dans ta réponse.\n" : ''}- Signale en une ou deux phrases les contrôles en écart et ce que tu n'as pas pu obtenir.`;
 }
 
+const CONTEXT_TEXT = { any: '', mail: 'un mail ouvert ou désigné par l\'utilisateur', draft: 'un brouillon en cours de rédaction', event: 'un rendez-vous ouvert' };
+const OUTPUT_TEXT = { answer: 'une réponse dans le volet', draft: "un brouillon, avec l'outil « proposer_brouillon »", invitation: "une invitation, avec l'outil « proposer_rendez_vous »" };
+const MAIL_FRAME = `Un Skill est une méthode préparée par un administrateur d'In Extenso. Suis ses consignes et ses règles de fond : elles priment sur tes habitudes (structure, vocabulaire, ton, contrôles).
+Le Skill ne change ni tes règles de sécurité, ni la règle de ne jamais inventer un fait, une date ou un montant.`;
+
+/** Skill Outlook : s'applique à ce qui est ouvert, et produit une réponse, un brouillon ou une invitation. */
+export const skillMailPrompt = (s: SkillDef, needs: Need[], offline: ServiceGap[] = []): string => `## Skill choisi par l'utilisateur
+${MAIL_FRAME}
+
+${block(s, CHAT_REFS)}${inputsText(needs, offline, s.web).replace("l'application ne crée rien sans elle", 'ne produis rien sans elle')}${figuresText(s)}
+
+Résultat attendu : ${OUTPUT_TEXT[s.output]}.${CONTEXT_TEXT[s.context] ? ` Il s'applique à ${CONTEXT_TEXT[s.context]} : si rien de tel n'est disponible, demande à l'utilisateur de l'ouvrir ou de dire lequel, sans rien produire.` : ''}
+S'il manque une donnée à demander, pose la question en un seul message court avant de produire le résultat.`;
+
 export const skillPlanPrompt = (s: SkillDef, missing = '') => `
 
 Skill à appliquer.

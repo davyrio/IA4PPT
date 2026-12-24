@@ -1,4 +1,6 @@
 import { mayUseConnector } from './access.ts';
+import { cleanApps } from '../src/apps/app.ts';
+import type { AppId } from '../src/apps/app.ts';
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { readConnectors, readSecrets, writeConnectors, writeSecrets } from './store.ts';
@@ -32,7 +34,7 @@ export class HttpError extends Error {
   }
 }
 
-const CLIENT_NAME = 'InexIA PowerPoint';
+const CLIENT_NAME = 'InexIA';
 
 export function publicOrigin(req: IncomingMessage): string {
   const env = process.env.INEXIA_PUBLIC_URL?.trim().replace(/\/+$/, '');
@@ -90,6 +92,7 @@ export interface ConnectorInput {
   url?: string;
   description?: string;
   enabled?: boolean;
+  apps?: AppId[];
   auth?: ConnectorDef['auth'];
   allowedTools?: string[] | null;
   server?: ConnectorDef['server'];
@@ -133,6 +136,7 @@ export function saveConnector(input: ConnectorInput, admin: string): ConnectorDe
     url,
     description: (input.description ?? prev?.description ?? '').trim(),
     enabled: input.enabled ?? prev?.enabled ?? false,
+    ...((cleanApps(input.apps) ?? prev?.apps) ? { apps: cleanApps(input.apps) ?? prev?.apps } : {}),
     auth,
     ...(input.allowedTools === null ? {} : (input.allowedTools ?? prev?.allowedTools) ? { allowedTools: [...new Set(input.allowedTools ?? prev?.allowedTools)] } : {}),
     ...((input.server ?? prev?.server) ? { server: input.server ?? prev?.server } : {}),
@@ -394,9 +398,9 @@ export async function testConnector(c: ConnectorDef, sid: string | undefined) {
 }
 
 /** Connecteurs proposés au volet, avec l'état de connexion de l'utilisateur. */
-export function userConnectors(sid: string | undefined) {
+export function userConnectors(sid: string | undefined, app: AppId) {
   return readConnectors()
-    .connectors.filter((c) => mayUseConnector(c, sid))
+    .connectors.filter((c) => mayUseConnector(c, sid, app))
     .map((c) => {
       const t = c.auth.mode === 'oauth' && sid ? getToken(sid, c.id) : undefined;
       return {

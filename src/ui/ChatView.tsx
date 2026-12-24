@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Palette, Presentation, ScanEye, ListTree, FileText, Lightbulb } from 'lucide-react';
 import { useStore } from '../state/store';
 import MessageItem from './MessageItem';
-import Composer from './Composer';
+import SlideComposer from './SlideComposer';
 import SlideBar from './SlideBar';
 import AutoApplyDialog from './AutoApplyDialog';
 import { Logo } from './Header';
@@ -147,7 +147,7 @@ export default function ChatView() {
         </div>
       )}
       <SlideBar />
-      <Composer draft={draft} onDraftConsumed={clearDraft} />
+      <SlideComposer draft={draft} onDraftConsumed={clearDraft} />
       <AutoApplyDialog />
     </div>
   );

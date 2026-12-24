@@ -3,6 +3,7 @@ import { ToastCtx } from './hooks';
 import type { Toast, Tone } from './hooks';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 import { AdminError } from '../api';
+import { AppId, APPS } from '../../apps/app';
 
 /**
  * Composants de l'application d'administration : page, cartes, badges, interrupteurs,
@@ -32,7 +33,7 @@ export function AdminProvider({ onExpired, children }: { onExpired: () => void; 
       <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex w-80 flex-col gap-2" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className="pointer-events-auto flex animate-fadein items-start gap-2.5 rounded-xl border border-ink-200 bg-white px-3.5 py-3 text-[13px] shadow-lg dark:border-ink-700 dark:bg-ink-900">
-            {t.tone === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : t.tone === 'error' ? <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" /> : <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />}
+            {t.tone === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : t.tone === 'error' ? <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger-600" /> : <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />}
             <span className="flex-1 text-ink-800 dark:text-ink-100">{t.text}</span>
             <button className="text-ink-400 hover:text-ink-700" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))} aria-label="Fermer">
               <X className="h-3.5 w-3.5" />
@@ -84,7 +85,7 @@ const TONES = {
   neutral: 'bg-ink-100 text-ink-700 ring-ink-200 dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-700',
   success: 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:ring-emerald-800',
   warning: 'bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:ring-amber-800',
-  danger: 'bg-brand-50 text-brand-700 ring-brand-100 dark:bg-brand-700/20 dark:text-brand-100 dark:ring-brand-700/40',
+  danger: 'bg-danger-50 text-danger-700 ring-danger-100 dark:bg-danger-700/20 dark:text-danger-100 dark:ring-danger-700/40',
   info: 'bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-900/30 dark:text-sky-300 dark:ring-sky-800',
 } as const;
 export type BadgeTone = keyof typeof TONES;
@@ -96,6 +97,15 @@ export function Badge({ tone = 'neutral', dot, children, title }: { tone?: Badge
       {children}
     </span>
   );
+}
+
+/** Application concernée : rouge PowerPoint, bleu Outlook. */
+const APP_TONES: Record<AppId, string> = {
+  powerpoint: 'bg-[#FEF2F1] text-[#B42E26] ring-[#FDE3E1] dark:bg-[#B42E26]/20 dark:text-[#FDE3E1] dark:ring-[#B42E26]/40',
+  outlook: 'bg-[#EBF3FC] text-[#0F548C] ring-[#CFE4FA] dark:bg-[#0F548C]/30 dark:text-[#CFE4FA] dark:ring-[#0F548C]/60',
+};
+export function AppBadge({ app }: { app: AppId }) {
+  return <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11.5px] font-medium ring-1 ring-inset ${APP_TONES[app]}`}>{APPS[app].name}</span>;
 }
 
 export function Switch({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
@@ -143,7 +153,7 @@ export function Empty({ icon, title, children, action }: { icon?: ReactNode; tit
 
 export function Notice({ tone = 'info', title, children, action }: { tone?: 'info' | 'warning' | 'danger'; title?: ReactNode; children?: ReactNode; action?: ReactNode }) {
   const Icon = tone === 'info' ? Info : tone === 'warning' ? AlertTriangle : AlertCircle;
-  const cls = tone === 'info' ? 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-900/20 dark:text-sky-100' : tone === 'warning' ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-100' : 'border-brand-100 bg-brand-50 text-brand-700 dark:border-brand-700/40 dark:bg-brand-700/10 dark:text-brand-100';
+  const cls = tone === 'info' ? 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-900/20 dark:text-sky-100' : tone === 'warning' ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-100' : 'border-danger-100 bg-danger-50 text-danger-700 dark:border-danger-700/40 dark:bg-danger-700/10 dark:text-danger-100';
   return (
     <div className={`flex items-start gap-3 rounded-xl border px-4 py-3 text-[13px] ${cls}`}>
       <Icon className="mt-0.5 h-4 w-4 shrink-0" />

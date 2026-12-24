@@ -1,3 +1,5 @@
+import type { AppId } from '../apps/app';
+import type { OutlookRules } from '../outlook/types';
 import type { ImportMap, ImportPreview, SkillPackage } from '../skills/transfer';
 import { sessionId } from '../connectors/client';
 import type { SkillContent, SkillDef, SkillSummary } from '../skills/types';
@@ -57,13 +59,16 @@ export interface ModelsConfig {
   version: number;
   updatedAt?: string;
   updatedBy?: string;
+  /** Modèle par défaut de PowerPoint, et des applications sans choix propre */
   default?: string;
+  /** Modèle par défaut des autres applications */
+  defaults?: Partial<Record<AppId, string>>;
   /** Modèle qui relit l'image des diapositives */
   review?: string;
   allowed: { id: string; label?: string }[];
 }
 export const getModels = () => call<{ config: ModelsConfig; available: ProxyModel[]; error?: string }>('models');
-export const putModels = (v: { allowed: { id: string; label?: string }[]; default?: string; review?: string }) => call<{ config: ModelsConfig }>('models', { method: 'PUT', body: JSON.stringify(v) });
+export const putModels = (v: { allowed: { id: string; label?: string }[]; default?: string; defaults?: ModelsConfig['defaults']; review?: string }) => call<{ config: ModelsConfig }>('models', { method: 'PUT', body: JSON.stringify(v) });
 
 export interface AdminLibrary {
   version: number;
@@ -147,6 +152,8 @@ export interface Overview {
   imports: { count: number; last?: string };
   connectors: { id: string; name: string; enabled: boolean; mode: ConnectorMode; users: number }[];
   security: { user: string; provisional: boolean; changedAt?: string };
+  /** Connexion Microsoft configurée */
+  microsoft: boolean;
   server: { origin: string; dataDir: string };
 }
 export const getOverview = () => call<Overview>('overview');
@@ -175,6 +182,8 @@ export interface AdminConnector {
   url: string;
   description: string;
   enabled: boolean;
+  /** Applications où il est proposé ; absent : toutes */
+  apps?: AppId[];
   auth: ConnectorAuth;
   allowedTools?: string[];
   server?: { name?: string; version?: string; protocol?: string; instructions?: string };
@@ -205,6 +214,7 @@ export interface ConnectorInput {
   url?: string;
   description?: string;
   enabled?: boolean;
+  apps?: AppId[];
   auth?: ConnectorAuth;
   allowedTools?: string[] | null;
   server?: AdminConnector['server'];
@@ -231,6 +241,22 @@ export const connectorLogin = (id: string) => call<{ url: string }>(cpath(id, 'l
 export const connectorLogout = (id: string) => call<{ ok: true }>(cpath(id, 'logout'), { method: 'POST', headers: asMe() });
 export const testConnectorApi = (id: string) =>
   call<{ server: { name?: string; version?: string; protocol?: string; instructions?: string }; tools: McpToolInfo[] }>(cpath(id, 'test'), { method: 'POST', headers: asMe() });
+
+// ——— Outlook et compte Microsoft ———
+
+export const getOutlookRules = () => call<{ rules: OutlookRules }>('outlook').then((r) => r.rules);
+export const putOutlookRules = (rules: OutlookRules) => call<{ rules: OutlookRules }>('outlook', { method: 'PUT', body: JSON.stringify(rules) }).then((r) => r.rules);
+
+export interface MicrosoftInfo {
+  tenantId: string;
+  clientId: string;
+  secretSet: boolean;
+  redirectUri: string;
+  users: number;
+}
+export const getMicrosoft = () => call<MicrosoftInfo>('microsoft');
+export const putMicrosoft = (v: { tenantId: string; clientId: string; clientSecret?: string }) => call<MicrosoftInfo>('microsoft', { method: 'PUT', body: JSON.stringify(v) });
+export const testMicrosoft = () => call<{ ok: boolean; message: string }>('microsoft/test', { method: 'POST' });
 
 // ——— Skills ———
 

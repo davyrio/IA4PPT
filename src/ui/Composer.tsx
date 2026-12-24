@@ -1,16 +1,15 @@
 import ModelPicker from './ModelPicker';
 import UsageLine from './UsageLine';
-import { ClipboardEvent, DragEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
-import { ArrowUp, BookOpenCheck, Check, ChevronRight, Globe, Paperclip, Plug, Plus, Square, Zap, Wand2 } from 'lucide-react';
-import { useStore } from '../state/store';
+import { ClipboardEvent, DragEvent, KeyboardEvent, ReactNode, useEffect, useRef, useState } from 'react';
+import { ArrowUp, BookOpenCheck, Check, ChevronRight, Globe, Paperclip, Plug, Plus, Square } from 'lucide-react';
+import { useCore } from '../state/core';
 import { ACCEPT, Attachment, MAX_TOTAL_BYTES, readAttachment } from '../llm/attachments';
 import ConnectorsMenu from './ConnectorsMenu';
 import AttachmentChip from './AttachmentChip';
-import { slideTitles } from '../edit/slides';
 import { SkillChip, SkillList } from './SkillPicker';
 import { ServicesRestored } from './SkillServices';
 import { useSkillSearch } from './useSkillSearch';
-import { ATTACH_EVENT } from './NeedsCard';
+import { ATTACH_EVENT } from './events';
 import { fetchTrial, parseSlash } from '../skills/client';
 import type { SkillSummary } from '../skills/types';
 
@@ -21,8 +20,21 @@ interface Pending {
   error?: string;
 }
 
-export default function Composer({ draft, onDraftConsumed }: { draft?: string; onDraftConsumed?: () => void }) {
-  const { send, stop, busy, settings, live, updateSettings, template, modelBlocker, connectors, requestAutoApply, skill, skills, pickSkill, conversation } = useStore();
+export interface ComposerProps {
+  draft?: string;
+  onDraftConsumed?: () => void;
+  placeholder: string;
+  /** Diapositives à citer avec « @ » ; absent : pas de mention */
+  mentions?: () => Promise<{ index: number; title: string }[]>;
+  /** Options propres à l'application, dans le menu « + » */
+  menuItems?: (close: () => void) => ReactNode;
+  /** Pastilles des options actives, sous la saisie */
+  chips?: ReactNode;
+}
+
+/** Zone de saisie commune aux applications : fichiers, Skills, connecteurs, recherche web, modèle. */
+export default function Composer({ draft, onDraftConsumed, placeholder, mentions, menuItems, chips }: ComposerProps) {
+  const { send, stop, busy, settings, live, updateSettings, modelBlocker, connectors, skill, skills, pickSkill, conversation } = useCore();
   const [text, setText] = useState('');
   const [files, setFiles] = useState<Pending[]>([]);
   const [menu, setMenu] = useState<null | 'main' | 'connectors' | 'skills'>(null);
@@ -30,16 +42,15 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const inDocument = template.status === 'ready' && template.source === 'document';
   // Mention « @diapoN » : liste des diapositives quand le texte se termine par « @… » sans numéro
-  const mentionOpen = inDocument && /(^|\s)@(?:d(?:i(?:a(?:p(?:o(?:s(?:i(?:t(?:i(?:v(?:e)?)?)?)?)?)?)?)?)?)?|s(?:l(?:i(?:d(?:e)?)?)?)?)?$/i.test(text);
+  const mentionOpen = !!mentions && /(^|\s)@(?:d(?:i(?:a(?:p(?:o(?:s(?:i(?:t(?:i(?:v(?:e)?)?)?)?)?)?)?)?)?)?|s(?:l(?:i(?:d(?:e)?)?)?)?)?$/i.test(text);
   const [slides, setSlides] = useState<{ index: number; title: string }[] | null>(null);
   useEffect(() => {
-    if (!mentionOpen) return;
-    slideTitles()
+    if (!mentionOpen || !mentions) return;
+    mentions()
       .then(setSlides)
       .catch(() => setSlides([]));
-  }, [mentionOpen]);
+  }, [mentionOpen, mentions]);
   const mention = (n: number) => {
     const t = text.replace(/@\w*$/, `@diapo${n} `);
     setText(t);
@@ -217,7 +228,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
     }
   };
 
-  const toggle = (key: 'webSearch' | 'directBuild' | 'autoApply') => updateSettings({ ...settings, [key]: !settings[key] });
+  const toggleWeb = () => updateSettings({ ...settings, webSearch: !settings.webSearch });
   const activeConnectors = (connectors ?? []).filter((c) => c.connected && !live.connectorsOff.includes(c.id));
   // Recherche web imposée par le Skill : le réglage de l'utilisateur ne se change pas d'ici
   const webFixed = !!skill?.def && skill.def.web !== 'user';
@@ -281,7 +292,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
           onKeyDown={onKey}
           onPaste={onPaste}
           rows={1}
-          placeholder={dragging ? 'Déposez vos fichiers ici' : inDocument ? 'Décrivez la présentation à créer… (@ pour une diapositive, / pour un Skill)' : 'Décrivez la présentation à créer… (/ pour un Skill)'}
+          placeholder={dragging ? 'Déposez vos fichiers ici' : placeholder}
           className="block w-full resize-none bg-transparent px-3.5 pt-3 text-sm leading-relaxed text-ink-900 placeholder:text-ink-400 focus:outline-none dark:text-ink-100"
         />
         <div className="flex flex-wrap items-center gap-1 px-2 pb-2 pt-1">
@@ -308,19 +319,8 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
                       chevron
                       onClick={() => setMenu('skills')}
                     />
-                    <MenuItem icon={Globe} label="Recherche web" hint={webFixed ? `${live.webSearch ? 'Activée' : 'Désactivée'} par le Skill` : undefined} checked={live.webSearch} onClick={webFixed ? undefined : () => toggle('webSearch')} />
-                    <MenuItem icon={Zap} label="Créer directement" hint="Diapositives créées sans attendre la validation du plan" checked={settings.directBuild} onClick={() => toggle('directBuild')} />
-                    <MenuItem
-                      icon={Wand2}
-                      label="Appliquer automatiquement"
-                      hint="Plan et mises en forme, sans demander l'accord"
-                      checked={settings.autoApply}
-                      onClick={() => {
-                        setMenu(null);
-                        if (settings.autoApply) toggle('autoApply');
-                        else requestAutoApply();
-                      }}
-                    />
+                    <MenuItem icon={Globe} label="Recherche web" hint={webFixed ? `${live.webSearch ? 'Activée' : 'Désactivée'} par le Skill` : undefined} checked={live.webSearch} onClick={webFixed ? undefined : () => toggleWeb()} />
+                    {menuItems?.(() => setMenu(null))}
                     <MenuItem
                       icon={Plug}
                       label="Connecteurs"
@@ -371,20 +371,11 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
             </button>
           ))}
           {live.webSearch && (
-            <button className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700 hover:bg-sky-100 dark:bg-sky-500/10 dark:text-sky-300" onClick={() => (webFixed ? setMenu('main') : toggle('webSearch'))} title={webFixed ? 'Recherche web activée par le Skill' : 'Recherche web activée (cliquer pour désactiver)'}>
+            <button className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] text-sky-700 hover:bg-sky-100 dark:bg-sky-500/10 dark:text-sky-300" onClick={() => (webFixed ? setMenu('main') : toggleWeb())} title={webFixed ? 'Recherche web activée par le Skill' : 'Recherche web activée (cliquer pour désactiver)'}>
               <Globe className="h-3 w-3" /> Web
             </button>
           )}
-          {settings.directBuild && (
-            <button className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-300" onClick={() => toggle('directBuild')} title="Création directe activée (cliquer pour désactiver)">
-              <Zap className="h-3 w-3" /> Direct
-            </button>
-          )}
-          {settings.autoApply && (
-            <button className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] text-violet-700 hover:bg-violet-100 dark:bg-violet-500/10 dark:text-violet-300" onClick={() => toggle('autoApply')} title="Application automatique activée : plan et mises en forme sans demander l'accord (cliquer pour désactiver)">
-              <Wand2 className="h-3 w-3" /> Auto
-            </button>
-          )}
+          {chips}
           <ModelPicker />
           {busy ? (
             <button onClick={stop} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-900 text-white dark:bg-ink-100 dark:text-ink-900" title="Arrêter">
@@ -408,7 +399,7 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
   );
 }
 
-function MenuItem({
+export function MenuItem({
   icon: Icon,
   label,
   hint,

@@ -6,7 +6,7 @@ import { getLLMLogs, LLMCallLog } from '../../llm/client';
 const ICON = {
   ok: <CheckCircle2 className="h-4 w-4 text-emerald-600" />,
   warn: <AlertTriangle className="h-4 w-4 text-amber-500" />,
-  ko: <XCircle className="h-4 w-4 text-brand-600" />,
+  ko: <XCircle className="h-4 w-4 text-danger-600" />,
   skip: <MinusCircle className="h-4 w-4 text-ink-400" />,
 };
 
@@ -117,7 +117,7 @@ function LlmLogSection() {
           {logs.map((l, i) => (
             <li key={i} className="py-1.5">
               <button className="flex w-full items-center gap-2 text-left text-[11px]" onClick={() => setOpen(open === i ? null : i)}>
-                {l.ok ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> : <XCircle className="h-3.5 w-3.5 text-brand-600" />}
+                {l.ok ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> : <XCircle className="h-3.5 w-3.5 text-danger-600" />}
                 <span className="font-medium">{l.kind}</span>
                 <span className="truncate text-ink-500">{l.model ?? ''}</span>
                 <span className="ml-auto whitespace-nowrap text-ink-400">

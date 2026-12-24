@@ -5,6 +5,8 @@ import type { SkillContent, SkillDef, SkillMissing, SkillSummary } from '../src/
 import { wantedConnectors } from '../src/skills/services.ts';
 import { mayUseConnector, mayUseSkill } from './access.ts';
 import { DATA_DIR, readConnectors, readYaml, writeYaml } from './store.ts';
+import { APPS, isApp } from '../src/apps/app.ts';
+import type { AppId } from '../src/apps/app.ts';
 
 /**
  * Bibliothèque de Skills : skills/<id>/skill.yaml (version en cours) et v0001.yaml… (toutes les
@@ -65,9 +67,15 @@ export function cleanSkill(v: Partial<SkillContent>): SkillContent {
     names.add(id.toLowerCase());
     return [{ id, label: line(f.label, 120) || id, formula: line(f.formula, 1000), format: line(f.format, 20) }];
   });
+  // Skills antérieurs à Outlook : PowerPoint
+  const app = isApp(v.app) ? v.app : 'powerpoint';
+  const slides = app === 'powerpoint';
   return {
+    app,
+    context: !slides && (v.context === 'mail' || v.context === 'draft' || v.context === 'event') ? v.context : 'any',
+    output: !slides && (v.output === 'draft' || v.output === 'invitation') ? v.output : 'answer',
     // Skills antérieurs aux deux types : une trame était déjà imposée
-    mode: v.mode === 'fixed' || v.mode === 'free' ? v.mode : list(o.sections, 1).length ? 'fixed' : 'free',
+    mode: !slides ? 'free' : v.mode === 'fixed' || v.mode === 'free' ? v.mode : list(o.sections, 1).length ? 'fixed' : 'free',
     name,
     description: line(v.description, 500),
     instructions: str(v.instructions, 60_000).trim(),
@@ -98,7 +106,7 @@ export function cleanSkill(v: Partial<SkillContent>): SkillContent {
       agenda: o.agenda !== false,
       closing: o.closing !== false,
       extra: o.extra !== false,
-      sections: list(o.sections, 30).map((s) => ({
+      sections: list(slides ? o.sections : [], 30).map((s) => ({
         id: sectionId(s.id),
         title: line(s.title, 120),
         divider: s.divider !== false,
@@ -142,6 +150,7 @@ const read = (id: string): SkillDef | undefined => {
 
 export const summary = (s: SkillDef, admin = false): SkillSummary => ({
   id: s.id,
+  app: s.app,
   name: s.name,
   description: s.description,
   enabled: s.enabled,
@@ -152,6 +161,7 @@ export const summary = (s: SkillDef, admin = false): SkillSummary => ({
   connectors: s.connectors,
   slides: s.outline.sections.reduce((n, x) => n + x.slides.length, 0),
   mode: s.mode,
+  output: s.output,
   figures: s.figures.length,
   ...(admin ? { code: s.code } : {}),
 });
@@ -175,17 +185,18 @@ export function getSkill(id: string): SkillDef {
  * Skill utilisable dans le volet : ouvert à cet utilisateur, ou brouillon dont le code d'essai est
  * donné. Accompagné de ce dont il dépend, avec ce qui n'est pas ouvert à l'utilisateur.
  */
-export function usableSkill(id: string, code: string | undefined, sid: string | undefined): SkillDef {
+export function usableSkill(id: string, code: string | undefined, sid: string | undefined, app: AppId): SkillDef {
   const s = read(id);
-  if (!s || (!mayUseSkill(s, sid) && (!s.code || s.code !== code))) throw new SkillError(404, "Ce Skill n'est plus proposé, ou ne vous est pas ouvert.");
+  if (!s || (!mayUseSkill(s, sid, app) && (!s.code || s.code !== code))) throw new SkillError(404, "Ce Skill n'est plus proposé, ou ne vous est pas ouvert.");
+  if (s.app !== app) throw new SkillError(404, `Ce Skill est fait pour ${APPS[s.app].name}.`);
   const known = readConnectors().connectors;
   const connectors = wantedConnectors(s).map((c) => {
     const x = known.find((k) => k.id === c);
-    return { id: c, name: x?.name ?? c, available: !!x && mayUseConnector(x, sid) };
+    return { id: c, name: x?.name ?? c, available: !!x && mayUseConnector(x, sid, app) };
   });
   const skills = [...new Set(s.inputs.filter((i) => i.kind === 'skill' && i.skill && i.skill !== id).map((i) => i.skill))].map((k) => {
     const x = read(k);
-    return x && mayUseSkill(x, sid) ? { id: k, name: x.name, available: true, instructions: x.instructions, references: x.references } : { id: k, name: x?.name ?? k, available: false };
+    return x && mayUseSkill(x, sid, x.app) ? { id: k, name: x.name, available: true, instructions: x.instructions, references: x.references } : { id: k, name: x?.name ?? k, available: false };
   });
   return { ...s, links: { connectors, skills } };
 }
@@ -211,7 +222,8 @@ export function createSkill(v: Partial<SkillContent>, user: string, from: Origin
 export function updateSkill(id: string, v: Partial<SkillContent> & { enabled?: boolean }, user: string, expected?: number, source?: SkillDef['source']): SkillDef {
   const prev = getSkill(id);
   if (expected !== undefined && expected !== prev.version) throw new SkillError(409, `Ce Skill a été modifié entre-temps (version ${prev.version}, par ${prev.updatedBy}). Rechargez la page.`);
-  return write(id, cleanSkill(v), { enabled: v.enabled ?? prev.enabled, code: prev.code || `essai-${shortId().slice(0, 6)}`, version: prev.version + 1, user, uid: prev.uid!, source });
+  // L'application se choisit à la création
+  return write(id, cleanSkill({ ...v, app: prev.app }), { enabled: v.enabled ?? prev.enabled, code: prev.code || `essai-${shortId().slice(0, 6)}`, version: prev.version + 1, user, uid: prev.uid!, source });
 }
 
 /**

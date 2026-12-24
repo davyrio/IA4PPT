@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FileText, MessageSquare, Trash2 } from 'lucide-react';
-import { useStore } from '../../state/store';
+import { useCore } from '../../state/core';
+import { currentApp } from '../../apps/current';
 import { documentIdentity, HistoryEntry, listHistory, refreshDocumentUrl, removeFromHistory } from '../../state/history';
 
 function when(iso: string) {
@@ -14,14 +15,14 @@ function when(iso: string) {
 
 /** Conversations précédentes (sur ce poste) : celles de ce document d'abord. */
 export default function HistoryView() {
-  const { conversation, openConversation, busy } = useStore();
+  const { conversation, openConversation, busy } = useCore();
   const [items, setItems] = useState<HistoryEntry[]>(listHistory);
   // Document enregistré depuis : son adresse est rattachée à ses conversations
   useEffect(() => {
     refreshDocumentUrl().then(() => setItems(listHistory()));
   }, []);
   const doc = documentIdentity();
-  const mine = (e: HistoryEntry) => e.id === conversation.id || (doc.docId && e.docId === doc.docId) || (doc.docUrl && e.docUrl === doc.docUrl);
+  const mine = (e: HistoryEntry) => (currentApp === 'powerpoint' && e.id === conversation.id) || (doc.docId && e.docId === doc.docId) || (doc.docUrl && e.docUrl === doc.docUrl);
   const here = items.filter(mine);
   const others = items.filter((e) => !mine(e));
 
@@ -74,7 +75,7 @@ export default function HistoryView() {
           <ul>{others.map(row)}</ul>
         </section>
       )}
-      <p className="mt-3 px-2 text-[11px] leading-snug text-ink-400">Les 30 dernières conversations sont gardées sur ce poste. Chaque document garde aussi la sienne quand il est enregistré.</p>
+      <p className="mt-3 px-2 text-[11px] leading-snug text-ink-400">Les 30 dernières conversations sont gardées sur ce poste.{currentApp === 'powerpoint' && ' Chaque document garde aussi la sienne quand il est enregistré.'}</p>
     </div>
   );
 }

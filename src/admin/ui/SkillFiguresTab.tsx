@@ -129,7 +129,7 @@ export default function FiguresTab({ draft, setDraft, trial, setTrial }: { draft
                   <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">
                     <input className="field w-40 shrink-0 font-mono text-[12px]" aria-label="Nom" value={f.id} onChange={(e) => set(i, { id: e.target.value.replace(/[^\w]/g, '_').toLowerCase() })} />
                     <input className="field w-52 shrink-0 text-[13px]" aria-label="Libellé" placeholder="Libellé" value={f.label} onChange={(e) => set(i, { label: e.target.value })} />
-                    <input className={`field min-w-40 flex-1 font-mono text-[12px] ${error ? 'border-brand-500' : ''}`} aria-label="Formule" placeholder='-SOLDE("70")' value={f.formula} onChange={(e) => set(i, { formula: e.target.value })} />
+                    <input className={`field min-w-40 flex-1 font-mono text-[12px] ${error ? 'border-danger-500' : ''}`} aria-label="Formule" placeholder='-SOLDE("70")' value={f.formula} onChange={(e) => set(i, { formula: e.target.value })} />
                     <select className="field w-28 shrink-0 text-[12.5px]" aria-label="Format" value={f.format} onChange={(e) => set(i, { format: e.target.value })}>
                       {!FORMATS.some(([v]) => v === f.format) && <option value={f.format}>{f.format || 'nombre'}</option>}
                       {FORMATS.map(([v, label]) => (
@@ -141,7 +141,7 @@ export default function FiguresTab({ draft, setDraft, trial, setTrial }: { draft
                     <Remove label="Retirer le calcul" onClick={() => setDraft((d) => ({ ...d, figures: d.figures.filter((_, k) => k !== i) }))} />
                   </div>
                   {error ? (
-                    <p className="mt-1 text-[12px] text-brand-700 dark:text-brand-100">{error}</p>
+                    <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-100">{error}</p>
                   ) : (
                     r && (
                       <p className="mt-1 truncate text-[12px] text-ink-500" title={r.sources.join('\n')}>

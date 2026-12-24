@@ -1,9 +1,10 @@
-import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { AlertCircle, Brain, Check, Copy, Globe, RotateCcw } from 'lucide-react';
+import { AlertCircle, Globe, RotateCcw } from 'lucide-react';
 import AttachmentChip from './AttachmentChip';
 import Sources from './Sources';
+import { CopyButton, Thought, Waiting } from './MessageParts';
+import { PROSE } from './proseClass';
 import ToolUses from './ToolUses';
 import ChangeUndo from './ChangeUndo';
 import { Message } from '../state/conversation';
@@ -12,33 +13,6 @@ import PlanCard from './PlanCard';
 import CheckCard from './CheckCard';
 import NeedsCard from './NeedsCard';
 import { lastThought } from '../llm/client';
-
-function CopyButton({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      className="icon-btn h-7 w-7"
-      title="Copier"
-      onClick={() => {
-        navigator.clipboard.writeText(text);
-        setDone(true);
-        setTimeout(() => setDone(false), 1200);
-      }}
-    >
-      {done ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-    </button>
-  );
-}
-
-/** Réflexion du modèle en cours (résumé fourni par le modèle), en une ligne discrète. */
-function Thought({ text }: { text: string }) {
-  return (
-    <p className="mb-1.5 mt-1 flex items-start gap-1.5 text-[11px] italic text-ink-400" title={text}>
-      <Brain className="mt-px h-3 w-3 shrink-0 animate-pulse not-italic" />
-      <span className="line-clamp-2">{text}</span>
-    </p>
-  );
-}
 
 export default function MessageItem({ message, isLast }: { message: Message; isLast: boolean }) {
   const { retry, busy, planProgress, answerWelcome, configured } = useStore();
@@ -109,20 +83,10 @@ export default function MessageItem({ message, isLast }: { message: Message; isL
         </p>
       )}
       {streaming && empty ? (
-        <div className="flex items-center gap-1 py-2" aria-label="Réponse en cours">
-          {[0, 150, 300].map((d) => (
-            <span key={d} className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink-400" style={{ animationDelay: `${d}ms` }} />
-          ))}
-        </div>
+        <Waiting />
       ) : (
         <div
-          className="prose prose-sm max-w-none text-ink-900 dark:prose-invert dark:text-ink-100
-            prose-headings:font-semibold prose-headings:text-ink-900 dark:prose-headings:text-ink-50
-            prose-h1:text-base prose-h2:text-[15px] prose-h3:text-sm
-            prose-p:my-2 prose-p:leading-relaxed prose-li:my-0.5 prose-ul:my-2 prose-ol:my-2
-            prose-strong:text-ink-900 dark:prose-strong:text-ink-50
-            prose-code:rounded prose-code:bg-ink-100 prose-code:px-1 prose-code:py-0.5 prose-code:before:content-none prose-code:after:content-none dark:prose-code:bg-ink-800
-            prose-table:text-xs prose-th:px-2 prose-td:px-2"
+          className={PROSE}
         >
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
           {streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-blink bg-ink-400" />}
@@ -131,7 +95,7 @@ export default function MessageItem({ message, isLast }: { message: Message; isL
       {streaming && message.thinking && <Thought text={message.thinking} />}
 
       {message.status === 'error' && (
-        <div className="mt-2 flex items-start gap-2 rounded-lg border border-brand-100 bg-brand-50 px-3 py-2 text-xs text-brand-700 dark:border-brand-700/40 dark:bg-brand-700/10 dark:text-brand-100">
+        <div className="mt-2 flex items-start gap-2 rounded-lg border border-danger-100 bg-danger-50 px-3 py-2 text-xs text-danger-700 dark:border-danger-700/40 dark:bg-danger-700/10 dark:text-danger-100">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="flex-1">{message.error ?? 'Erreur inconnue'}</span>
         </div>

@@ -1,3 +1,5 @@
+import { currentApp } from '../apps/current';
+
 export interface LLMSettings {
   endpoint: string;
   apiKey: string;
@@ -20,6 +22,8 @@ export interface LLMSettings {
 }
 
 const STORAGE_KEY = 'llm_settings';
+/** Réglages communs aux applications, sauf le modèle : PowerPoint garde le sien dans les réglages, les autres à part. */
+const MODEL_KEY = currentApp === 'powerpoint' ? null : `inexia.${currentApp}.model`;
 
 export const DEFAULT_SETTINGS: LLMSettings = {
   endpoint: 'https://litellm-preprod.inextenso.fr',
@@ -42,7 +46,7 @@ export function loadSettings(): LLMSettings {
       // « connectors » : anciens connecteurs réglés sur le poste, remplacés par ceux de l'administration
       const { connectors: _old, ...saved } = JSON.parse(raw);
       void _old;
-      return { ...DEFAULT_SETTINGS, ...saved };
+      return { ...DEFAULT_SETTINGS, ...saved, ...(MODEL_KEY ? { model: localStorage.getItem(MODEL_KEY) || saved.model || '' } : {}) };
     }
   } catch {
     // réglages corrompus : on repart des valeurs par défaut
@@ -51,7 +55,15 @@ export function loadSettings(): LLMSettings {
 }
 
 export function saveSettings(settings: LLMSettings): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  if (!MODEL_KEY) return localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  localStorage.setItem(MODEL_KEY, settings.model);
+  let shared = settings.model;
+  try {
+    shared = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}').model || shared;
+  } catch {
+    // réglages corrompus : remplacés
+  }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...settings, model: shared }));
 }
 
 export function isConfigured(settings: LLMSettings): boolean {

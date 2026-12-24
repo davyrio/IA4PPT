@@ -1,14 +1,18 @@
+import { currentApp } from '../apps/current';
+import type { OutlookRules } from '../outlook/types';
 import type { LLMModel } from '../llm/client';
 
 /** Configuration publiée par le serveur InexIA (GET /api/config). */
 export interface ServerConfig {
   models: { version: number; allowed: string[]; labels: Record<string, string>; default?: string; review?: string };
+  /** Règles d'Outlook, dans ce volet seulement */
+  outlook?: OutlookRules;
 }
 
 /** Configuration du serveur ; null s'il est injoignable (le volet fonctionne alors sans filtre). */
 export async function fetchServerConfig(): Promise<ServerConfig | null> {
   try {
-    const res = await fetch(`${import.meta.env.BASE_URL}api/config`, { cache: 'no-store' });
+    const res = await fetch(`${import.meta.env.BASE_URL}api/config?app=${currentApp}`, { cache: 'no-store' });
     if (!res.ok) return null;
     return (await res.json()) as ServerConfig;
   } catch {

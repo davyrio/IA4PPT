@@ -1,15 +1,15 @@
-import { useStore } from '../state/store';
+import { useCore } from '../state/core';
 import { formatDollars } from '../llm/usage';
 
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) : '');
 
 /**
- * Sous la zone de saisie : coût estimé de la présentation en cours et part du budget de la clé
+ * Sous la zone de saisie : coût estimé de la conversation en cours et part du budget de la clé
  * consommée (rien si la clé n'a pas de plafond). Vert, orange au-delà de 80 %, rouge une fois
  * le plafond atteint (avec la date de remise à zéro).
  */
 export default function UsageLine() {
-  const { conversation, budget } = useStore();
+  const { conversation, budget } = useCore();
   const cost = conversation.cost ?? 0;
   const pct = budget ? Math.floor(budget.ratio * 100) : 0;
   const full = budget && budget.ratio >= 1 ? budget.limits.filter((l) => l.spend >= l.max) : [];
@@ -18,7 +18,7 @@ export default function UsageLine() {
 
   return (
     <div className="mt-1.5 flex items-center gap-2 text-[10px] text-ink-400">
-      <span className="w-16 shrink-0 truncate" title="Coût estimé des appels au modèle pour cette présentation (plan, rédaction, retouches), d'après les tarifs du proxy. La recherche web n'est pas comptée.">
+      <span className="w-16 shrink-0 truncate" title="Coût estimé des appels au modèle pour cette conversation, d'après les tarifs du proxy. La recherche web n'est pas comptée.">
         {cost > 0 ? `≈ ${formatDollars(cost)}` : ''}
       </span>
       <span className="min-w-0 flex-1 truncate text-center">InexIA peut se tromper. Relisez avant diffusion.</span>

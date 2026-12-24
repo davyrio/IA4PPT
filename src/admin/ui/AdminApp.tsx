@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, useEffect, useState } from 'react';
-import { ArrowLeft, FileUp, LayoutDashboard, Library, Loader2, LogOut, Plug, ShieldCheck, Sparkles, BookOpenCheck } from 'lucide-react';
+import { ArrowLeft, FileUp, LayoutDashboard, Library, Loader2, LogOut, Mail, Plug, ShieldCheck, Sparkles, BookOpenCheck, UserRound } from 'lucide-react';
 import { adminLogin, adminLogout, adminToken, getOverview, Overview } from '../api';
-import { useStore } from '../../state/store';
+import { APP_IDS, APPS } from '../../apps/app';
 import { AdminProvider } from './kit';
 import { go, useAdminRoute } from './hooks';
 import DashboardPage from './DashboardPage';
@@ -11,9 +11,11 @@ import ImportsPage from './ImportsPage';
 import ConnectorsPage from './ConnectorsPage';
 import SecurityPage from './SecurityPage';
 import SkillsPage from './SkillsPage';
+import OutlookPage from './OutlookPage';
+import MicrosoftPage from './MicrosoftPage';
 
 /**
- * Application d'administration (navigateur, hors PowerPoint) : menu latéral, une page par
+ * Application d'administration (navigateur, hors d'Office), commune à toutes les applications : menu latéral, une page par
  * domaine, adresse #admin/<page>.
  */
 
@@ -24,11 +26,23 @@ const NAV: { group: string; items: { id: string; label: string; icon: typeof Lay
     group: 'Contenus',
     items: [
       { id: 'skills', label: 'Skills', icon: BookOpenCheck },
+    ],
+  },
+  {
+    group: 'PowerPoint',
+    items: [
       { id: 'bibliotheque', label: 'Bibliothèque', icon: Library },
       { id: 'imports', label: 'Imports PPTX', icon: FileUp },
     ],
   },
-  { group: 'Intégrations', items: [{ id: 'connecteurs', label: 'Connecteurs', icon: Plug }] },
+  { group: 'Outlook', items: [{ id: 'outlook', label: 'Règles des mails', icon: Mail }] },
+  {
+    group: 'Intégrations',
+    items: [
+      { id: 'connecteurs', label: 'Connecteurs', icon: Plug },
+      { id: 'microsoft', label: 'Compte Microsoft', icon: UserRound },
+    ],
+  },
   { group: 'Système', items: [{ id: 'securite', label: 'Sécurité', icon: ShieldCheck }] },
 ];
 
@@ -50,7 +64,6 @@ export default function AdminApp() {
 function Shell({ onLogout }: { onLogout: () => void }) {
   const route = useAdminRoute();
   const page = route[0] ?? '';
-  const { setView } = useStore();
   const [ov, setOv] = useState<Overview | null>(null);
   // Synthèse relue à chaque changement de page (badges du menu, alerte de sécurité)
   useEffect(() => {
@@ -63,6 +76,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
     if (!ov) return null;
     if (id === 'connecteurs' && ov.connectors.length) return ov.connectors.filter((c) => c.enabled).length + '/' + ov.connectors.length;
     if (id === 'securite' && ov.security.provisional) return <span className="h-2 w-2 rounded-full bg-amber-500" title="Mot de passe provisoire" />;
+    if (id === 'microsoft' && !ov.microsoft) return <span className="h-2 w-2 rounded-full bg-amber-500" title="Connexion Microsoft non configurée" />;
     if (id === 'modeles' && !ov.litellm.keySet) return <span className="h-2 w-2 rounded-full bg-amber-500" title="Clé de l'application absente" />;
     return null;
   };
@@ -73,6 +87,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   else if (page === 'imports') content = <ImportsPage />;
   else if (page === 'connecteurs') content = <ConnectorsPage id={route[1]} />;
   else if (page === 'skills') content = <SkillsPage id={route[1]} assistant={route[2] === 'assistant'} />;
+  else if (page === 'outlook') content = <OutlookPage />;
+  else if (page === 'microsoft') content = <MicrosoftPage />;
   else if (page === 'securite') content = <SecurityPage onChanged={() => getOverview().then(setOv)} />;
   else content = <DashboardPage overview={ov} />;
 
@@ -110,15 +126,11 @@ function Shell({ onLogout }: { onLogout: () => void }) {
           ))}
         </nav>
         <div className="border-t border-ink-100 p-3 dark:border-ink-800">
-          <button
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] text-ink-600 hover:bg-ink-50 dark:text-ink-300 dark:hover:bg-ink-800"
-            onClick={() => {
-              location.hash = '';
-              setView('chat');
-            }}
-          >
-            <ArrowLeft className="h-4 w-4 text-ink-400" /> Ouvrir InexIA
-          </button>
+          {APP_IDS.map((a) => (
+            <a key={a} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] text-ink-600 hover:bg-ink-50 dark:text-ink-300 dark:hover:bg-ink-800" href={APPS[a].path}>
+              <ArrowLeft className="h-4 w-4 text-ink-400" /> Volet {APPS[a].name}
+            </a>
+          ))}
         </div>
       </aside>
 
@@ -160,7 +172,6 @@ function Login({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const { setView } = useStore();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -190,20 +201,17 @@ function Login({ onDone }: { onDone: () => void }) {
             <input className="field" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus />
           </label>
         </div>
-        {error && <p className="mt-3 text-[13px] text-brand-700 dark:text-brand-100">{error}</p>}
+        {error && <p className="mt-3 text-[13px] text-danger-700 dark:text-danger-100">{error}</p>}
         <button className="btn-primary mt-5 w-full" disabled={busy}>
           {busy && <Loader2 className="h-4 w-4 animate-spin" />} Se connecter
         </button>
-        <button
-          type="button"
-          className="mt-3 w-full text-center text-[12.5px] text-ink-500 hover:text-ink-800"
-          onClick={() => {
-            location.hash = '';
-            setView('chat');
-          }}
-        >
-          Revenir à InexIA
-        </button>
+        <p className="mt-3 text-center text-[12.5px] text-ink-500">
+          {APP_IDS.map((a) => (
+            <a key={a} className="mx-2 hover:text-ink-800 dark:hover:text-ink-100" href={APPS[a].path}>
+              Volet {APPS[a].name}
+            </a>
+          ))}
+        </p>
       </form>
     </div>
   );

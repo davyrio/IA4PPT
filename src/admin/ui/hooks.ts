@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 export function useAdminRoute(): string[] {
   const read = () =>
     location.hash
-      .replace(/^#admin\/?/, '')
+      .replace(/^#admin\/?/i, '')
       .split('/')
       .filter(Boolean)
       .map(decodeURIComponent);

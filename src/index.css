@@ -3,6 +3,30 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --brand-50: 254 242 241;
+    --brand-100: 253 227 225;
+    --brand-200: 250 199 195;
+    --brand-500: 239 72 62;
+    --brand-600: 217 58 48;
+    --brand-700: 180 46 38;
+  }
+  :root[data-app='outlook'] {
+    --brand-50: 235 243 252;
+    --brand-100: 207 228 250;
+    --brand-200: 180 214 250;
+    --brand-500: 15 108 189;
+    --brand-600: 17 94 163;
+    --brand-700: 15 84 140;
+  }
+  :root[data-app='admin'] {
+    --brand-50: 247 247 246;
+    --brand-100: 226 225 222;
+    --brand-200: 201 200 196;
+    --brand-500: 63 62 58;
+    --brand-600: 42 41 39;
+    --brand-700: 28 27 26;
+  }
   html,
   body,
   #root {

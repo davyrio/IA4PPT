@@ -1,6 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import crypto from 'node:crypto';
-import { readModels, readSecrets, writeModels, writeSecrets } from './store.ts';
+import { cleanRules, readModels, readRules, readSecrets, writeModels, writeRules, writeSecrets } from './store.ts';
+import { APP_IDS, isApp } from '../src/apps/app.ts';
+import type { AppId } from '../src/apps/app.ts';
+import type { OutlookRules } from '../src/outlook/types.ts';
+import { authorizeUrl, microsoftReady, microsoftRoute, microsoftView, saveMicrosoft, testMicrosoft } from './microsoft.ts';
+import { mailRoute } from './mail.ts';
 import type { ModelsConfig } from './store.ts';
 import fs from 'node:fs';
 import { activeVisuals, addVisual, deleteVisual, restoreVisual, librarySummary, readCatalog, thumbFile, visualIds, writeCatalog } from './library.ts';
@@ -22,7 +27,7 @@ import type { SkillContent } from '../src/skills/types.ts';
 import { connectedCounts, getToken, SID } from './vault.ts';
 
 /**
- * API du serveur InexIA PowerPoint (/api/…), montée dans le serveur de dev ou dans server/main.ts.
+ * API du serveur InexIA (/api/…), montée dans le serveur de dev ou dans server/main.ts.
  *
  * Public :
  *   GET  /api/config                 configuration publiée pour le volet (modèles autorisés)
@@ -180,6 +185,7 @@ function overview(req: Req) {
     imports: { count: imports.length, last: imports[0]?.uploadedAt },
     connectors: conn.connectors.map((c) => ({ id: c.id, name: c.name, enabled: c.enabled, mode: c.auth.mode, users: counts[c.id] ?? 0 })),
     security: { user: adminCredentials().user, provisional: adminCredentials().provisional, changedAt: readSecrets().admin?.changedAt },
+    microsoft: microsoftReady(),
     server: { origin: redirectUriFor(req).replace(/\/api\/oauth\/callback$/, ''), dataDir: DATA_DIR },
   };
 }
@@ -237,7 +243,7 @@ async function proxyModels(): Promise<ProxyModel[]> {
 }
 
 /** Configuration publiée pour le volet. */
-function publicConfig() {
+function publicConfig(app: AppId) {
   const m = readModels();
   return {
     models: {
@@ -245,9 +251,10 @@ function publicConfig() {
       // Liste vide : pas de filtre (aucune configuration encore faite)
       allowed: m.allowed.map((a) => a.id),
       labels: Object.fromEntries(m.allowed.filter((a) => a.label).map((a) => [a.id, a.label])),
-      default: m.default,
-      review: m.review,
+      default: m.defaults?.[app] ?? m.default,
+      ...(app === 'powerpoint' ? { review: m.review } : {}),
     },
+    ...(app === 'outlook' ? { outlook: readRules() } : {}),
   };
 }
 
@@ -255,7 +262,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
   const p = url.pathname;
   const m = req.method ?? 'GET';
 
-  if (p === '/api/config' && m === 'GET') return json(res, 200, publicConfig());
+  if (p === '/api/config' && m === 'GET') return json(res, 200, publicConfig(isApp(url.searchParams.get('app')) ? (url.searchParams.get('app') as AppId) : 'powerpoint'));
 
   if (p === '/api/library' && m === 'GET') return json(res, 200, librarySummary());
   if (p === '/api/library/visuals' && m === 'GET') return json(res, 200, { visuals: activeVisuals() });
@@ -279,11 +286,12 @@ async function route(req: Req, res: ServerResponse, url: URL) {
   // Connecteurs : volet
   const sidHeader = String(req.headers['x-inexia-session'] ?? '');
   const sid = SID.test(sidHeader) ? sidHeader : undefined;
-  if (p === '/api/connectors' && m === 'GET') return json(res, 200, { connectors: userConnectors(sid) });
+  const app: AppId = isApp(req.headers['x-inexia-app']) ? req.headers['x-inexia-app'] : 'powerpoint';
+  if (p === '/api/connectors' && m === 'GET') return json(res, 200, { connectors: userConnectors(sid, app) });
   const uc = /^\/api\/connectors\/([\w-]+)\/(login|logout|tools|call)$/.exec(p);
   if (uc) {
     const c = findConnector(uc[1]);
-    if (!mayUseConnector(c, sid)) throw new HttpError(403, `${c.name} n'est pas ouvert à votre compte.`);
+    if (!mayUseConnector(c, sid, app)) throw new HttpError(403, `${c.name} n'est pas ouvert à votre compte.`);
     if (uc[2] === 'login' && m === 'POST') {
       if (!sid) throw new HttpError(400, 'Identifiant de session du volet manquant.');
       return json(res, 200, await startLogin(c, sid, req));
@@ -299,16 +307,34 @@ async function route(req: Req, res: ServerResponse, url: URL) {
       return json(res, 200, await call(c, sid, b.name, b.arguments ?? {}));
     }
   }
+  // Compte Microsoft et boîte de l'utilisateur : volet Outlook
+  if (p === '/api/microsoft/start' && m === 'GET') {
+    try {
+      return redirect(res, authorizeUrl(url.searchParams, req));
+    } catch (e) {
+      return redirect(res, `/auth-callback?error=start&error_description=${encodeURIComponent(e instanceof Error ? e.message : String(e))}`);
+    }
+  }
+  if (p.startsWith('/api/microsoft/')) {
+    const r = await microsoftRoute(p.slice(15), m, sid, req, () => readBody(req, 200_000));
+    if (r !== undefined) return json(res, 200, r);
+  }
+  if (p.startsWith('/api/mail/')) {
+    if (!sid) throw new HttpError(401, 'Connectez-vous avec votre compte Microsoft.', { needsLogin: true });
+    const r = await mailRoute(p.slice(10), m, sid, url.searchParams, () => readBody(req, 1_000_000));
+    if (r !== undefined) return json(res, 200, r);
+  }
+
   // Skills : volet
-  if (p === '/api/skills' && m === 'GET') return json(res, 200, { skills: allSkills().filter((s) => mayUseSkill(s, sid)).map((s) => summary(s)) });
+  if (p === '/api/skills' && m === 'GET') return json(res, 200, { skills: allSkills().filter((s) => mayUseSkill(s, sid, app)).map((s) => summary(s)) });
   const trial = /^\/api\/skills\/essai\/(essai-[\w-]+)$/.exec(p);
   if (trial && m === 'GET') {
-    const s = allSkills().find((x) => x.code === trial[1]);
+    const s = allSkills().find((x) => x.code === trial[1] && x.app === app);
     if (!s) throw new HttpError(404, "Aucun Skill n'a ce code d'essai.");
     return json(res, 200, { skill: summary(s, true) });
   }
   const us = /^\/api\/skills\/([\w-]+)$/.exec(p);
-  if (us && m === 'GET') return json(res, 200, { skill: usableSkill(us[1], url.searchParams.get('code') ?? undefined, sid) });
+  if (us && m === 'GET') return json(res, 200, { skill: usableSkill(us[1], url.searchParams.get('code') ?? undefined, sid, app) });
 
   if (p === '/api/oauth/start' && m === 'GET') {
     try {
@@ -383,6 +409,20 @@ async function route(req: Req, res: ServerResponse, url: URL) {
       }
     }
 
+    if (p === '/api/admin/outlook') {
+      if (m === 'GET') return json(res, 200, { rules: readRules() });
+      if (m === 'PUT') {
+        const rules = cleanRules(await readBody<Partial<OutlookRules>>(req));
+        writeRules(rules);
+        return json(res, 200, { rules });
+      }
+    }
+    if (p === '/api/admin/microsoft') {
+      if (m === 'PUT') saveMicrosoft(await readBody<{ tenantId?: string; clientId?: string; clientSecret?: string }>(req));
+      if (m === 'GET' || m === 'PUT') return json(res, 200, microsoftView(req));
+    }
+    if (p === '/api/admin/microsoft/test' && m === 'POST') return json(res, 200, await testMicrosoft());
+
     if (p === '/api/admin/models') {
       if (m === 'GET') {
         const config = readModels();
@@ -393,7 +433,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
         }
       }
       if (m === 'PUT') {
-        const b = await readBody<{ allowed?: { id: string; label?: string }[]; default?: string; review?: string }>(req);
+        const b = await readBody<{ allowed?: { id: string; label?: string }[]; default?: string; defaults?: Record<string, unknown>; review?: string }>(req);
         const allowed = (b.allowed ?? []).filter((a) => a && typeof a.id === 'string' && a.id.trim()).map((a) => ({ id: a.id.trim(), ...(a.label?.trim() ? { label: a.label.trim() } : {}) }));
         const prev = readModels();
         const next: ModelsConfig = {
@@ -403,6 +443,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
           default: b.default && allowed.some((a) => a.id === b.default) ? b.default : allowed[0]?.id,
           // Liste vide : pas de filtre, tout modèle du proxy convient
           ...(b.review?.trim() && (!allowed.length || allowed.some((a) => a.id === b.review)) ? { review: b.review.trim() } : {}),
+          defaults: Object.fromEntries(APP_IDS.flatMap((a) => (a !== 'powerpoint' && allowed.some((x) => x.id === b.defaults?.[a]) ? [[a, b.defaults![a]]] : []))),
           allowed,
         };
         writeModels(next);
@@ -566,6 +607,8 @@ async function route(req: Req, res: ServerResponse, url: URL) {
 export function apiHandler() {
   return (req: Req, res: ServerResponse, next: Next) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    // Retour de Microsoft : page servie à l'adresse déclarée dans Azure
+    if (url.pathname === '/auth-callback') req.url = `/auth-callback.html${url.search}`;
     if (!url.pathname.startsWith('/api/')) return next();
     route(req, res, url).catch((e) => (e instanceof SkillError ? json(res, e.status, { error: e.message }) : e instanceof HttpError ? json(res, e.status, { error: e.message, ...e.extra }) : json(res, 500, { error: e instanceof Error ? e.message : String(e) })));
   };

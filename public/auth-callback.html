@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>InexIA · Connexion Microsoft</title>
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 14px/1.5 'Segoe UI', system-ui, sans-serif; color: #1f2937; background: #f7f7f8; }
+      .card { max-width: 360px; padding: 28px 32px; border-radius: 16px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08); text-align: center; }
+      h1 { margin: 0 0 6px; font-size: 16px; }
+      p { margin: 0; color: #6b7280; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1 id="title">Connexion en cours…</h1>
+      <p id="text">Cette fenêtre se ferme seule.</p>
+    </div>
+    <script>
+      // Retour de Microsoft : le code n'est remis qu'au volet qui a ouvert cette fenêtre.
+      var q = new URLSearchParams(location.search);
+      var msg = { type: 'inexia-microsoft', code: q.get('code') || '', state: q.get('state') || '', error: q.get('error') || '', message: q.get('error_description') || '' };
+      history.replaceState && history.replaceState(null, '', '/auth-callback');
+      function say(title, text) {
+        document.getElementById('title').textContent = title;
+        document.getElementById('text').textContent = text;
+      }
+      if (msg.error) say('Connexion impossible', msg.message.split('Trace ID')[0] || 'Relancez la connexion depuis InexIA.');
+      var sent = false;
+      function notify() {
+        if (sent) return;
+        if (window.opener) {
+          window.opener.postMessage(msg, location.origin);
+          sent = true;
+          if (!msg.error) setTimeout(function () { window.close(); }, 800);
+          return;
+        }
+        try {
+          if (window.Office && Office.context && Office.context.ui && Office.context.ui.messageParent) {
+            Office.context.ui.messageParent(JSON.stringify(msg));
+            sent = true;
+          }
+        } catch (e) {}
+      }
+      if (window.Office && Office.onReady) Office.onReady(notify).catch(notify);
+      setTimeout(notify, 1500);
+      setTimeout(function () { if (!sent) say('Connexion à relancer', "Ouvrez la connexion depuis le volet InexIA d'Outlook."); }, 4000);
+    </script>
+  </body>
+</html>

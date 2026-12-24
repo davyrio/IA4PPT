@@ -22,19 +22,20 @@ export default function SkillAssistant({ draft, setDraft, trial, setTrial, onLea
   const [since, setSince] = useState(0);
   const [reading, setReading] = useState(false);
   const draftName = useRef(draft.name);
+  const app = draft.app;
   // Connecteurs actifs : l'IA sait lesquels proposer et prévoit leur absence
   const connectors = useRef<AssistConnector[]>([]);
   useEffect(() => {
     listConnectors()
-      .then((r) => (connectors.current = r.connectors.filter((c) => c.enabled).map((c) => ({ id: c.id, name: c.name, description: c.description, tools: (c.allowedTools ?? []).slice(0, 60) }))))
+      .then((r) => (connectors.current = r.connectors.filter((c) => c.enabled && (!c.apps || c.apps.includes(app))).map((c) => ({ id: c.id, name: c.name, description: c.description, tools: (c.allowedTools ?? []).slice(0, 60) }))))
       .catch(() => undefined);
-  }, []);
+  }, [app]);
   const skills = useRef<{ id: string; name: string; description: string }[]>([]);
   useEffect(() => {
     listSkills()
-      .then((l) => (skills.current = l.filter((s) => s.enabled && s.name !== draftName.current).map(({ id, name, description }) => ({ id, name, description }))))
+      .then((l) => (skills.current = l.filter((s) => s.enabled && s.app === app && s.name !== draftName.current).map(({ id, name, description }) => ({ id, name, description }))))
       .catch(() => undefined);
-  }, []);
+  }, [app]);
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const abort = useRef<AbortController | null>(null);
@@ -140,8 +141,8 @@ export default function SkillAssistant({ draft, setDraft, trial, setTrial, onLea
           {!messages.length && !step && (
             <div className="mx-auto max-w-md py-6 text-center">
               <Sparkles className="mx-auto h-5 w-5 text-brand-500" />
-              <p className="mt-2 text-[14px] font-medium">Décrivez la présentation à automatiser</p>
-              <p className="mt-1 text-[13px] text-ink-500">Pour qui, à partir de quelles données, avec quelles règles. L'IA prépare les consignes, la trame et les calculs ; vous les ajustez ici ou dans les autres onglets.</p>
+              <p className="mt-2 text-[14px] font-medium">{draft.app === 'outlook' ? 'Décrivez le travail sur les mails à automatiser' : 'Décrivez la présentation à automatiser'}</p>
+              <p className="mt-1 text-[13px] text-ink-500">Pour qui, à partir de quelles données, avec quelles règles. L'IA prépare les consignes{draft.app === 'outlook' ? ' et les données attendues' : ', la trame et les calculs'} ; vous les ajustez ici ou dans les autres onglets.</p>
             </div>
           )}
           {messages.map((m) =>
@@ -151,7 +152,7 @@ export default function SkillAssistant({ draft, setDraft, trial, setTrial, onLea
               </p>
             ) : (
               <div key={m.id} className="max-w-[85%] text-[13.5px]">
-                <p className={`whitespace-pre-wrap leading-relaxed ${m.error ? 'text-brand-700 dark:text-brand-100' : ''}`}>{m.text}</p>
+                <p className={`whitespace-pre-wrap leading-relaxed ${m.error ? 'text-danger-700 dark:text-danger-100' : ''}`}>{m.text}</p>
                 {(m.changes || m.checks) && (
                   <div className="mt-2 space-y-1 text-[12.5px] text-ink-500">
                     {m.changes && (

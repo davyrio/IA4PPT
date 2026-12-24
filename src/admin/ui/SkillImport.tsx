@@ -6,6 +6,7 @@ import type { ImportMap, ImportPreview, PackageRef } from '../../skills/transfer
 import { importPackage } from '../api';
 import { Card, Notice } from './kit';
 import { go, useAdmin, when } from './hooks';
+import { APPS } from '../../apps/app';
 
 export interface Incoming {
   file: string;
@@ -46,7 +47,7 @@ export default function SkillImport({ incoming, onCancel }: { incoming: Incoming
 
   return (
     <Card
-      title={`Importer « ${p.skill.name} »`}
+      title={`Importer « ${p.skill.name} » dans ${APPS[p.skill.app].name}`}
       description={`${incoming.file}. Version ${p.version} de l'environnement de départ${p.exportedAt ? `, exportée ${when(p.exportedAt)}` : ''}.`}
       footer={
         <div className="flex flex-wrap justify-end gap-2">

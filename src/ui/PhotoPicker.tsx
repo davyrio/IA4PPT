@@ -55,7 +55,7 @@ export default function PhotoPicker({ target, onPick }: { target: PlacedPhoto; o
           {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
         </button>
       </form>
-      {error && <p className="text-[11px] text-brand-600">{error}</p>}
+      {error && <p className="text-[11px] text-danger-600">{error}</p>}
       <div className="grid grid-cols-3 gap-1.5">
         {results.map((p) => {
           const key = p.source + p.id;

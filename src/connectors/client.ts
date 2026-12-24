@@ -5,6 +5,8 @@
  * session opaque, envoyé dans l'en-tête X-Inexia-Session.
  */
 
+import { currentApp } from '../apps/current';
+
 const SID_KEY = 'inexia.sid';
 const SID = /^[a-f0-9]{64}$/;
 
@@ -67,7 +69,7 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(base() + path, {
     ...init,
     cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', 'X-Inexia-Session': sessionId(), ...(init.headers ?? {}) },
+    headers: { 'Content-Type': 'application/json', 'X-Inexia-Session': sessionId(), 'X-Inexia-App': currentApp, ...(init.headers ?? {}) },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ConnectorError((data as { error?: string }).error || `Erreur ${res.status}`, res.status, !!(data as { needsLogin?: boolean }).needsLogin);
@@ -107,7 +109,7 @@ interface OAuthMessage {
 
 /**
  * Connexion de l'utilisateur à un connecteur : page de connexion de l'éditeur dans une fenêtre
- * (boîte de dialogue Office dans PowerPoint, fenêtre du navigateur sinon). Résout une fois la
+ * (boîte de dialogue Office dans une application Office, fenêtre du navigateur sinon). Résout une fois la
  * connexion terminée ; rejette si elle échoue ou si la fenêtre est fermée.
  */
 export async function connectorLogin(id: string): Promise<void> {

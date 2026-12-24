@@ -20,6 +20,8 @@ export interface UserToken {
   connectedAt: string;
   /** Client OAuth avec lequel le jeton a été obtenu (une nouvelle inscription l'invalide) */
   clientId?: string;
+  /** Compte Microsoft : à qui est ce jeton */
+  user?: { id: string; name: string; email: string };
 }
 
 const FILE = path.join(DATA_DIR, 'vault.json');
@@ -51,19 +53,20 @@ function save(s: Store) {
   fs.writeFileSync(FILE, JSON.stringify(s), { encoding: 'utf8', mode: 0o600 });
 }
 
-function seal(v: UserToken): string {
+/** Chiffre une valeur avec la clé du coffre. */
+export function seal(v: unknown): string {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', key(), iv);
   const body = Buffer.concat([c.update(JSON.stringify(v), 'utf8'), c.final()]);
   return Buffer.concat([iv, c.getAuthTag(), body]).toString('base64');
 }
 
-function open(s: string): UserToken | undefined {
+export function open<T = UserToken>(s: string): T | undefined {
   try {
     const b = Buffer.from(s, 'base64');
     const d = crypto.createDecipheriv('aes-256-gcm', key(), b.subarray(0, 12));
     d.setAuthTag(b.subarray(12, 28));
-    return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8')) as UserToken;
+    return JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8')) as T;
   } catch {
     return undefined;
   }

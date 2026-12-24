@@ -3,10 +3,14 @@ import { FileText, Globe, Image as ImageIcon, KeyRound, Loader2, RefreshCw, Sear
 import { getLiteLLM, getModels, LiteLLMInfo, ModelsConfig, ProxyModel, putLiteLLM, putModels } from '../api';
 import { Badge, Card, Field, Notice, Page, Spinner } from './kit';
 import { useAdmin, when } from './hooks';
+import { APP_IDS, AppId, APPS } from '../../apps/app';
+
+/** Modèle par défaut de chaque application ; sans choix propre : celui de PowerPoint. */
+const defaultsOf = (c: ModelsConfig): Partial<Record<AppId, string>> => Object.fromEntries(APP_IDS.map((a) => [a, c.defaults?.[a] ?? c.default]));
 
 export default function ModelsPage() {
   return (
-    <Page title="Modèles IA" description="Proxy LiteLLM et modèles proposés aux utilisateurs dans PowerPoint. Chaque utilisateur voit les modèles de sa propre clé qui sont autorisés ici.">
+    <Page title="Modèles IA" description="Proxy LiteLLM et modèles proposés aux utilisateurs. Chaque utilisateur voit les modèles de sa propre clé qui sont autorisés ici.">
       <AppKey />
       <Models />
     </Page>
@@ -76,7 +80,7 @@ function Models() {
   const { notify, fail } = useAdmin();
   const [data, setData] = useState<{ config: ModelsConfig; available: ProxyModel[]; error?: string } | null>(null);
   const [allowed, setAllowed] = useState<Map<string, string>>(new Map());
-  const [def, setDef] = useState<string | undefined>();
+  const [defaults, setDefaults] = useState<Partial<Record<AppId, string>>>({});
   const [review, setReview] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -89,7 +93,7 @@ function Models() {
       .then((d) => {
         setData(d);
         setAllowed(new Map(d.config.allowed.map((a) => [a.id, a.label ?? ''])));
-        setDef(d.config.default);
+        setDefaults(defaultsOf(d.config));
         setReview(d.config.review ?? '');
       })
       .catch((e) => notify(fail(e), 'error'))
@@ -106,17 +110,17 @@ function Models() {
     if (next.has(id)) next.delete(id);
     else next.set(id, '');
     setAllowed(next);
-    if (def === id && !next.has(id)) setDef(undefined);
+    // Modèle retiré : les applications qui l'avaient par défaut n'en ont plus ; premier modèle : par défaut partout
+    setDefaults((d) => Object.fromEntries(APP_IDS.flatMap((a) => (next.has(id) ? [[a, d[a] ?? id]] : d[a] && d[a] !== id ? [[a, d[a]]] : []))));
     if (review === id && !next.has(id)) setReview('');
-    if (!def && next.has(id)) setDef(id);
   };
 
   const save = async () => {
     setSaving(true);
     try {
-      const r = await putModels({ allowed: [...allowed].map(([id, label]) => ({ id, label: label || undefined })), default: def, review: review || undefined });
+      const r = await putModels({ allowed: [...allowed].map(([id, label]) => ({ id, label: label || undefined })), default: defaults.powerpoint, defaults, review: review || undefined });
       setData((d) => (d ? { ...d, config: r.config } : d));
-      setDef(r.config.default);
+      setDefaults(defaultsOf(r.config));
       notify(`Modèles enregistrés (version ${r.config.version}).`);
     } catch (e) {
       notify(fail(e), 'error');
@@ -130,12 +134,12 @@ function Models() {
   // Relecture sur image : parmi les modèles autorisés, sauf ceux que le proxy déclare sans lecture d'image
   const readers = available.filter((m) => (!allowed.size || allowed.has(m.id)) && (m.vision !== false || m.id === review) && (!m.mode || /chat|responses/.test(m.mode)));
   const gone = [...allowed.keys()].filter((id) => available.length && !available.some((m) => m.id === id));
-  const changed = data ? JSON.stringify([...allowed].sort()) !== JSON.stringify(data.config.allowed.map((a) => [a.id, a.label ?? '']).sort()) || def !== data.config.default || review !== (data.config.review ?? '') : false;
+  const changed = data ? JSON.stringify([...allowed].sort()) !== JSON.stringify(data.config.allowed.map((a) => [a.id, a.label ?? '']).sort()) || APP_IDS.some((a) => defaults[a] !== defaultsOf(data.config)[a]) || review !== (data.config.review ?? '') : false;
 
   return (
     <Card
-      title="Modèles autorisés pour PowerPoint"
-      description="Aucun modèle coché : pas de filtre. Le modèle par défaut est proposé aux nouveaux utilisateurs."
+      title="Modèles autorisés"
+      description="Liste commune à toutes les applications ; aucun modèle coché : pas de filtre. Le modèle par défaut, propre à chaque application, est proposé aux nouveaux utilisateurs."
       padded={false}
       actions={
         <button className="btn-secondary px-2.5 py-1 text-[12.5px]" onClick={load} title="Relire les modèles du proxy">
@@ -190,7 +194,7 @@ function Models() {
       )}
       {!loading && available.length > 0 && (
         <div className="border-b border-ink-100 px-5 py-4 dark:border-ink-800">
-          <Field label="Modèle de relecture des diapositives" hint="Regarde l'image des diapositives pour repérer les défauts de mise en page. Un modèle économique suffit souvent. Il sert aux utilisateurs dont la clé y a droit ; les autres gardent leur modèle.">
+          <Field label="Modèle de relecture des diapositives (PowerPoint)" hint="Regarde l'image des diapositives pour repérer les défauts de mise en page. Un modèle économique suffit souvent. Il sert aux utilisateurs dont la clé y a droit ; les autres gardent leur modèle.">
             <select className="field max-w-md" value={review} onChange={(e) => setReview(e.target.value)}>
               <option value="">Celui choisi par l'utilisateur</option>
               {readers.map((m) => (
@@ -214,7 +218,11 @@ function Models() {
                   Prix / M jetons
                 </th>
                 <th className="py-2 pl-4">Capacités</th>
-                <th className="px-5 py-2 text-center">Défaut</th>
+                {APP_IDS.map((a) => (
+                  <th key={a} className="px-3 py-2 text-center" title={`Modèle par défaut dans ${APPS[a].name}`}>
+                    Défaut {APPS[a].name}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -248,9 +256,11 @@ function Models() {
                         {m.pdf && <FileText className="h-3.5 w-3.5" aria-label="PDF" />}
                       </span>
                     </td>
-                    <td className="px-5 py-2 text-center">
-                      <input type="radio" name="default-model" checked={def === m.id} disabled={!on} onChange={() => setDef(m.id)} aria-label={`${m.id} par défaut`} />
-                    </td>
+                    {APP_IDS.map((a) => (
+                      <td key={a} className="px-3 py-2 text-center">
+                        <input type="radio" name={`default-${a}`} checked={defaults[a] === m.id} disabled={!on} onChange={() => setDefaults((d) => ({ ...d, [a]: m.id }))} aria-label={`${m.id} par défaut dans ${APPS[a].name}`} />
+                      </td>
+                    ))}
                   </tr>
                 );
               })}

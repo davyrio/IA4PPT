@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Info, Loader2, LogIn, RefreshCw } from 'lucide-react';
 import { WEB_NAME } from '../skills/services';
-import { useStore } from '../state/store';
+import { useCore } from '../state/core';
 
 const names = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} et ${l[l.length - 1]}` : l[0]);
 const changesText = (on: string[], off: string[]) => [on.length && `active ${names(on)}`, off.length && `désactive ${names(off)}`].filter(Boolean).join(' et ');
 
 /** Sous le nom du Skill : ce que l'application active ou coupe pour lui, et ce qui ne peut pas l'être. */
 export function SkillServices() {
-  const { services, loginConnector, recheckAccess, busy } = useStore();
+  const { services, loginConnector, recheckAccess, busy } = useCore();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState('');
   const { on, off, gaps } = services;
@@ -56,7 +56,7 @@ export function SkillServices() {
 
 /** À la fin du Skill : dit que les réglages habituels sont de nouveau appliqués. */
 export function ServicesRestored() {
-  const { services, skill } = useStore();
+  const { services, skill } = useCore();
   const last = useRef<{ on: string[]; off: string[] } | null>(null);
   const [text, setText] = useState('');
   const { on, off } = services;

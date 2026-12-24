@@ -1,4 +1,4 @@
-import { matchRef, PACKAGE_FORMAT, PACKAGE_VERSION, remap } from '../src/skills/transfer.ts';
+import { matchRef, PACKAGE_FORMAT, PACKAGE_VERSION, packageVersionOf, remap } from '../src/skills/transfer.ts';
 import type { ImportMap, ImportPreview, PackageRef, SkillPackage } from '../src/skills/transfer.ts';
 import { wantedConnectors } from '../src/skills/services.ts';
 import type { SkillDef } from '../src/skills/types.ts';
@@ -17,7 +17,7 @@ export function exportSkill(id: string): SkillPackage {
   const all = allSkills();
   return {
     format: PACKAGE_FORMAT,
-    formatVersion: PACKAGE_VERSION,
+    formatVersion: packageVersionOf(s),
     exportedAt: new Date().toISOString(),
     uid: s.uid!,
     version: s.version,

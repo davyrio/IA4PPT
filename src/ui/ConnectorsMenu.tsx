@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Loader2, LogIn, Plug, RefreshCw } from 'lucide-react';
-import { useStore } from '../state/store';
+import { useCore } from '../state/core';
 import { connectorRule } from '../skills/services';
 
 /**
@@ -8,7 +8,7 @@ import { connectorRule } from '../skills/services';
  * l'utilisateur à chacun (fenêtre de l'éditeur) et choix de les utiliser dans la conversation.
  */
 export default function ConnectorsMenu() {
-  const { connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, live, skill } = useStore();
+  const { connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, live, skill } = useCore();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<{ id: string; text: string } | null>(null);
 
@@ -78,7 +78,7 @@ export default function ConnectorsMenu() {
                 </button>
               )}
             </div>
-            {error?.id === c.id && <p className="mt-1 text-[10.5px] text-brand-600">{error.text}</p>}
+            {error?.id === c.id && <p className="mt-1 text-[10.5px] text-danger-600">{error.text}</p>}
             {c.connected && c.mode === 'oauth' && (
               <button className="ml-6 mt-0.5 text-[10.5px] text-ink-400 hover:text-ink-700 hover:underline" onClick={() => logoutConnector(c.id)}>
                 Se déconnecter

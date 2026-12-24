@@ -6,7 +6,7 @@ import { packageName } from '../../skills/transfer';
 import { ALL_OTHERS } from '../../skills/services';
 import { replacements, slidesUsing } from '../../skills/needs';
 import type { SkillInput, SkillMissing, SkillContent, SkillDef, SkillSummary } from '../../skills/types';
-import { Badge, Card, Empty, Field, Loading, Notice, Page, Switch } from './kit';
+import { AppBadge, Badge, Card, Empty, Field, Loading, Notice, Page, Switch } from './kit';
 import { go, useAdmin, when } from './hooks';
 import OutlineTab from './SkillOutlineTab';
 import FiguresTab from './SkillFiguresTab';
@@ -15,10 +15,12 @@ import { findLeaks } from '../../skills/sensitive';
 import { NO_TRIAL, Trial } from '../../skills/trial';
 import { checkFigures } from '../../data/formula';
 import { Remove, SetDraft } from './SkillParts';
+import { CONTEXTS, OUTPUTS } from './outlookLabels';
+import { APPS } from '../../apps/app';
 
 type Tab = 'assistant' | 'general' | 'consignes' | 'donnees' | 'calculs' | 'trame' | 'versions';
 
-const contentOf = ({ mode, name, description, instructions, references, inputs, connectors, connectorsOff, web, outline, figures }: SkillDef): SkillContent => ({ mode, name, description, instructions, references, inputs, connectors, connectorsOff, web, outline, figures });
+const contentOf = ({ app, context, output, mode, name, description, instructions, references, inputs, connectors, connectorsOff, web, outline, figures }: SkillDef): SkillContent => ({ app, context, output, mode, name, description, instructions, references, inputs, connectors, connectorsOff, web, outline, figures });
 const newId = () => Math.random().toString(36).slice(2, 10);
 
 export default function SkillEditor({ id, assistant }: { id: string; assistant?: boolean }) {
@@ -119,7 +121,7 @@ export default function SkillEditor({ id, assistant }: { id: string; assistant?:
     ['consignes', 'Consignes', draft.references.length || undefined],
     ['donnees', 'Fichiers et données', draft.inputs.length + draft.connectors.length || undefined],
     ['calculs', 'Calculs', draft.figures.length || undefined],
-    ['trame', 'Trame', draft.outline.sections.reduce((n, s) => n + s.slides.length, 0) || undefined],
+    ...(draft.app === 'outlook' ? [] : [['trame', 'Trame', draft.outline.sections.reduce((n, s) => n + s.slides.length, 0) || undefined] as [Tab, string, number?]]),
     ['versions', 'Versions'],
   ];
 
@@ -132,6 +134,7 @@ export default function SkillEditor({ id, assistant }: { id: string; assistant?:
           <Badge tone={saved.enabled ? 'success' : 'neutral'} dot>
             {saved.enabled ? 'Publié' : 'Brouillon'}
           </Badge>
+          <AppBadge app={saved.app} />
           Version {saved.version}, {when(saved.updatedAt)}
         </span>
       }
@@ -224,6 +227,30 @@ function General({ saved, draft, setDraft, changed, busy, publish }: { saved: Sk
           </Field>
         </div>
       </Card>
+      {draft.app === 'outlook' ? (
+        <Card title="Usage dans Outlook" description="Ce que l'utilisateur doit avoir ouvert, et ce que le Skill produit.">
+          <div className="grid gap-4 md:grid-cols-2">
+            <Field label="S'applique à" hint="Si rien de tel n'est ouvert, InexIA demande à l'utilisateur de l'ouvrir ou de le désigner.">
+              <select className="field" value={draft.context} onChange={(e) => setDraft((d) => ({ ...d, context: e.target.value as SkillContent['context'] }))}>
+                {Object.entries(CONTEXTS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Produit" hint="Un brouillon ou une invitation est toujours relu et envoyé par l'utilisateur.">
+              <select className="field" value={draft.output} onChange={(e) => setDraft((d) => ({ ...d, output: e.target.value as SkillContent['output'] }))}>
+                {Object.entries(OUTPUTS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        </Card>
+      ) : (
       <Card title="Type de Skill" description="Ce que l'utilisateur peut encore choisir.">
         <div className="grid gap-3 md:grid-cols-2" role="radiogroup" aria-label="Type de Skill">
           {(
@@ -247,6 +274,7 @@ function General({ saved, draft, setDraft, changed, busy, publish }: { saved: Sk
         </div>
         {draft.mode === 'fixed' && !draft.outline.sections.some((s) => s.slides.length) && <p className="mt-3 text-[12.5px] text-amber-700 dark:text-amber-400">La trame est vide : décrivez les diapositives dans l'onglet Trame, sinon rien n'est imposé.</p>}
       </Card>
+      )}
       <Card
         title="Publication"
         description={saved.enabled ? 'Tous les utilisateurs peuvent choisir ce Skill. Chaque enregistrement leur est proposé aussitôt.' : "Le Skill n'est visible que des personnes qui ont son code d'essai."}
@@ -258,7 +286,7 @@ function General({ saved, draft, setDraft, changed, busy, publish }: { saved: Sk
           <p className="text-[13px] text-ink-500">Pour préparer un changement sans toucher à la version publiée, dupliquez le Skill et travaillez sur la copie.</p>
         ) : (
           <p className="text-[13px] text-ink-600 dark:text-ink-300">
-            Pour l'essayer dans PowerPoint, tapez <code className="rounded bg-ink-100 px-1.5 py-0.5 font-mono text-[12.5px] dark:bg-ink-800">/{saved.code}</code> dans la conversation.
+            Pour l'essayer dans {APPS[draft.app].name}, tapez <code className="rounded bg-ink-100 px-1.5 py-0.5 font-mono text-[12.5px] dark:bg-ink-800">/{saved.code}</code> dans la conversation.
           </p>
         )}
       </Card>
@@ -270,7 +298,7 @@ function Instructions({ draft, setDraft }: { draft: SkillContent; setDraft: SetD
   const setRef = (i: number, v: Partial<SkillContent['references'][number]>) => setDraft((d) => ({ ...d, references: d.references.map((r, k) => (k === i ? { ...r, ...v } : r)) }));
   return (
     <>
-      <Card title="Consignes" description="La méthode, écrite comme pour un collègue : objectif, démarche, règles à respecter, ton, contrôles. L'IA les suit dans la discussion, le plan et la rédaction.">
+      <Card title="Consignes" description="La méthode, écrite comme pour un collègue : objectif, démarche, règles à respecter, ton, contrôles. L'IA les suit dans la discussion et la rédaction.">
         <textarea className="field min-h-80 font-mono text-[12.5px] leading-relaxed" value={draft.instructions} onChange={(e) => setDraft((d) => ({ ...d, instructions: e.target.value }))} placeholder={'Objectif : …\nPublic : …\nRègles :\n- …'} />
       </Card>
       <Card
@@ -313,12 +341,12 @@ function Inputs({ id, draft, setDraft }: { id: string; draft: SkillContent; setD
   const [connectors, setConnectors] = useState<AdminConnector[] | null>(null);
   useEffect(() => {
     listConnectors()
-      .then((r) => setConnectors(r.connectors))
+      .then((r) => setConnectors(r.connectors.filter((c) => !c.apps || c.apps.includes(draft.app))))
       .catch((e) => {
         notify(fail(e), 'error');
         setConnectors([]);
       });
-  }, [notify, fail]);
+  }, [notify, fail, draft.app]);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   useEffect(() => {
     listSkills()
@@ -387,12 +415,12 @@ function Inputs({ id, draft, setDraft }: { id: string; draft: SkillContent; setD
                     <select className="field w-72" aria-label="Si elle manque" value={x.missing} onChange={(e) => set(i, { missing: e.target.value as SkillMissing })}>
                       <option value="ask">Demander à l'utilisateur</option>
                       <option value="skip">Continuer et le signaler</option>
-                      <option value="stop">Ne pas créer la présentation</option>
+                      <option value="stop">{draft.app === 'outlook' ? 'Ne rien produire' : 'Ne pas créer la présentation'}</option>
                     </select>
                     {x.kind !== 'skill' && <input className="field min-w-52 flex-1 font-mono text-[12.5px]" aria-label="Contrôle" title="Formule qui a une valeur quand la donnée est là" placeholder="Contrôle : exercices >= 2 (facultatif)" value={x.check} onChange={(e) => set(i, { check: e.target.value })} />}
                   </div>
                   {x.kind === 'skill' && skills.some((s) => s.id === x.skill && !s.enabled) && <p className="text-[12px] text-amber-800 dark:text-amber-200">Ce Skill est un brouillon : il ne sera ouvert aux utilisateurs qu'une fois publié.</p>}
-                  {wrong && <p className="text-[12px] text-brand-700 dark:text-brand-100">Contrôle : {wrong}</p>}
+                  {wrong && <p className="text-[12px] text-danger-700 dark:text-danger-100">Contrôle : {wrong}</p>}
                   {(slides.length > 0 || (ask.length > 0 && x.kind !== 'text')) && (
                     <p className="text-[12px] text-ink-500" title={slides.join('\n')}>
                       {slides.length > 0 && `Sans elle, ${slides.length} diapositive${slides.length > 1 ? 's sont concernées' : ' est concernée'}${slides.length <= 3 ? ` : ${slides.join(', ')}` : ''}. `}

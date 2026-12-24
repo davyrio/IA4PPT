@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Loader2, Settings2 } from 'lucide-react';
-import { useStore } from '../state/store';
+import { useCore } from '../state/core';
 import { modelLabel } from '../state/serverConfig';
 
 /** Choix rapide du modèle, depuis la zone de saisie (les réglages complets restent à part). */
 export default function ModelPicker() {
-  const { settings, configured, updateSettings, setView, busy, models, serverConfig } = useStore();
+  const { settings, configured, updateSettings, setView, busy, models, serverConfig } = useCore();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
@@ -43,7 +43,7 @@ export default function ModelPicker() {
               <Loader2 className="h-3 w-3 animate-spin" /> Chargement des modèles…
             </p>
           )}
-          {models && !models.length && <p className="px-2 py-1.5 text-brand-700">Aucun modèle autorisé pour votre clé.</p>}
+          {models && !models.length && <p className="px-2 py-1.5 text-danger-700">Aucun modèle autorisé pour votre clé.</p>}
           {models?.map((m) => (
             <button
               key={m.id}

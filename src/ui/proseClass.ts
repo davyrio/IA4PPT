@@ -1,0 +1,3 @@
+/** Mise en forme du texte des réponses. */
+export const PROSE =
+  'prose prose-sm max-w-none text-ink-900 dark:prose-invert dark:text-ink-100 prose-headings:font-semibold prose-headings:text-ink-900 dark:prose-headings:text-ink-50 prose-h1:text-base prose-h2:text-[15px] prose-h3:text-sm prose-p:my-2 prose-p:leading-relaxed prose-li:my-0.5 prose-ul:my-2 prose-ol:my-2 prose-strong:text-ink-900 dark:prose-strong:text-ink-50 prose-code:rounded prose-code:bg-ink-100 prose-code:px-1 prose-code:py-0.5 prose-code:before:content-none prose-code:after:content-none dark:prose-code:bg-ink-800 prose-table:text-xs prose-th:px-2 prose-td:px-2';

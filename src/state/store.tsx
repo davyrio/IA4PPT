@@ -1,11 +1,11 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LLMClient, ChatMessage, ConnectorTools, lastThought, LLMProgress, progressLine } from '../llm/client';
-import { Attachment, recallAttachment, rememberAttachment } from '../llm/attachments';
-import { LLMSettings, loadSettings, saveSettings, isConfigured } from './settings';
+import { Attachment, rememberAttachment } from '../llm/attachments';
+import { LLMSettings, isConfigured } from './settings';
 import { Conversation, Message, emptyConversation, loadConversation, newId, resumed, saveConversation } from './conversation';
 import { isCurrentDocument, listHistory, loadFromHistory, refreshDocumentUrl } from './history';
-import { Budget, fetchBudget, onUsage } from '../llm/usage';
-import { eligibleModels, fetchServerConfig, reviewModel, ServerConfig } from './serverConfig';
+import { Budget } from '../llm/usage';
+import { reviewModel, ServerConfig } from './serverConfig';
 import { fetchLibrary, LibrarySummary } from './library';
 import type { LLMModel } from '../llm/client';
 import { loadTemplate, TemplateState } from '../office/templateLoader';
@@ -37,17 +37,18 @@ import { greeting, scanDeck, structuralRole, usesCharter } from '../edit/scan';
 import { hasMaster, installCharter, removeStarter } from '../office/charter';
 import { draftSource, outlineSources, planOf, readSource, rewriteSource, Rewritten, Source } from '../edit/convert';
 import type { AnySpec } from '../render/specs';
-import { connectorLogin, connectorLogout, listUserConnectors, UserConnector } from '../connectors/client';
-import { fetchSkill, fetchSkills, SkillAccessError } from '../skills/client';
-import { serviceChanges, serviceGaps, ServiceGap, withSkill } from '../skills/services';
-import { setActiveSkill } from '../skills/active';
+import { listUserConnectors, UserConnector } from '../connectors/client';
+import { serviceGaps, ServiceGap, withSkill } from '../skills/services';
 import { skillChatPrompt, skillPlanPrompt, skillWritePrompt } from '../skills/prompt';
 import type { SkillDef, SkillSummary } from '../skills/types';
-import { connectorToolkit, toolDataOf, toolResult, ToolUse } from '../connectors/tools';
-import { dataToolkit, givenValue, mergeToolkits, wantedInfo } from '../data/tools';
+import { connectorToolkit, toolDataOf, ToolUse } from '../connectors/tools';
+import { givenValue, mergeToolkits } from '../data/tools';
 import { addGiven, hasData, setDataScope } from '../data/session';
-import { figuresText, resolveOutline, skillEvaluator } from '../skills/figures';
-import { blocking, missingText, Need, readNeeds } from '../skills/needs';
+import { resolveOutline } from '../skills/figures';
+import { blocking, missingText } from '../skills/needs';
+import { conversationAttachments, factsOf, fullAttachments, localTools, needsOf } from '../skills/session';
+import { Core, CoreCtx } from './core';
+import { useShared } from './useShared';
 
 /** Identifiants des diapositives, dans l'ordre de la présentation. */
 const existingSlideIds = () =>
@@ -112,51 +113,6 @@ export function latestPlanId(messages: Message[]): string | undefined {
   return undefined;
 }
 
-/**
- * Fichiers joints d'un message, complets s'ils sont encore en mémoire ; sinon une mention
- * (le document n'en garde que le nom).
- */
-export function fullAttachments(m: Message): Attachment[] | undefined {
-  if (!m.attachments?.length) return undefined;
-  return m.attachments.map(
-    (a) => recallAttachment(a.id) ?? { ...a, kind: 'text', text: '(Contenu non disponible : le volet a été rechargé. Demandez à l\'utilisateur de joindre à nouveau ce fichier si besoin.)' }
-  );
-}
-
-/** Tous les fichiers joints de la conversation (pour le plan et la rédaction). */
-export function conversationAttachments(messages: Message[]): Attachment[] {
-  return messages.flatMap((m) => fullAttachments(m) ?? []);
-}
-
-/** Tout ce qui a été dit, joint, consulté ou calculé : sert à repérer un chiffre sans origine. */
-function factsOf(messages: Message[], skill?: SkillDef): string {
-  const seen = messages.flatMap((m) => m.tools ?? []).map((u) => toolResult(u.id) ?? '');
-  return [...messages.map((m) => m.content), ...conversationAttachments(messages).map((a) => a.text ?? ''), ...seen, skill ? skill.instructions + figuresText(skill) : ''].join('\n');
-}
-
-/** Données attendues par le Skill, face à ce que la conversation a déjà. */
-export function needsOf(skill: SkillDef | undefined, messages: Message[], connectors: UserConnector[] | null | undefined, off: string[]): Need[] {
-  if (!skill?.inputs.length) return [];
-  return readNeeds(skill, {
-    ev: skillEvaluator(skill),
-    files: conversationAttachments(messages).filter((a) => recallAttachment(a.id)).map((a) => a.name),
-    uses: messages.flatMap((m) => m.tools ?? []),
-    skills: skill.links?.skills,
-    nameOf: (id) => skill.links?.connectors.find((c) => c.id === id)?.name ?? id,
-    connectors: !connectors ? null : connectors.map((c) => ({ id: c.id, name: c.name, usable: c.connected && !off.includes(c.id) })),
-  });
-}
-
-/** Lecture des classeurs joints et calculs, pour l'IA. */
-function localTools(messages: Message[], skill: SkillDef | undefined, connected = false) {
-  const slides = skill?.outline.sections.flatMap((s) => s.slides) ?? [];
-  return dataToolkit({
-    figures: skill?.figures ?? [],
-    wanted: wantedInfo(skill?.figures ?? [], slides.flatMap((x) => [x.data, x.message, x.title, x.condition])),
-    calc: connected || !!skill?.figures.length || hasData(),
-    source: () => factsOf(messages),
-  });
-}
 /** Mêmes outils pour une rédaction hors conversation (plan, diapositives). */
 function writerTools(messages: Message[], skill: SkillDef | undefined): ConnectorTools | undefined {
   const kit = hasData() ? localTools(messages, skill) : null;
@@ -180,7 +136,7 @@ function toChatMessages(history: Message[]): ChatMessage[] {
     }));
 }
 
-export type View = 'chat' | 'settings' | 'diagnostics' | 'charter' | 'history' | 'admin';
+export type View = 'chat' | 'settings' | 'diagnostics' | 'charter' | 'history';
 
 interface Store {
   view: View;
@@ -398,16 +354,23 @@ const Ctx = createContext<Store | null>(null);
 const CONTEXT_MESSAGES = 30;
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [userSettings, setSettings] = useState<LLMSettings>(loadSettings);
-  const userRef = useRef(userSettings);
-  userRef.current = userSettings;
-  const configured = isConfigured(userSettings);
-  const [view, setView] = useState<View>(() => (location.hash.startsWith('#admin') ? 'admin' : isConfigured(loadSettings()) ? 'chat' : 'settings'));
   const [conversation, setConversation] = useState<Conversation>(loadConversation);
+  const conversationRef = useRef(conversation);
+  conversationRef.current = conversation;
+  const connectorsRef = useRef<UserConnector[] | null | undefined>(undefined);
+  const activeSkill = useRef<SkillDef>();
+  const shared = useShared({ conversation, setConversation, conversationRef, connectorsRef, activeSkill });
+  const { userRef, userSettings, settings, configured, updateSettings, connectors, setConnectors, markLoggedOut, loadSkill } = shared;
+  const { services, skills, refreshSkills, skill, pickSkill, recheckAccess, serverConfig, models, modelBlocker, budget, refreshConnectors, loginConnector, logoutConnector, toggleConnector } = shared;
+  const [view, setView] = useState<View>(() => (configured ? 'chat' : 'settings'));
+  // Bibliothèque de diapositives : relue toutes les 5 minutes, comme la configuration
+  useEffect(() => {
+    const load = () => void fetchLibrary().then(setLibrary);
+    load();
+    const every = window.setInterval(load, 5 * 60000);
+    return () => window.clearInterval(every);
+  }, []);
   const [busy, setBusy] = useState(false);
-  const [connectors, setConnectors] = useState<UserConnector[] | null | undefined>(undefined);
-  const connectorsRef = useRef(connectors);
-  connectorsRef.current = connectors;
   const [template, setTemplate] = useState<TemplateState>({ status: 'loading' });
   const [reviewing, setReviewing] = useState(false);
   const [building, setBuilding] = useState<Store['building']>(null);
@@ -416,109 +379,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   /** Ajout ou modification décidés par l'assistant, lancés une fois sa réponse terminée */
   const [pendingAction, setPendingAction] = useState<Exclude<ChatAction, { type: 'plan' }> | null>(null);
   const [selected, setSelected] = useState<SelectedSlide | null>(null);
-  const [budget, setBudget] = useState<Budget | null | undefined>(undefined);
-  const [serverConfig, setServerConfig] = useState<ServerConfig | null | undefined>(undefined);
   const [library, setLibrary] = useState<LibrarySummary | null | undefined>(undefined);
-  const conversationRef = useRef(conversation);
-  conversationRef.current = conversation;
-  const [skills, setSkills] = useState<SkillSummary[] | null | undefined>(undefined);
-  const refreshSkills = useCallback(() => fetchSkills().then(setSkills, () => setSkills(null)), []);
-  // Skill de la conversation : relu quand il change et avant chaque réponse (l'administrateur a pu le modifier)
-  const skillRef = conversation.skill;
-  const [skillDef, setSkillDef] = useState<{ id: string; def?: SkillDef; error?: string } | null>(null);
-  const activeSkill = useRef<SkillDef | undefined>();
-  const loadSkill = useCallback(async (ref: Conversation['skill']): Promise<SkillDef | undefined> => {
-    if (!ref) {
-      activeSkill.current = undefined;
-      setActiveSkill(undefined);
-      setSkillDef(null);
-      return undefined;
-    }
-    if (activeSkill.current?.id !== ref.id) activeSkill.current = undefined;
-    try {
-      const def = await fetchSkill(ref.id, ref.code);
-      activeSkill.current = def;
-      setActiveSkill(def);
-      setSkillDef({ id: ref.id, def });
-    } catch (e) {
-      // Droit retiré : le Skill ne s'applique plus. Serveur momentanément injoignable : la version déjà lue reste utilisée
-      if (e instanceof SkillAccessError && e.denied) {
-        activeSkill.current = undefined;
-        setActiveSkill(undefined);
-      }
-      setSkillDef({ id: ref.id, def: activeSkill.current, error: e instanceof Error ? e.message : String(e) });
-    }
-    return activeSkill.current;
-  }, []);
-  useEffect(() => {
-    void loadSkill(skillRef);
-  }, [skillRef?.id, skillRef?.code, loadSkill]); // eslint-disable-line react-hooks/exhaustive-deps
-  const skill = useMemo<Store['skill']>(() => (skillRef ? { ref: skillRef, def: skillDef?.id === skillRef.id ? skillDef.def : undefined, error: skillDef?.id === skillRef.id ? skillDef.error : undefined } : null), [skillRef, skillDef]);
-  // Connecteurs et recherche web voulus par le Skill : jamais enregistrés dans les réglages
-  const settings = useMemo(() => withSkill(userSettings, skill?.def, connectors), [userSettings, skill, connectors]);
-  const services = useMemo(() => ({ ...serviceChanges(userSettings, skill?.def, connectors), gaps: serviceGaps(skill?.def, connectors) }), [userSettings, skill, connectors]);
-  const pickSkill = useCallback<Store['pickSkill']>((s) => {
-    const skill = s ? { id: s.id, name: s.name, ...(s.enabled ? {} : { code: s.code }) } : undefined;
-    // Posé tout de suite : la demande peut partir dans la foulée (« /Skill demande »)
-    conversationRef.current = { ...conversationRef.current, skill, waived: undefined };
-    setConversation((c) => ({ ...c, updatedAt: new Date().toISOString(), skill, waived: undefined }));
-  }, []);
-  // Données des calculs : classeurs et balances de cette conversation seulement
-  useEffect(() => setDataScope(conversation.id, conversationAttachments(conversation.messages)), [conversation.id, conversation.messages]);
   /** Demande de l'utilisateur donnée au rédacteur, précédée de la méthode du Skill. */
   const briefOf = useCallback((messages: Message[], max: number) => (activeSkill.current ? skillWritePrompt(activeSkill.current) : '') + transcriptOf(messages).slice(-max), []);
-  const [userModels, setUserModels] = useState<LLMModel[] | null>(null);
 
-  // Configuration du serveur (modèles autorisés) : au démarrage puis toutes les 5 minutes
-  useEffect(() => {
-    const load = () => {
-      fetchServerConfig().then(setServerConfig);
-      fetchLibrary().then(setLibrary);
-      void refreshSkills();
-    };
-    load();
-    const every = window.setInterval(load, 5 * 60000);
-    return () => window.clearInterval(every);
-  }, [refreshSkills]);
-  // Modèles de la clé de l'utilisateur
-  useEffect(() => {
-    if (!isConfigured(settings)) return setUserModels(null);
-    LLMClient.listModels(settings.endpoint, settings.apiKey)
-      .then(setUserModels)
-      .catch(() => setUserModels(null));
-  }, [settings.endpoint, settings.apiKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const models = useMemo(() => (userModels && serverConfig !== undefined ? eligibleModels(userModels, serverConfig) : null), [userModels, serverConfig]);
-  const modelBlocker = models && !models.length ? "Aucun modèle de votre clé n'est autorisé pour PowerPoint. Demandez à l'administrateur InexIA d'en ouvrir un." : null;
-  // Modèle choisi devenu non autorisé : bascule sur le modèle par défaut (ou le premier autorisé)
-  useEffect(() => {
-    if (!models?.length || models.some((m) => m.id === settings.model)) return;
-    const preferred = serverConfig?.models.default && models.some((m) => m.id === serverConfig.models.default) ? serverConfig.models.default : models[0].id;
-    updateSettings({ ...userSettings, model: preferred });
-  }, [models]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Budget de la clé : au démarrage, après chaque appel (regroupés) et toutes les 5 minutes
-  const budgetTimer = useRef<number>();
-  const refreshBudget = useCallback(() => {
-    if (!isConfigured(settings)) return setBudget(undefined);
-    fetchBudget(settings)
-      .then(setBudget)
-      .catch(() => setBudget(undefined));
-  }, [settings]);
-  useEffect(() => {
-    refreshBudget();
-    const every = window.setInterval(refreshBudget, 5 * 60000);
-    return () => window.clearInterval(every);
-  }, [refreshBudget]);
-  // Coût de chaque appel ajouté à la conversation en cours
-  useEffect(
-    () =>
-      onUsage((cost) => {
-        setConversation((c) => ({ ...c, cost: (c.cost ?? 0) + cost }));
-        window.clearTimeout(budgetTimer.current);
-        budgetTimer.current = window.setTimeout(refreshBudget, 4000);
-      }),
-    [refreshBudget]
-  );
   const [slideTask, setSlideTask] = useState<SlideTask | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const batchEditRef = useRef<((indexes: number[], request: string, content?: string) => Promise<void>) | null>(null);
@@ -574,11 +438,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!busy) saveConversation(conversation);
   }, [conversation, busy]);
 
-  const updateSettings = useCallback((s: LLMSettings) => {
-    saveSettings(s);
-    setSettings(s);
-  }, []);
-
   const patchMessage = (id: string, patch: Partial<Message> | ((m: Message) => Partial<Message>)) =>
     setConversation((c) => ({
       ...c,
@@ -632,10 +491,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setBusy(false);
       }
     },
-    [profile]
+    [profile, userRef]
   );
-
-  const markLoggedOut = useCallback((id: string) => setConnectors((cs) => cs?.map((c) => (c.id === id ? { ...c, connected: false } : c))), []);
 
   /**
    * Outils des connecteurs pour une rédaction hors conversation (modification de diapositive) ;
@@ -661,7 +518,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         },
       };
     },
-    [connectors, markLoggedOut]
+    [connectors, markLoggedOut, userRef]
   );
   /** Dernière action sur une diapositive : résultat, consultations, conversation du plan concerné */
   const lastSlideResult = useRef<{ r: ActionResult; uses: ToolUse[]; hostId?: string; change?: string } | null>(null);
@@ -780,7 +637,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       else if (action && deck) setPendingAction(action);
     },
-    [settings, template, runPlan, connectors, markLoggedOut, loadSkill]
+    [settings, template, runPlan, connectors, markLoggedOut, loadSkill, setConnectors, userRef]
   );
 
   const regeneratePlan = useCallback(async () => {
@@ -2372,53 +2229,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [conversation.messages, busy, template]
   );
 
-  const refreshConnectors = useCallback(async () => {
-    try {
-      setConnectors(await listUserConnectors());
-    } catch {
-      setConnectors(null);
-    }
-  }, []);
-  useEffect(() => {
-    refreshConnectors();
-  }, [refreshConnectors]);
-  const loginConnector = useCallback(
-    async (id: string) => {
-      try {
-        await connectorLogin(id);
-        await refreshConnectors();
-        return null;
-      } catch (e) {
-        await refreshConnectors();
-        return e instanceof Error ? e.message : String(e);
-      }
-    },
-    [refreshConnectors]
-  );
-  const logoutConnector = useCallback(
-    async (id: string) => {
-      await connectorLogout(id).catch(() => undefined);
-      await refreshConnectors();
-    },
-    [refreshConnectors]
-  );
-  const toggleConnector = useCallback(
-    (id: string) => {
-      const off = userSettings.connectorsOff.includes(id) ? userSettings.connectorsOff.filter((x) => x !== id) : [...userSettings.connectorsOff, id];
-      updateSettings({ ...userSettings, connectorsOff: off });
-    },
-    [userSettings, updateSettings]
-  );
-  const recheckAccess = useCallback(async () => {
-    await Promise.all([refreshConnectors(), loadSkill(conversationRef.current.skill)]);
-  }, [refreshConnectors, loadSkill]);
-
   const value = useMemo<Store>(
     () => ({ view, setView, settings: userSettings, live: settings, services, recheckAccess, configured, skills, refreshSkills, skill, pickSkill, goWithout, giveValues, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
     [view, userSettings, settings, services, recheckAccess, configured, skills, refreshSkills, skill, pickSkill, goWithout, giveValues, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
   );
 
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <CoreCtx.Provider value={value as Core}>
+      <Ctx.Provider value={value}>{children}</Ctx.Provider>
+    </CoreCtx.Provider>
+  );
 }
 
 export function useStore(): Store {

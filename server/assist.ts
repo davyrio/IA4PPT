@@ -26,6 +26,8 @@ const TOOL = {
           description: 'Seulement les champs modifiés',
           properties: {
             mode: { type: 'string', enum: ['fixed', 'free'] },
+            context: { type: 'string', enum: ['any', 'mail', 'draft', 'event'], description: 'Skill Outlook seulement' },
+            output: { type: 'string', enum: ['answer', 'draft', 'invitation'], description: 'Skill Outlook seulement' },
             name: { type: 'string' },
             description: { type: 'string' },
             instructions: { type: 'string' },

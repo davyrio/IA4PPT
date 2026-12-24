@@ -84,7 +84,7 @@ export default function SlideBar() {
   const running = slideTask?.running;
   const result = slideTask && (
     <div className="my-1 flex items-start gap-2 rounded-lg bg-ink-50 px-2 py-1.5 dark:bg-ink-900">
-      {running ? <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-brand-500" /> : slideTask.error ? <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-600" /> : <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />}
+      {running ? <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-brand-500" /> : slideTask.error ? <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-600" /> : <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />}
       <div className="min-w-0 flex-1">
         <p className="text-ink-800 dark:text-ink-100">
           {slideTask.label}
@@ -98,7 +98,7 @@ export default function SlideBar() {
           )}
         </p>
         {running && <RunningLine since={slideTask.since} thought={slideTask.thought} />}
-        {slideTask.error && <p className="text-brand-700 dark:text-brand-100">{slideTask.error}</p>}
+        {slideTask.error && <p className="text-danger-700 dark:text-danger-100">{slideTask.error}</p>}
         {!running && selected?.planSlideId && selected.id === slideTask.slideId && isLocked(selected.planSlideId) && (
           <button className="underline underline-offset-2" onClick={() => setSlideLock(selected.planSlideId!, false)}>
             Retirer la protection

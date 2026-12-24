@@ -17,7 +17,8 @@ import {
   testConnectorApi,
   updateConnector,
 } from '../api';
-import { Badge, Card, Empty, Field, Loading, Notice, Page, Row, Spinner, Switch } from './kit';
+import { AppBadge, Badge, Card, Empty, Field, Loading, Notice, Page, Row, Spinner, Switch } from './kit';
+import { APP_IDS, APPS } from '../../apps/app';
 import { go, useAdmin, when } from './hooks';
 
 /**
@@ -100,6 +101,7 @@ function ConnectorList() {
               <tr className="border-b border-ink-100 dark:border-ink-800">
                 <th className="px-5 py-2.5">Connecteur</th>
                 <th className="py-2.5">Authentification</th>
+                <th className="py-2.5">Applications</th>
                 <th className="py-2.5">Outils</th>
                 <th className="py-2.5">Utilisateurs</th>
                 <th className="px-5 py-2.5 text-right">Proposé aux utilisateurs</th>
@@ -119,6 +121,9 @@ function ConnectorList() {
                   </td>
                   <td className="py-3">
                     <Badge tone={MODE[c.auth.mode].tone}>{MODE[c.auth.mode].label}</Badge>
+                  </td>
+                  <td className="py-3">
+                    <span className="flex gap-1">{(c.apps ?? APP_IDS).map((a) => <AppBadge key={a} app={a} />)}</span>
                   </td>
                   <td className="py-3 text-ink-600 dark:text-ink-300">{c.allowedTools ? `${c.allowedTools.length} choisis` : 'Lecture seule'}</td>
                   <td className="py-3 tabular-nums text-ink-600 dark:text-ink-300">{c.auth.mode === 'oauth' ? `${data.connected[c.id] ?? 0} connecté${(data.connected[c.id] ?? 0) > 1 ? 's' : ''}` : 'Tous'}</td>
@@ -589,6 +594,20 @@ function ConnectorDetail({ id }: { id: string }) {
               )}
             </Card>
           )}
+
+          <Card title="Applications" description="Où ce connecteur est proposé.">
+            <div className="space-y-2.5">
+              {APP_IDS.map((a) => {
+                const apps = c.apps ?? APP_IDS;
+                return (
+                  <label key={a} className="flex items-center gap-3 text-[13.5px]">
+                    <Switch checked={apps.includes(a)} disabled={saving} onChange={(v) => save({ apps: APP_IDS.filter((x) => (x === a ? v : apps.includes(x))) }, `${c.name} ${v ? 'est proposé' : "n'est plus proposé"} dans ${APPS[a].name}.`)} label={`Proposer dans ${APPS[a].name}`} />
+                    {APPS[a].name}
+                  </label>
+                );
+              })}
+            </div>
+          </Card>
 
           <Card title="Utilisation">
             <dl className="-my-2 divide-y divide-ink-100 dark:divide-ink-800">

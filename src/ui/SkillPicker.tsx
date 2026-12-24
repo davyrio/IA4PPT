@@ -1,5 +1,6 @@
 import { BookOpenCheck, Check, Circle, Loader2, Paperclip, X } from 'lucide-react';
-import { needsOf, useStore } from '../state/store';
+import { needsOf } from '../skills/session';
+import { useCore } from '../state/core';
 import { useDataVersion } from '../data/session';
 import { matchInputs } from '../skills/client';
 import type { SkillSummary } from '../skills/types';
@@ -37,7 +38,7 @@ export function SkillList({ list, empty, active, onPick }: { list: SkillSummary[
 
 /** Skill de la conversation, au-dessus de la zone de saisie : ce qu'il attend et ce qui est déjà fourni. */
 export function SkillChip({ files, onAttach }: { files: string[]; onAttach: () => void }) {
-  const { skill, pickSkill, connectors, live, conversation, busy } = useStore();
+  const { skill, pickSkill, connectors, live, conversation, busy } = useCore();
   useDataVersion();
   if (!skill) return null;
   const { ref, def, error } = skill;

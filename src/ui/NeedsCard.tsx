@@ -3,10 +3,10 @@ import { AlertTriangle, Check, Loader2, Paperclip, Plug, RotateCcw } from 'lucid
 import { useDataVersion } from '../data/session';
 import { CAUSE_TEXT } from '../connectors/errors';
 import { blocking, lastingErrors } from '../skills/needs';
-import { needsOf, useStore } from '../state/store';
+import { needsOf } from '../skills/session';
+import { useStore } from '../state/store';
 
-/** Demande d'ouverture du choix de fichier de la zone de saisie. */
-export const ATTACH_EVENT = 'inexia-attach';
+import { ATTACH_EVENT } from './events';
 
 const BTN = 'inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-2.5 py-1.5 text-xs font-medium text-ink-700 hover:bg-ink-50 disabled:opacity-50 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-200 dark:hover:bg-ink-800';
 
@@ -72,7 +72,7 @@ export default function NeedsCard() {
           <li key={n.input.id}>
             <p className="font-medium text-ink-800 dark:text-ink-100">
               {n.input.label}
-              {n.input.missing === 'stop' && <span className="font-normal text-brand-700 dark:text-brand-100"> (indispensable)</span>}
+              {n.input.missing === 'stop' && <span className="font-normal text-danger-700 dark:text-danger-100"> (indispensable)</span>}
             </p>
             {n.input.hint && <p className="text-ink-500">{n.input.hint}</p>}
             {n.slides.length > 0 && (
@@ -104,7 +104,7 @@ export default function NeedsCard() {
           </div>
         </details>
       )}
-      {error && <p className="mt-1.5 text-brand-700 dark:text-brand-100">{error}</p>}
+      {error && <p className="mt-1.5 text-danger-700 dark:text-danger-100">{error}</p>}
       <div className="mt-2.5 flex flex-wrap gap-1.5">
         {offline.map((c) => (
           <button key={c.id} className={BTN} disabled={busy || !!connecting} onClick={() => void connect(c.id)}>

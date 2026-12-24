@@ -21,7 +21,7 @@ export default function SlideDataField({ slide, figures, trial, onChange }: { sl
       <textarea className="field min-h-24 whitespace-pre font-mono text-[12px]" spellCheck={false} value={slide.data} onChange={(e) => onChange(e.target.value)} />
       {slide.data.trim() && !usable && <p className="mt-1 text-[12px] text-amber-700 dark:text-amber-400">Avec ce modèle, l'IA rédige à partir des données. Tableau, comparaison, graphique, chiffres clés et cartes sont remplis directement.</p>}
       {grid?.errors.map((e) => (
-        <p key={e} className="mt-1 text-[12px] text-brand-700 dark:text-brand-100">{e}</p>
+        <p key={e} className="mt-1 text-[12px] text-danger-700 dark:text-danger-100">{e}</p>
       ))}
       {trial.book && grid && !grid.errors.length && (
         <div className="mt-2 overflow-x-auto rounded-lg border border-ink-200 dark:border-ink-700">

@@ -1,8 +1,9 @@
 import { eligibleModels, fetchServerConfig } from '../../state/serverConfig';
-import { useEffect, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { z } from 'zod';
 import { CheckCircle2, Eye, EyeOff, Loader2, RefreshCw, XCircle, Zap } from 'lucide-react';
-import { useStore } from '../../state/store';
+import { useCore } from '../../state/core';
+import { currentApp, appName } from '../../apps/current';
 import { LLMSettings } from '../../state/settings';
 import { LLMClient, LLMModel } from '../../llm/client';
 
@@ -14,8 +15,9 @@ const ProbeSchema = z.object({
   parties: z.array(z.string()).min(2).max(4),
 });
 
-export default function SettingsView() {
-  const { settings, updateSettings, setView } = useStore();
+export default function SettingsView({ children }: { children?: ReactNode }) {
+  const slides = currentApp === 'powerpoint';
+  const { settings, updateSettings, setView } = useCore();
   const [draft, setDraft] = useState<LLMSettings>(settings);
   const [showKey, setShowKey] = useState(false);
   const [models, setModels] = useState<LLMModel[]>([]);
@@ -36,7 +38,7 @@ export default function SettingsView() {
       const cfg = await fetchServerConfig();
       const list = eligibleModels(await LLMClient.listModels(draft.endpoint, draft.apiKey), cfg);
       setModels(list);
-      if (!list.length) setModelsError("Aucun des modèles de cette clé n'est autorisé pour PowerPoint : demandez à l'administrateur InexIA.");
+      if (!list.length) setModelsError(`Aucun des modèles de cette clé n'est autorisé pour ${appName} : demandez à l'administrateur InexIA.`);
       const preferred = cfg?.models.default && list.some((m) => m.id === cfg.models.default) ? cfg.models.default : list[0]?.id;
       if (!list.some((m) => m.id === draft.model)) setDraft((d) => ({ ...d, model: preferred ?? '' }));
     } catch (e) {
@@ -122,7 +124,7 @@ export default function SettingsView() {
               {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
-          <p className="mt-1 text-[11px] text-ink-400">Enregistrée sur ce poste uniquement, jamais dans le document.</p>
+          <p className="mt-1 text-[11px] text-ink-400">Enregistrée sur ce poste uniquement, {slides ? 'jamais dans le document' : 'jamais dans vos mails'}.</p>
         </div>
 
         <div>
@@ -140,7 +142,7 @@ export default function SettingsView() {
               <RefreshCw className={`h-4 w-4 ${loadingModels ? 'animate-spin' : ''}`} />
             </button>
           </div>
-          {modelsError && <p className="mt-1 text-[11px] text-brand-600">{modelsError}</p>}
+          {modelsError && <p className="mt-1 text-[11px] text-danger-600">{modelsError}</p>}
           {!modelsError && models.length > 0 && <p className="mt-1 text-[11px] text-ink-400">{models.length} modèles disponibles pour cette clé.</p>}
         </div>
 
@@ -148,7 +150,7 @@ export default function SettingsView() {
           <ul className="space-y-1.5 rounded-lg border border-ink-100 p-3 dark:border-ink-800">
             {tests.map((t) => (
               <li key={t.label} className="flex items-start gap-2 text-xs">
-                {t.ok ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-600" />}
+                {t.ok ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" /> : <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-600" />}
                 <span>
                   <span className="font-medium">{t.label}</span>
                   <span className="text-ink-500 dark:text-ink-400"> — {t.detail}</span>
@@ -173,18 +175,18 @@ export default function SettingsView() {
           checked={draft.webSearch}
           onChange={(v) => setDraft({ ...draft, webSearch: v })}
         />
-        <Toggle
+        {slides && <Toggle
           label="Créer les diapositives directement"
           hint="La création démarre dès que le plan est rédigé ; le plan reste modifiable pour recréer."
           checked={draft.directBuild}
           onChange={(v) => setDraft({ ...draft, directBuild: v })}
-        />
-        <Toggle
+        />}
+        {slides && <Toggle
           label="Visuels de la trame graphique"
           hint="Frises, pyramide, SWOT, cartes à pictogrammes… quand le nombre d'éléments s'y prête ; sinon, mise en page composée."
           checked={draft.visuals}
           onChange={(v) => setDraft({ ...draft, visuals: v })}
-        />
+        />}
         <div>
           <label className="label">API du proxy</label>
           <select className="field" value={draft.api} onChange={(e) => setDraft({ ...draft, api: e.target.value as typeof draft.api })}>
@@ -196,7 +198,9 @@ export default function SettingsView() {
         </div>
       </section>
 
-      <section className="mt-6 space-y-4">
+      {children}
+
+      {slides && <section className="mt-6 space-y-4">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-500">Images libres de droits</h2>
         <p className="text-[11px] text-ink-500 dark:text-ink-400">
           Facultatif : sans clé, les zones d'image restent vides. Clés gratuites sur unsplash.com/developers et pexels.com/api.
@@ -214,7 +218,7 @@ export default function SettingsView() {
             />
           </div>
         ))}
-      </section>
+      </section>}
 
       <section className="mt-4">
         <div className="flex gap-2 pt-1">

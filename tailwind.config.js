@@ -10,8 +10,10 @@ export default {
         sans: ['"Segoe UI Variable Text"', '"Segoe UI"', 'system-ui', '-apple-system', 'sans-serif'],
       },
       colors: {
-        // Accent In Extenso (rouge de la charte), utilisé avec parcimonie
-        brand: {
+        // Accent de l'application ouverte (index.css) : rouge PowerPoint, bleu Outlook, neutre en administration
+        brand: Object.fromEntries([50, 100, 200, 500, 600, 700].map((n) => [n, `rgb(var(--brand-${n}) / <alpha-value>)`])),
+        // Erreurs : rouge quelle que soit l'application
+        danger: {
           50: '#FEF2F1',
           100: '#FDE3E1',
           500: '#EF483E',

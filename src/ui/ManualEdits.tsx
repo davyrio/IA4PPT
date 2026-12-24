@@ -132,7 +132,7 @@ function Notice({ edit: e }: { edit: ManualEdit }) {
         </p>
         {e.summary && !e.pending && <p className="text-ink-500">{e.summary}</p>}
         {locked && <p className="text-ink-500">Diapositive protégée : ni un nouveau plan ni « Recréer » ne l'écraseront.</p>}
-        {e.error && <p className="text-brand-700 dark:text-brand-100">Analyse impossible : {e.error}</p>}
+        {e.error && <p className="text-danger-700 dark:text-danger-100">Analyse impossible : {e.error}</p>}
         {!e.pending && (
           <p className="mt-0.5 flex flex-wrap gap-x-3">
             {meaning && (

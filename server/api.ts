@@ -312,7 +312,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
     try {
       return redirect(res, authorizeUrl(url.searchParams, req));
     } catch (e) {
-      return redirect(res, `/auth-callback?error=start&error_description=${encodeURIComponent(e instanceof Error ? e.message : String(e))}`);
+      return redirect(res, `/auth-callback?error=start&state=${encodeURIComponent(url.searchParams.get('state') ?? '')}&error_description=${encodeURIComponent(e instanceof Error ? e.message : String(e))}`);
     }
   }
   if (p.startsWith('/api/microsoft/')) {

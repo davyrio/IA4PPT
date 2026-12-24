@@ -125,3 +125,20 @@ test("volet Outlook : aucune dépendance à l'état de PowerPoint", () => {
   assert.ok(seen.size > 50);
   assert.equal(seen.get(path.join('src', 'state', 'store.tsx')), undefined);
 });
+
+/** Exécute la page de retour de Microsoft, dans l'Outlook décrit. */
+function callback(opener: boolean, office: boolean) {
+  const html = fs.readFileSync('public/auth-callback.html', 'utf8');
+  const code = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
+  const seen = { opener: 0, office: 0, closed: 0 };
+  const Office = office ? { onReady: (f: () => void) => f(), context: { ui: { messageParent: (m: string) => (assert.equal(JSON.parse(m).code, 'abc'), seen.office++) } } } : undefined;
+  const window = { Office, close: () => seen.closed++, opener: opener ? { postMessage: (_: unknown, to: string) => (assert.equal(to, 'https://localhost:3000'), seen.opener++) } : null };
+  vm.runInNewContext(code, { window, Office, URLSearchParams, location: { search: '?code=abc&state=s', origin: 'https://localhost:3000' }, history: {}, document: { getElementById: () => ({}) }, setTimeout: (f: () => void) => f() });
+  return seen;
+}
+
+test('retour de Microsoft : le volet est prévenu même si la fenêtre parente est Outlook', () => {
+  assert.deepEqual(callback(true, true), { opener: 1, office: 1, closed: 0 });
+  assert.deepEqual(callback(false, true), { opener: 0, office: 1, closed: 0 });
+  assert.deepEqual(callback(true, false), { opener: 1, office: 0, closed: 0 });
+});

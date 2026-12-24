@@ -8,7 +8,7 @@ import type { UserToken } from './vault.ts';
 /**
  * Compte Microsoft de l'utilisateur (Outlook), avec l'accord « au nom de » (OBO).
  *
- *   1. le volet tire un secret PKCE et un état, qu'il garde, et ouvre /api/microsoft/start dans une
+ *   1. le volet tire un secret PKCE et un état, qu'il garde, et ouvre /auth-start.html puis /api/microsoft/start dans une
  *      fenêtre ; elle part sur la page de connexion de Microsoft ;
  *   2. Microsoft revient sur /auth-callback, qui remet le code au seul volet ayant ouvert la fenêtre.
  *      Un lien de connexion envoyé à quelqu'un d'autre ne rattache donc jamais sa boîte à une autre session ;

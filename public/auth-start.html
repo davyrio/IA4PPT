@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>InexIA · Connexion Microsoft</title>
+    <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 14px/1.5 'Segoe UI', system-ui, sans-serif; color: #6b7280; background: #f7f7f8; }
+    </style>
+  </head>
+  <body>
+    <p>Ouverture de la connexion Microsoft…</p>
+    <script>
+      // Première page de la fenêtre : Office.js y retient à quel Outlook elle appartient. Sans ce passage,
+      // la page de retour (/auth-callback) ne pourrait plus parler au volet.
+      var gone = false;
+      function go() {
+        if (gone) return;
+        gone = true;
+        var q = new URLSearchParams(location.search);
+        location.replace('/api/microsoft/start?' + new URLSearchParams({ state: q.get('state') || '', challenge: q.get('challenge') || '' }));
+      }
+      if (window.Office && Office.onReady) Office.onReady(go);
+      setTimeout(go, 4000);
+    </script>
+  </body>
+</html>

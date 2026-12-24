@@ -74,49 +74,67 @@ interface Back {
   message: string;
 }
 
-/** Fenêtre de connexion : rend le message de /auth-callback. */
-function loginWindow(url: string): Promise<Back> {
-  if (inOffice() && Office.context.ui?.displayDialogAsync)
-    return new Promise((resolve, reject) => {
-      Office.context.ui.displayDialogAsync(new URL(url, location.origin).href, { height: 70, width: 40, promptBeforeOpen: false }, (r) => {
-        if (r.status !== Office.AsyncResultStatus.Succeeded) return reject(new Error(`Fenêtre de connexion impossible à ouvrir (${r.error.message}).`));
-        const dialog = r.value;
-        dialog.addEventHandler(Office.EventType.DialogMessageReceived, (a) => {
-          // Seule notre page de retour est écoutée
-          if (!('message' in a) || (a.origin && a.origin !== location.origin)) return;
-          try {
-            const m = JSON.parse(a.message) as Back;
-            if (m.type !== 'inexia-microsoft') return;
-            dialog.close();
-            resolve(m);
-          } catch {
-            /* message d'une autre page */
-          }
-        });
-        dialog.addEventHandler(Office.EventType.DialogEventReceived, (a) => reject(new Error('error' in a && a.error === 12006 ? 'Connexion annulée.' : `Fenêtre de connexion interrompue (${'error' in a ? a.error : ''}).`)));
-      });
-    });
-  const popup = window.open(url, 'inexia-microsoft', 'width=540,height=720');
-  if (!popup) return Promise.reject(new Error('Fenêtre de connexion bloquée par le navigateur : autorisez-la, puis recommencez.'));
+const CLOSED = 'Fenêtre de connexion fermée avant la fin. Si Microsoft y affichait un message, il en donne la raison.';
+
+/**
+ * Fenêtre de connexion : rend le message de /auth-callback. Selon la version d'Outlook, il arrive par
+ * Office ou directement par le navigateur : les deux sont écoutés. Un message d'une autre connexion est ignoré.
+ */
+function loginWindow(url: string, state: string): Promise<Back> {
   return new Promise((resolve, reject) => {
+    let close = () => {};
+    let timer = 0;
     const stop = () => {
       window.clearInterval(timer);
       window.removeEventListener('message', on);
     };
-    const on = (e: MessageEvent) => {
-      if (e.origin !== location.origin || (e.data as Back)?.type !== 'inexia-microsoft') return;
+    const receive = (m: Back) => {
+      if (m?.type !== 'inexia-microsoft' || m.state !== state) return;
       stop();
-      resolve(e.data as Back);
+      resolve(m);
+      close();
     };
-    const timer = window.setInterval(() => {
-      if (!popup.closed) return;
-      // Le message peut arriver juste après la fermeture
-      window.setTimeout(() => {
-        stop();
-        reject(new Error('Connexion annulée.'));
-      }, 500);
-    }, 700);
+    const fail = (text: string) => {
+      stop();
+      reject(new Error(text));
+    };
+    // Le message peut arriver juste après la fermeture
+    const closed = () => window.setTimeout(() => fail(CLOSED), 600);
+    const on = (e: MessageEvent) => {
+      if (e.origin === location.origin) receive(e.data as Back);
+    };
     window.addEventListener('message', on);
+
+    if (inOffice() && Office.context.ui?.displayDialogAsync) {
+      Office.context.ui.displayDialogAsync(new URL(url, location.origin).href, { height: 70, width: 40, promptBeforeOpen: false }, (r) => {
+        if (r.status !== Office.AsyncResultStatus.Succeeded) return fail(`Fenêtre de connexion impossible à ouvrir (${r.error.message}).`);
+        const dialog = r.value;
+        close = () => dialog.close();
+        dialog.addEventHandler(Office.EventType.DialogMessageReceived, (a) => {
+          // Seule notre page de retour est écoutée
+          if (!('message' in a) || (a.origin && a.origin !== location.origin)) return;
+          try {
+            receive(JSON.parse(a.message) as Back);
+          } catch {
+            /* message d'une autre page */
+          }
+        });
+        dialog.addEventHandler(Office.EventType.DialogEventReceived, (a) => {
+          const code = 'error' in a ? a.error : 0;
+          if (code === 12006) closed();
+          else fail(`Fenêtre de connexion interrompue (code Office ${code}).`);
+        });
+      });
+      return;
+    }
+    const popup = window.open(url, 'inexia-microsoft', 'width=540,height=720');
+    if (!popup) return fail('Fenêtre de connexion bloquée par le navigateur : autorisez-la, puis recommencez.');
+    close = () => popup.close();
+    timer = window.setInterval(() => {
+      if (!popup.closed) return;
+      window.clearInterval(timer);
+      closed();
+    }, 700);
   });
 }
 
@@ -127,8 +145,7 @@ export async function login(): Promise<Account> {
   const verifier = random();
   const state = random();
   const challenge = url64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-  const m = await loginWindow(`${import.meta.env.BASE_URL}api/microsoft/start?${query({ state, challenge })}`);
-  if (m.state !== state) throw new Error('Réponse de connexion inattendue : recommencez.');
+  const m = await loginWindow(`${import.meta.env.BASE_URL}auth-start.html?${query({ state, challenge })}`, state);
   if (m.error) throw new Error(m.error === 'access_denied' ? 'Accès refusé dans la fenêtre Microsoft.' : m.message.split('Trace ID')[0].trim() || 'Connexion refusée par Microsoft.');
   const s = await api<{ clientId: string; tokenUrl: string; scope: string; redirectUri: string }>('microsoft/settings');
   let token: { access_token?: string; error_description?: string } = {};

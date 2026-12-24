@@ -22,31 +22,33 @@
       // Retour de Microsoft : le code n'est remis qu'au volet qui a ouvert cette fenêtre.
       var q = new URLSearchParams(location.search);
       var msg = { type: 'inexia-microsoft', code: q.get('code') || '', state: q.get('state') || '', error: q.get('error') || '', message: q.get('error_description') || '' };
-      history.replaceState && history.replaceState(null, '', '/auth-callback');
       function say(title, text) {
         document.getElementById('title').textContent = title;
         document.getElementById('text').textContent = text;
       }
       if (msg.error) say('Connexion impossible', msg.message.split('Trace ID')[0] || 'Relancez la connexion depuis InexIA.');
-      var sent = false;
-      function notify() {
-        if (sent) return;
-        if (window.opener) {
-          window.opener.postMessage(msg, location.origin);
-          sent = true;
-          if (!msg.error) setTimeout(function () { window.close(); }, 800);
-          return;
-        }
+      // La fenêtre parente peut être Outlook lui-même, qui ignore ce message : les deux voies sont
+      // toujours essayées. Le volet qui reçoit le code ferme la fenêtre ; elle ne se ferme jamais seule.
+      function toOpener() {
         try {
-          if (window.Office && Office.context && Office.context.ui && Office.context.ui.messageParent) {
-            Office.context.ui.messageParent(JSON.stringify(msg));
-            sent = true;
-          }
+          if (window.opener) window.opener.postMessage(msg, location.origin);
         } catch (e) {}
       }
-      if (window.Office && Office.onReady) Office.onReady(notify).catch(notify);
-      setTimeout(notify, 1500);
-      setTimeout(function () { if (!sent) say('Connexion à relancer', "Ouvrez la connexion depuis le volet InexIA d'Outlook."); }, 4000);
+      var told = false;
+      function toOffice() {
+        if (told) return;
+        try {
+          Office.context.ui.messageParent(JSON.stringify(msg));
+          told = true;
+        } catch (e) {}
+      }
+      toOpener();
+      if (window.Office && Office.onReady) Office.onReady(toOffice);
+      setTimeout(toOffice, 1500);
+      setTimeout(function () {
+        if (history.replaceState) history.replaceState(null, '', '/auth-callback');
+        if (!msg.error) say('Le volet ne répond pas', "Fermez cette fenêtre, puis relancez la connexion depuis InexIA. Repère : " + (told ? 'Outlook prévenu' : 'Outlook non joint') + (window.opener ? ', fenêtre parente présente.' : ', sans fenêtre parente.'));
+      }, 8000);
     </script>
   </body>
 </html>

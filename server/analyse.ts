@@ -45,7 +45,7 @@ export async function analyseSlide(input: { image?: Buffer; shapes: unknown[]; p
   const model = pickModel();
   const { endpoint, appKey } = readSecrets().litellm ?? {};
   if (!endpoint || !appKey) return { model, error: "Renseignez d'abord la clé LiteLLM de l'application." };
-  const system = `Tu aides l'administrateur d'InexIA PowerPoint à transformer une diapositive d'une trame graphique en visuel réutilisable.
+  const system = `Tu aides l'administrateur d'InexIA à transformer une diapositive d'une trame graphique en visuel réutilisable.
 Un visuel présente le contenu d'un modèle de diapositive : un nombre fixe d'éléments, chaque élément occupant une ou plusieurs zones de texte.
 Les zones de texte d'exemple (Lorem ipsum, « Votre titre ici », textes en anglais) deviennent des champs ; le titre de la diapositive, les consignes et les textes hors du visuel sont à retirer ; les pictogrammes et formes décoratives restent.
 ${FIELDS}

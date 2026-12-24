@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "skills:outlook": "node --experimental-strip-types --no-warnings scripts/install-skills.mjs",
     "cert": "mkcert -install && mkcert -key-file .cert/key.pem -cert-file .cert/cert.pem localhost 127.0.0.1",
     "prestart": "npm run cert",
     "start": "vite",

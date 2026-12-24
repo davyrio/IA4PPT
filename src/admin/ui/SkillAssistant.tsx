@@ -102,7 +102,7 @@ export default function SkillAssistant({ draft, setDraft, trial, setTrial, onLea
 
   return (
     <>
-      <Card title="Exemples" description="Un fichier source (Excel, CSV, PDF, Word) et la présentation attendue (PowerPoint). Ils sont transmis à l'IA pour cette conversation, puis oubliés : rien n'est enregistré sur le serveur."
+      <Card title="Exemples" description={`Un fichier source (Excel, CSV, PDF, Word) et ${draft.app === 'outlook' ? 'un mail type anonymisé' : 'la présentation attendue (PowerPoint)'}. Ils sont transmis à l'IA pour cette conversation, puis oubliés : rien n'est enregistré sur le serveur.`}
         actions={
           <button className="btn-secondary px-3 py-1.5 text-[13px]" disabled={reading} onClick={() => input.current?.click()}>
             {reading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />} Joindre

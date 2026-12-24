@@ -46,4 +46,4 @@ const server = fs.existsSync(path.join(cert, 'key.pem'))
   ? https.createServer({ key: fs.readFileSync(path.join(cert, 'key.pem')), cert: fs.readFileSync(path.join(cert, 'cert.pem')) }, handler)
   : http.createServer(handler);
 
-server.listen(PORT, () => console.log(`InexIA PowerPoint : port ${PORT}, données dans ${DATA_DIR}`));
+server.listen(PORT, () => console.log(`InexIA : port ${PORT}, données dans ${DATA_DIR}`));

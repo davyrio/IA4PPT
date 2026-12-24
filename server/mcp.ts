@@ -10,7 +10,7 @@ import type { ConnectorAuth } from './store.ts';
  */
 
 export const PROTOCOL = '2025-06-18';
-const CLIENT = { name: 'InexIA PowerPoint', version: '1.0.0' };
+const CLIENT = { name: 'InexIA', version: '1.0.0' };
 const TIMEOUT = 60_000;
 /** Taille maximale d'un résultat d'outil transmis au volet (caractères de texte) */
 const MAX_RESULT = 4_000_000;

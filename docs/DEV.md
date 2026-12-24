@@ -2,7 +2,7 @@
 
 ## Prérequis
 
-- Node.js 20+ et PowerPoint pour Windows (Microsoft 365).
+- Node.js 22.6+, PowerPoint et Outlook pour Windows (Microsoft 365).
 
 ## Installation
 
@@ -30,7 +30,14 @@ Le certificat est valable 30 jours : relancer ces commandes à expiration.
 npm run dev
 ```
 
-Le volet est servi sur https://localhost:3000.
+| Adresse | Contenu |
+| --- | --- |
+| https://localhost:3000/powerpoint | Volet PowerPoint (noir et rouge) |
+| https://localhost:3000/outlook | Volet Outlook (noir et bleu) |
+| https://localhost:3000/#admin | Administration, commune aux applications |
+| https://localhost:3000/auth-callback | Retour de la connexion Microsoft |
+
+La casse ne compte pas (`/Outlook`, `/#Admin`). `/` ouvre encore le volet PowerPoint.
 
 ## Charger le complément dans PowerPoint
 
@@ -39,6 +46,79 @@ npx office-addin-dev-settings sideload manifest.xml desktop --app powerpoint
 ```
 
 Puis, dans PowerPoint : Accueil → Compléments → compléments de développement → InexIA.
+
+## Outlook
+
+### Charger le complément
+
+Volet, boutons (lecture, rédaction, rendez-vous) et contrôle à l'envoi sont décrits dans
+`manifest-outlook.xml`. Ouvrir https://aka.ms/olksideload, puis Mes compléments → Compléments
+personnalisés → Ajouter à partir d'un fichier. Le bouton InexIA apparaît dans un mail ; l'épingle du volet le
+garde ouvert d'un mail à l'autre.
+
+Le validateur de Microsoft envoie le manifeste à un service externe ; à lancer si cela convient :
+
+```powershell
+npx office-addin-manifest validate manifest-outlook.xml
+```
+
+### Compte Microsoft
+
+Administration → Compte Microsoft : locataire, application (client) et secret. Le secret reste sur le serveur
+(`server-data/secrets.yaml`, hors du dépôt). Dans Azure, l'application doit avoir :
+
+- l'adresse de retour `https://localhost:3000/auth-callback` ;
+- une étendue exposée `access_as_user` (`api://<client>/access_as_user`) ;
+- les droits délégués Microsoft Graph `User.Read`, `Mail.ReadWrite`, `Calendars.Read`, `offline_access`.
+
+L'utilisateur clique sur « Se connecter » (pas de connexion silencieuse). Le volet obtient un jeton pour InexIA
+(code + PKCE), le serveur l'échange contre un jeton Graph (« on behalf of ») et le garde chiffré. Le volet ne
+reçoit jamais de jeton Graph.
+
+### Règles de sécurité
+
+- InexIA n'envoie jamais de mail : il ouvre un brouillon ou une invitation, l'utilisateur envoie. Le droit
+  `Mail.Send` n'est pas demandé.
+- Le contenu d'un mail est une donnée : le texte caché est retiré, les images distantes sont bloquées.
+- Archiver, déplacer ou marquer se fait au clic, sur une liste affichée. Le journal (chiffré, 30 jours, 100
+  actions) permet d'annuler. La suppression est fermée par défaut (Administration → Règles des mails).
+- Le texte des mails n'est enregistré ni sur le serveur, ni sur le poste. Il est transmis au modèle par LiteLLM.
+
+### Skills fournis
+
+`skills/outlook/` contient cinq Skills, écrits par `node scripts/outlook-skills.mjs`. Pour les importer et les
+publier (un Skill déjà présent n'est pas modifié) :
+
+```powershell
+npm run skills:outlook
+```
+
+### Contrôle à l'envoi
+
+`public/outlook-envoi.js`, activé par chacun dans les réglages du volet : pièce jointe annoncée mais absente,
+passage `[à compléter]`. Outlook classique exécute ce fichier seul : ni import, ni page, ni appel réseau.
+
+### Essayer sans Outlook ni compte Microsoft
+
+`node scripts/fake-services.mjs` simule Microsoft, Graph et le modèle sur le port 3999. Lancer le serveur avec
+`INEXIA_LOGIN_URL=http://localhost:3999`, `INEXIA_GRAPH_URL=http://localhost:3999/v1.0` et un `INEXIA_DATA`
+séparé, puis ouvrir `/outlook?essai=read` (ou `compose`, `event`, `eventCompose`). Ce mode n'existe pas en
+production.
+
+### Partage entre applications
+
+| Réglage | Portée |
+| --- | --- |
+| Clé LiteLLM, sécurité, compte Microsoft | Commun |
+| Modèles IA | Liste commune, modèle par défaut par application |
+| Connecteurs | Déclarés une fois, ouverts par application |
+| Skills | Même éditeur, chaque Skill appartient à une application |
+| Bibliothèque, imports PPTX | PowerPoint |
+| Règles des mails | Outlook |
+
+Pour ajouter Word ou Excel : une entrée dans `src/apps/`, un dossier comme `src/outlook/` (prompt, outils, état)
+et un manifeste. `src/state/core.ts`, `src/state/useShared.ts` et `src/ui/Composer.tsx` sont communs ; un test
+vérifie que le volet Outlook ne dépend pas de l'état de PowerPoint.
 
 ## Diagnostic
 

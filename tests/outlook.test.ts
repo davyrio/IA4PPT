@@ -94,7 +94,7 @@ test('manifeste Outlook : identité propre, ressources définies, volet épingla
     const defined = new Set([...part.matchAll(/<bt:\w+ id="([^"]+)" DefaultValue/g)].map((m) => m[1]));
     for (const [, id] of part.matchAll(/resid="([^"]+)"/g)) assert.ok(defined.has(id) && id.length <= 32, id);
   }
-  assert.equal([...x.matchAll(/SupportsPinning>true/g)].length, 1);
+  assert.equal([...x.matchAll(/<SupportsPinning>true/g)].length, 2);
   for (const [, f] of x.matchAll(/https:\/\/localhost:3000\/(outlook-[\w.-]+)"/g)) assert.ok(fs.existsSync(`public/${f}`), f);
   for (const [, s] of x.matchAll(/<bt:String id="[^"]+" DefaultValue="([^"]+)"/g)) assert.ok(s.length <= 125, s);
 });

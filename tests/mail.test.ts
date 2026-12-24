@@ -72,6 +72,13 @@ test('fil : ordre des dates, pièces jointes, identifiant contrôlé', async () 
   await assert.rejects(get('thread', { id: '../../users/autre' }), /invalide/);
 });
 
+test('invitation : horaire et participants du rendez-vous joints au mail', async () => {
+  const l = await get<MailList>('thread', { id: fake.id('invite') });
+  assert.deepEqual([l.mails[0].meeting?.start, l.mails[0].meeting?.end, l.mails[0].meeting?.attendees.length], ['2027-01-08T09:00:00.000Z', '2027-01-08T09:45:00.000Z', 2]);
+  assert.equal((await get<{ meeting?: { location: string } }>('message', { id: fake.id('invite') })).meeting?.location, 'Teams');
+  assert.equal((await get<{ meeting?: unknown }>('message', { id: fake.id('bilan3') })).meeting, undefined);
+});
+
 test('recherche : termes et période transmis, opérateurs neutralisés', async () => {
   const l = await get<MailList>('search', { text: 'four', after: '2020-01-01' });
   assert.equal(l.mails.length, 3);
@@ -111,7 +118,10 @@ test('agenda : calendrier illisible annoncé, rendez-vous privé masqué', async
   const start = new Date().toISOString();
   const end = new Date(Date.now() + 7 * 86_400_000).toISOString();
   const a = await get<Agenda>('agenda', { start, end });
-  assert.deepEqual(a.calendars.map((c) => [c.name, c.read]), [['Calendrier', true], ['Équipe', false]]);
+  assert.deepEqual(a.calendars.map((c) => [c.name, c.read]), [['Calendrier', true], ['Équipe', false], ['Paul', true]]);
+  // Un calendrier partagé par un collègue n'occupe pas l'utilisateur
+  assert.equal(a.events.find((e) => e.subject === 'Rendez-vous de Paul')?.mine, false);
+  assert.deepEqual((await get<Agenda>('agenda', { start, end, mine: '1' })).calendars.map((c) => c.name), ['Calendrier', 'Équipe']);
   const secret = a.events.find((e) => e.showAs === 'oof')!;
   assert.deepEqual([secret.subject, secret.location], ['Rendez-vous privé', '']);
   const { schedules } = (await mailApi.mailRoute('schedules', 'POST', sid, new URLSearchParams(), async () => ({ people: ['paul@cabinet.test', 'x@externe.test'], start, end }))) as { schedules: Schedule[] };

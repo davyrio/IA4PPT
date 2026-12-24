@@ -14,7 +14,7 @@ export interface Repeat {
 }
 
 export type Card = { id: string } & (
-  | { kind: 'draft'; mode: DraftMode; mail?: Mail; subjects: string[]; to: string[]; cc: string[]; body: string; points: string[]; notes: string[] }
+  | { kind: 'draft'; mode: DraftMode; mail?: Mail; subjects: string[]; to: string[]; cc: string[]; body: string; points: string[]; notes: string[]; /** Destinataires d'une réponse */ reached: string[]; opened?: string; openError?: string }
   | { kind: 'action'; action: MailAction; mails: Mail[]; folder?: { id: string; path: string }; reason: string; entry?: JournalEntry; failed?: number }
   | { kind: 'triage'; rows: { mail: Mail; group: Group; reason: string }[]; criteria: string; scope: string; gone: string[] }
   | { kind: 'event'; subject: string; start: string; end: string; people: string[]; place: string; body: string; repeat?: Repeat; conflicts: string[]; notes: string[]; focus: boolean }

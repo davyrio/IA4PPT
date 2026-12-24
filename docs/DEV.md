@@ -39,6 +39,8 @@ npm run dev
 
 La casse ne compte pas (`/Outlook`, `/#Admin`). `/` ouvre encore le volet PowerPoint.
 
+Après une modification de `tailwind.config.js`, relancer `npm run dev` : le serveur garde les anciennes couleurs.
+
 ## Charger le complément dans PowerPoint
 
 ```powershell
@@ -54,7 +56,9 @@ Puis, dans PowerPoint : Accueil → Compléments → compléments de développem
 Volet, boutons (lecture, rédaction, rendez-vous) et contrôle à l'envoi sont décrits dans
 `manifest-outlook.xml`. Ouvrir https://aka.ms/olksideload, puis Mes compléments → Compléments
 personnalisés → Ajouter à partir d'un fichier. Le bouton InexIA apparaît dans un mail ; l'épingle du volet le
-garde ouvert d'un mail à l'autre.
+garde ouvert d'un mail à l'autre. Outlook distingue la lecture et la rédaction : il faut épingler une fois dans
+chacune. L'épingle n'existe pas pour les rendez-vous. Après un changement du manifeste, retirer le complément
+puis l'ajouter de nouveau.
 
 Le validateur de Microsoft envoie le manifeste à un service externe ; à lancer si cela convient :
 
@@ -77,7 +81,7 @@ reçoit jamais de jeton Graph.
 
 ### Règles de sécurité
 
-- InexIA n'envoie jamais de mail : il ouvre un brouillon ou une invitation, l'utilisateur envoie. Le droit
+- InexIA n'envoie jamais de mail : il ouvre la réponse ou le mail avec son texte, l'utilisateur envoie. Le droit
   `Mail.Send` n'est pas demandé.
 - Le contenu d'un mail est une donnée : le texte caché est retiré, les images distantes sont bloquées.
 - Archiver, déplacer ou marquer se fait au clic, sur une liste affichée. Le journal (chiffré, 30 jours, 100
@@ -102,7 +106,7 @@ passage `[à compléter]`. Outlook classique exécute ce fichier seul : ni impor
 
 `node scripts/fake-services.mjs` simule Microsoft, Graph et le modèle sur le port 3999. Lancer le serveur avec
 `INEXIA_LOGIN_URL=http://localhost:3999`, `INEXIA_GRAPH_URL=http://localhost:3999/v1.0` et un `INEXIA_DATA`
-séparé, puis ouvrir `/outlook?essai=read` (ou `compose`, `event`, `eventCompose`). Ce mode n'existe pas en
+séparé, puis ouvrir `/outlook?essai=read` (ou `invite`, `compose`, `event`, `eventCompose`). Ce mode n'existe pas en
 production.
 
 ### Partage entre applications

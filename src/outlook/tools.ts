@@ -6,8 +6,8 @@ import { ACTION_LABEL, type Card, type DraftMode, type Group, type Repeat } from
 import { mailText } from './html';
 import { type OpenItem, readBody, readCompose } from './mailbox';
 import { isInternal, readAddresses, recipientNotes, showPerson } from './people';
-import { dayKey, freeSlots, hour, localDate, localIso, longDate, type Span } from './slots';
-import type { Agenda, CalendarEvent, Mail, MailAction } from './types';
+import { dayKey, freeSlots, hour, lasting, localDate, localIso, longDate, type Span } from './slots';
+import type { Agenda, CalendarEvent, Mail, MailAction, Meeting } from './types';
 
 /**
  * Outils d'Outlook donnés au modèle. Ceux qui lisent s'exécutent ; ceux qui « proposent » ne font
@@ -103,9 +103,9 @@ const SPECS: Record<string, { title: string; spec: ToolSpec; when?: (c: ToolCont
   lire_mails_envoyes: { title: 'Lecture des mails envoyés', spec: spec('lire_mails_envoyes', "Derniers mails écrits par l'utilisateur, seulement pour apprendre son style.", { max: { type: 'integer', description: '20 par défaut' } }) },
   proposer_brouillon: {
     title: 'Brouillon préparé',
-    spec: spec('proposer_brouillon', "Affiche un brouillon que l'utilisateur ouvre dans Outlook, relit et envoie lui-même. Ne répète pas son texte dans ta réponse.", {
+    spec: spec('proposer_brouillon', "Écrit un mail ou une réponse : ouvre la fenêtre d'Outlook avec le texte, que l'utilisateur relit et envoie lui-même. Seul moyen de lui remettre un texte de mail : ne l'écris jamais dans ta réponse.", {
       type: { ...S, enum: ['nouveau', 'repondre', 'repondre_a_tous', 'transferer', 'modifier'], description: '« modifier » : texte à insérer dans le brouillon ouvert' },
-      ref: { ...REF, description: 'Mail auquel répondre ou à transférer ; sans repère : le mail ouvert' },
+      ref: { ...REF, description: "À laisser vide pour le mail ouvert. Sinon, repère d'un autre mail désigné par l'utilisateur" },
       objets: list("Objet ; deux ou trois variantes pour un nouveau mail important"), a: list('Adresses des destinataires (nouveau mail, transfert)'), cc: list('Adresses en copie'),
       corps: { ...S, description: 'Texte du mail : paragraphes, **gras** et listes. Un fait absent : [à compléter : …]. Pas de bloc de signature : Outlook ajoute la sienne.' },
       points: list("Points à vérifier avant l'envoi : hypothèses, éléments manquants, contradictions"),
@@ -150,11 +150,13 @@ export function outlookToolkit(ctx: ToolContext): ConnectorToolkit {
   const out = (a: string) => (a && !isInternal(a, ctx.domains) ? ' (externe)' : '');
   const line = (m: Mail) =>
     `[${refs.add(m)}] ${longDate(m.at)} · de ${showPerson(m.from)}${out(m.from.address)} · « ${data(m.subject)} »${m.unread ? ' · non lu' : ''}${m.important ? ' · important' : ''}${m.hasFiles ? ' · pièce jointe' : ''}${m.flagged ? ' · suivi' : ''}${m.to.length + m.cc.length > 1 ? ` · ${m.to.length + m.cc.length} destinataires` : ''}\n    ${data(m.preview.replace(/\s+/g, ' '))}`;
+  const schedule = (r: Meeting) =>
+    `${r.allDay ? `${longDate(r.start, false)}, journée` : `${longDate(r.start)} à ${hour(r.end)}, durée ${lasting(r.start, r.end)}`}${r.location ? ` ; lieu : ${data(r.location)}` : ''} ; organisateur : ${showPerson(r.organizer)}${out(r.organizer.address)} ; participants : ${r.attendees.slice(0, 40).map((p) => showPerson(p) + out(p.address)).join(', ') || 'non précisés'}`;
   const full = (m: Mail, max: number) => {
     const ref = refs.add(m);
     const { text: t, hidden } = mailText(m.html ?? '');
     const files = (m.files ?? []).filter((f) => !f.inline);
-    return `<mail ref="${ref}">\nDe : ${showPerson(m.from)}${out(m.from.address)}\nÀ : ${m.to.map(showPerson).join(', ')}${m.cc.length ? `\nCopie : ${m.cc.map(showPerson).join(', ')}` : ''}\nDate : ${longDate(m.at)}\nObjet : ${data(m.subject)}${files.length ? `\nPièces jointes (non lues) : ${files.map((f) => `« ${f.name} »${f.kind === 'link' ? ' (lien)' : ''}`).join(', ')}` : ''}${hidden ? '\nAttention : ce mail contenait du texte caché, retiré.' : ''}\n\n${data(t.slice(0, max))}${t.length > max ? '\n[… fin du mail non transmise]' : ''}\n</mail>`;
+    return `<mail ref="${ref}">\nDe : ${showPerson(m.from)}${out(m.from.address)}\nÀ : ${m.to.map(showPerson).join(', ')}${m.cc.length ? `\nCopie : ${m.cc.map(showPerson).join(', ')}` : ''}\nDate : ${longDate(m.at)}\nObjet : ${data(m.subject)}${files.length ? `\nPièces jointes (non lues) : ${files.map((f) => `« ${f.name} »${f.kind === 'link' ? ' (lien)' : ''}`).join(', ')}` : ''}${m.meeting ? `\nRendez-vous : ${schedule(m.meeting)}` : ''}${hidden ? '\nAttention : ce mail contenait du texte caché, retiré.' : ''}\n\n${data(t.slice(0, max))}${t.length > max ? '\n[… fin du mail non transmise]' : ''}\n</mail>`;
   };
   /** Mail désigné, avec son texte ; sans repère : le mail ouvert */
   const mailOf = async (ref: unknown, signal?: AbortSignal): Promise<Mail> => {
@@ -182,7 +184,7 @@ export function outlookToolkit(ctx: ToolContext): ConnectorToolkit {
     const read = a.calendars.filter((c) => c.read);
     ctx.onCard({ id: cardId(), kind: 'calendars', text: `Agenda lu du ${longDate(from, false)} au ${longDate(to, false)} : ${read.map((c) => c.name).join(', ') || 'aucun'}${others}`, unread: a.calendars.filter((c) => !c.read || c.error).map((c) => (c.read ? `${c.name} : ${c.error}` : `${c.name} n'a pas pu être lu`)) });
   };
-  const spans = (l: CalendarEvent[]): Span[] => l.filter((e) => e.showAs !== 'free').map((e) => ({ start: Date.parse(e.start), end: Date.parse(e.end) }));
+  const spans = (l: CalendarEvent[]): Span[] => l.filter((e) => e.mine && e.showAs !== 'free').map((e) => ({ start: Date.parse(e.start), end: Date.parse(e.end) }));
 
   const tools: Record<string, (a: Record<string, unknown>, signal?: AbortSignal) => Promise<string>> = {
     async lire_fil(a, signal) {
@@ -261,7 +263,7 @@ export function outlookToolkit(ctx: ToolContext): ConnectorToolkit {
       calendarsCard(r, from, to);
       r.events.forEach((e) => [e.organizer, ...e.attendees].forEach((p) => p.address && refs.seen.add(p.address)));
       const missing = r.calendars.filter((c) => !c.read).map((c) => c.name);
-      return `${missing.length ? `Calendriers NON lus : ${missing.join(', ')}. Dis-le.\n` : ''}${r.events.map((e) => `- ${e.allDay ? `${longDate(e.start, false)}, journée` : `${longDate(e.start)} à ${hour(e.end)}`} · ${data(e.subject)}${e.location ? ` · ${data(e.location)}` : ''}${e.showAs === 'free' ? ' · libre' : e.showAs === 'tentative' ? ' · provisoire' : ''}${e.attendees.length ? ` · avec ${e.attendees.slice(0, 12).map(showPerson).join(', ')}` : ''}${e.preview ? `\n    ${data(e.preview.replace(/\s+/g, ' '))}` : ''}`).join('\n') || 'Aucun rendez-vous sur cette période.'}`;
+      return `${missing.length ? `Calendriers NON lus : ${missing.join(', ')}. Dis-le.\n` : ''}${r.events.map((e) => `- ${e.allDay ? `${longDate(e.start, false)}, journée` : `${longDate(e.start)} à ${hour(e.end)}`} · ${e.mine ? '' : `[calendrier de quelqu'un d'autre : ${data(e.calendar)}] `}${data(e.subject)}${e.location ? ` · ${data(e.location)}` : ''}${e.showAs === 'free' ? ' · libre' : e.showAs === 'tentative' ? ' · provisoire' : ''}${e.attendees.length ? ` · avec ${e.attendees.slice(0, 12).map(showPerson).join(', ')}` : ''}${e.preview ? `\n    ${data(e.preview.replace(/\s+/g, ' '))}` : ''}`).join('\n') || 'Aucun rendez-vous sur cette période.'}`;
     },
     async trouver_creneaux(a, signal) {
       const now = new Date();
@@ -270,7 +272,7 @@ export function outlookToolkit(ctx: ToolContext): ConnectorToolkit {
       const to = day(a.au, 'au', true) ?? new Date(from.getTime() + 10 * 86_400_000);
       if (to <= from) throw new ToolError('Période déjà passée.');
       const who = readAddresses(a.participants).ok.filter((p) => p !== ctx.me);
-      const [r, others] = await Promise.all([getAgenda(from, to, signal), who.length ? getSchedules(who, from, to, signal).catch(() => who.map((person) => ({ person, busy: [], error: 'non accessible' }))) : []]);
+      const [r, others] = await Promise.all([getAgenda(from, to, signal, true), who.length ? getSchedules(who, from, to, signal).catch(() => who.map((person) => ({ person, busy: [], error: 'non accessible' }))) : []]);
       const unknown = who.filter((p) => others.find((o) => o.person.toLowerCase() === p)?.error !== undefined || !others.some((o) => o.person.toLowerCase() === p));
       const checked = who.filter((p) => !unknown.includes(p));
       calendarsCard(r, from, to, checked.length ? ` ; disponibilités de ${checked.join(', ')}` : '');
@@ -294,17 +296,23 @@ export function outlookToolkit(ctx: ToolContext): ConnectorToolkit {
       const body = text(a.corps, 30_000);
       if (!body) throw new ToolError('Texte du brouillon vide.');
       if (mode === 'edit' && item.kind !== 'compose' && item.kind !== 'eventCompose') throw new ToolError("Aucun brouillon n'est ouvert : utilise « nouveau » ou « repondre ».");
-      const m = mode === 'new' || mode === 'edit' ? undefined : await mailOf(a.ref, signal);
+      let m = mode === 'new' || mode === 'edit' ? undefined : await mailOf(a.ref, signal);
+      const answered = (x: Mail) => [...new Set((mode === 'reply' ? [x.from] : [x.from, ...x.to, ...x.cc]).map((p) => p.address).filter((p) => p && (mode === 'reply' || p !== ctx.me)))];
+      // Outlook ne répond qu'au mail affiché : même fil et mêmes destinataires, autant répondre à celui-là
+      if (m && a.ref && (mode === 'reply' || mode === 'replyAll') && item.kind === 'read' && item.id) {
+        const shown = await getMessage(item.id, signal).catch(() => undefined);
+        if (shown && shown.id !== m.id && shown.conversationId === m.conversationId && answered(shown).sort().join() === answered(m).sort().join()) m = shown;
+      }
       const to = readAddresses(a.a);
       const cc = readAddresses(a.cc);
       const subjects = texts(a.objets, 3);
       if (!subjects.length && mode === 'forward') subjects.push(`TR: ${m!.subject}`);
-      const reached = mode === 'reply' ? [m!.from.address] : mode === 'replyAll' ? [m!.from, ...m!.to, ...m!.cc].map((p) => p.address).filter((x) => x && x !== ctx.me) : [];
+      const reached = m && mode !== 'forward' ? answered(m) : [];
       const notes = recipientNotes([...new Set([...reached, ...to.ok, ...cc.ok])], ctx.domains, refs.seen);
       if (mode === 'forward') notes.push("Le mail d'origine est joint en entier, avec l'historique qu'il cite : vérifiez que le destinataire peut tout lire.");
       if (to.bad.length + cc.bad.length) notes.push(`Adresses à saisir vous-même : ${[...to.bad, ...cc.bad].join(', ')}.`);
-      ctx.onCard({ id: cardId(), kind: 'draft', mode, mail: m, subjects, to: to.ok, cc: cc.ok, body, points: texts(a.points), notes });
-      return 'Brouillon affiché. Présente-le en une phrase, sans répéter son texte.';
+      ctx.onCard({ id: cardId(), kind: 'draft', mode, mail: m, subjects, to: to.ok, cc: cc.ok, body, points: texts(a.points), notes, reached });
+      return 'Brouillon prêt, rien n\'est envoyé.' + (mode === 'edit' ? ' L\'utilisateur l\'insère d\'un clic.' : ' Outlook ouvre la fenêtre du mail avec ce texte.') + ' Présente-le en une phrase, sans répéter son texte.';
     },
     async proposer_action(a, signal) {
       const action = ACTIONS[text(a.action)];
@@ -334,7 +342,7 @@ export function outlookToolkit(ctx: ToolContext): ConnectorToolkit {
       if (!start || !end || end <= start) throw new ToolError('Horaire illisible : attendu AAAA-MM-JJTHH:MM, fin après le début.');
       if (start < new Date()) throw new ToolError('Cet horaire est déjà passé.');
       const who = readAddresses(a.participants);
-      const agenda = await getAgenda(start, end, signal).catch(() => null);
+      const agenda = await getAgenda(start, end, signal, true).catch(() => null);
       const busy = agenda?.events.filter((e) => e.showAs !== 'free' && Date.parse(e.start) < end.getTime() && Date.parse(e.end) > start.getTime()) ?? [];
       const every = ({ jour: 'day', semaine: 'week', mois: 'month' } as const)[text(a.repetition) as 'jour'];
       const until = localDate(a.repetition_fin);

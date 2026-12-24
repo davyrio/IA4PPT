@@ -80,4 +80,9 @@ export function localDate(v: unknown, endOfDay = false): Date | undefined {
 export const localIso = (d: Date) => `${dayKey(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 export const longDate = (v: string | number | Date, time = true) =>
   new Date(v).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', ...(new Date(v).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }), ...(time ? { hour: '2-digit', minute: '2-digit' } : {}) });
+/** « 45 min », « 1 h 30 » */
+export const lasting = (start: string, end: string) => {
+  const m = Math.round((Date.parse(end) - Date.parse(start)) / 60_000);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${String(m % 60).padStart(2, '0')}` : ''}`;
+};
 export const hour = (v: string | number | Date) => new Date(v).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });

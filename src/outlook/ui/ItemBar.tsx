@@ -1,6 +1,6 @@
 import { AlertTriangle, CalendarDays, Mail, PenLine } from 'lucide-react';
 import { isInternal } from '../people';
-import { longDate } from '../slots';
+import { hour, longDate } from '../slots';
 import { useOutlook } from '../store';
 
 const LABEL = { read: 'Mail ouvert', compose: 'Brouillon en cours', event: 'Rendez-vous ouvert', eventCompose: 'Invitation en cours' };
@@ -21,7 +21,7 @@ export default function ItemBar() {
         </p>
         {(item.from || item.start) && (
           <p className="truncate text-ink-500">
-            {item.start ? longDate(item.start) : item.from?.address === account?.email ? 'De vous' : item.from?.name || item.from?.address}
+            {item.start ? `${longDate(item.start)}${item.end ? ` à ${hour(item.end)}` : ''}${item.kind === 'read' && item.from ? `, ${item.from.name || item.from.address}` : ''}` : item.from?.address === account?.email ? 'De vous' : item.from?.name || item.from?.address}
           </p>
         )}
         {outside && (

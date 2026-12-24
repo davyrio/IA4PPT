@@ -15,6 +15,7 @@ import { loadFromHistory, saveToHistory } from '../state/history';
 import { useShared } from '../state/useShared';
 import { account as readAccount, ewsId, login, logout } from './api';
 import type { Card } from './cards';
+import { openDraft, opensAlone } from './drafts';
 import { myAddress, NOTHING, onItemChange, OpenItem, openMail, readItem } from './mailbox';
 import { domainOf } from './people';
 import { Prefs, readPrefs, savePrefs } from './prefs';
@@ -106,6 +107,8 @@ export function OutlookProvider({ children }: { children: ReactNode }) {
 
   const patchMessage = useCallback((id: string, patch: Partial<Message>) => setConversation((c) => ({ ...c, updatedAt: new Date().toISOString(), messages: c.messages.map((m) => (m.id === id ? { ...m, ...patch } : m)) })), []);
 
+  const patchCard = useCallback((messageId: string, cardId: string, f: (c: Card) => Card) => setCards((all) => ({ ...all, [messageId]: (all[messageId] ?? []).map((c) => (c.id === cardId ? f(c) : c)) })), []);
+
   const respond = useCallback(
     async (history: Message[]) => {
       const answer: Message = { id: newId(), role: 'assistant', content: '', createdAt: new Date().toISOString(), status: 'streaming', model: settings.model };
@@ -116,6 +119,7 @@ export function OutlookProvider({ children }: { children: ReactNode }) {
       const uses: ToolUse[] = [];
       const memory = refs.current;
       let full = '';
+      let drafted = false;
       try {
         const open = await refreshItem();
         const before = connectorsRef.current;
@@ -130,11 +134,18 @@ export function OutlookProvider({ children }: { children: ReactNode }) {
         const messages: ChatMessage[] = history.map((m) => ({ role: m.role, content: m.content + toolDataOf(m.tools), attachments: fullAttachments(m) }));
         const mailTools = outlookToolkit({
           item: open, refs: memory, domains, me, hours: prefs, rules,
-          onCard: (card) => setCards((all) => {
-            const mine = all[answer.id] ?? [];
-            // Un nouveau tri ou un nouveau guide remplace celui de la même réponse
-            return { ...all, [answer.id]: [...mine.filter((c) => !(c.kind === card.kind && (c.kind === 'triage' || c.kind === 'style'))), card] };
-          }),
+          onCard: (card) => {
+            setCards((all) => {
+              const mine = all[answer.id] ?? [];
+              // Un nouveau tri ou un nouveau guide remplace celui de la même réponse
+              return { ...all, [answer.id]: [...mine.filter((c) => !(c.kind === card.kind && (c.kind === 'triage' || c.kind === 'style'))), card] };
+            });
+            // Une seule fenêtre par réponse : les autres brouillons s'ouvrent au clic
+            if (drafted || controller.signal.aborted || !opensAlone(card, open.kind === 'compose' || open.kind === 'eventCompose')) return;
+            drafted = true;
+            const note = (p: { opened?: string; openError?: string }) => patchCard(answer.id, card.id, (c) => ({ ...c, ...p }) as Card);
+            void openDraft(card).then((opened) => note({ opened }), (e) => note({ openError: e instanceof Error ? e.message : String(e) }));
+          },
           // Fichier lu par le modèle lui-même : joint à la demande, l'appel suivant l'emporte
           onFile: (a) => {
             const last = messages[messages.length - 1];
@@ -187,7 +198,7 @@ export function OutlookProvider({ children }: { children: ReactNode }) {
         if (uses.some((u) => u.connector === 'outlook' && u.status === 'error')) void refreshAccount();
       }
     },
-    [settings, refreshItem, setConnectors, loadSkill, userRef, markLoggedOut, domains, me, prefs, rules, account, patchMessage, refreshAccount]
+    [settings, refreshItem, setConnectors, loadSkill, userRef, markLoggedOut, domains, me, prefs, rules, account, patchMessage, patchCard, refreshAccount]
   );
 
   const send = useCallback(
@@ -233,7 +244,6 @@ export function OutlookProvider({ children }: { children: ReactNode }) {
     setPrefsState(p);
     await savePrefs(p);
   }, []);
-  const patchCard = useCallback((messageId: string, cardId: string, f: (c: Card) => Card) => setCards((all) => ({ ...all, [messageId]: (all[messageId] ?? []).map((c) => (c.id === cardId ? f(c) : c)) })), []);
   const mailOf = useCallback((ref: string) => refs.current.get(ref), []);
   const show = useCallback(async (id: string, webLink?: string) => {
     const ews = await ewsId(id).catch(() => '');

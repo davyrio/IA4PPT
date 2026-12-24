@@ -54,7 +54,7 @@ export const sentMails = (max: number, signal?: AbortSignal) => api<MailList>(`m
 export const getFolders = (signal?: AbortSignal) => api<{ folders: Folder[] }>('mail/folders', { signal }).then((r) => r.folders);
 export type FileContent = MailFile & { base64?: string; error?: string; mail?: { subject: string; from: Person; at: string; html: string } };
 export const getFile = (message: string, id: string, signal?: AbortSignal) => api<FileContent>(`mail/file?${query({ message, id })}`, { signal });
-export const getAgenda = (start: Date, end: Date, signal?: AbortSignal) => api<Agenda>(`mail/agenda?${query({ start: start.toISOString(), end: end.toISOString() })}`, { signal });
+export const getAgenda = (start: Date, end: Date, signal?: AbortSignal, mine = false) => api<Agenda>(`mail/agenda?${query({ start: start.toISOString(), end: end.toISOString(), mine })}`, { signal });
 export const getSchedules = (people: string[], start: Date, end: Date, signal?: AbortSignal) => api<{ schedules: Schedule[] }>('mail/schedules', { body: { people, start, end }, signal }).then((r) => r.schedules);
 export const act = (action: MailAction, ids: string[], folder?: string) => api<ActionResult>('mail/action', { body: { action, ids, folder } });
 export const undo = (id: string) => api<ActionResult>('mail/undo', { body: { id } });

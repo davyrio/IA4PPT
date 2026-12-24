@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { AlertCircle, Globe, RotateCcw } from 'lucide-react';
+import { AlertCircle, Globe, Reply, RotateCcw } from 'lucide-react';
 import { useCore } from '../../state/core';
 import type { Message as Msg } from '../../state/conversation';
 import AttachmentChip from '../../ui/AttachmentChip';
@@ -7,11 +7,15 @@ import { CopyButton, Thought, Waiting } from '../../ui/MessageParts';
 import { PROSE } from '../../ui/proseClass';
 import Sources from '../../ui/Sources';
 import ToolUses from '../../ui/ToolUses';
+import { draftHtml } from '../html';
+import { openReply } from '../mailbox';
+import { useOutlook } from '../store';
 import Cards from './Cards';
 import Markdown from './Markdown';
 
 export default function Message({ message, isLast }: { message: Msg; isLast: boolean }) {
-  const { retry, busy } = useCore();
+  const { retry, busy, conversation } = useCore();
+  const { item, cards } = useOutlook();
   const [error, setError] = useState('');
   const onError = useCallback((m: string) => setError(m), []);
   if (message.role === 'user')
@@ -29,6 +33,10 @@ export default function Message({ message, isLast }: { message: Msg; isLast: boo
     );
   const streaming = message.status === 'streaming';
   const empty = !message.content.trim();
+  const clean = message.content.replace(/\s*\[m\d+(?:[,;\s]+m\d+)*\]/g, '');
+  // Le modèle a pu écrire la réponse ici au lieu de l'ouvrir dans Outlook
+  const asked = conversation.messages[conversation.messages.findIndex((m) => m.id === message.id) - 1]?.content ?? '';
+  const writes = isLast && !empty && item.kind === 'read' && /répon[ds]|réponse|rédige|reformule/i.test(asked) && !cards[message.id]?.some((c) => c.kind === 'draft');
   return (
     <div className="group animate-fadein">
       {streaming && <ToolUses uses={message.tools} streaming />}
@@ -57,10 +65,15 @@ export default function Message({ message, isLast }: { message: Msg; isLast: boo
       {message.status === 'stopped' && <p className="mt-1 text-[11px] italic text-ink-400">Réponse interrompue.</p>}
       {!streaming && (
         <div className={`mt-1 flex items-center gap-0.5 ${isLast ? '' : 'opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100'}`}>
-          {!empty && <CopyButton text={message.content.replace(/\s*\[m\d+(?:[,;\s]+m\d+)*\]/g, '')} />}
+          {!empty && <CopyButton text={clean} />}
           {isLast && (
             <button className="icon-btn h-7 w-7" title="Régénérer" onClick={() => void retry()} disabled={busy}>
               <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {writes && (
+            <button className="icon-btn h-7 w-auto gap-1 px-2 text-[11px]" title="Ouvre une réponse au mail affiché avec ce texte" onClick={() => void openReply(draftHtml(clean), false).catch((e) => setError(e instanceof Error ? e.message : String(e)))}>
+              <Reply className="h-3.5 w-3.5" /> Répondre avec ce texte
             </button>
           )}
           {message.model && <span className="ml-1 text-[10px] text-ink-400">{message.model}</span>}

@@ -60,6 +60,7 @@ const QUICK: Record<OpenItem['kind'], { hello: string; list: Quick[] }> = {
   },
   none: { hello: 'Bonjour, par où commencer ?', list: [SORT, FIND, WRITE, SLOT, FOCUS] },
 };
+const MOVE: Quick = { icon: CalendarClock, title: 'Proposer un autre créneau', prompt: 'Trouve un autre créneau pour ce rendez-vous, de même durée et avec les mêmes participants, puis prépare ma réponse.' };
 const HINT = { read: 'Une question sur ce mail… (/ pour un Skill)', compose: 'Que changer dans ce brouillon ? (/ pour un Skill)', event: 'Une question sur ce rendez-vous… (/ pour un Skill)', eventCompose: 'Décrivez votre invitation… (/ pour un Skill)', none: 'Demandez à InexIA… (/ pour un Skill)' };
 
 export default function ChatView() {
@@ -83,7 +84,9 @@ export default function ChatView() {
     o.observe(content.current);
     return () => o.disconnect();
   }, [empty]);
-  const { hello, list } = QUICK[item.kind];
+  const { hello, list: usual } = QUICK[item.kind];
+  // Mail d'invitation : le changement de créneau passe devant
+  const list = item.kind === 'read' && item.start ? [MOVE, ...usual.filter((q) => q.title !== 'Proposer un rendez-vous')] : usual;
   const pick = (q: Quick) => (q.fill || !configured ? setDraft(q.prompt) : void send(q.prompt));
   return (
     <div className="flex min-h-0 flex-1 flex-col">

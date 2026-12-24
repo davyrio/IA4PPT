@@ -49,6 +49,18 @@ export interface Mail {
   /** Texte propre à ce message, en HTML, sans l'historique cité */
   html?: string;
   files?: MailFile[];
+  meeting?: Meeting;
+}
+
+/** Rendez-vous porté par une invitation, une réponse ou une annulation */
+export interface Meeting {
+  subject: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location: string;
+  organizer: Person;
+  attendees: Person[];
 }
 
 export interface MailList {
@@ -95,13 +107,15 @@ export interface CalendarEvent {
   organizer: Person;
   attendees: Person[];
   calendar: string;
+  /** Dans un calendrier de l'utilisateur, pas dans celui qu'un collègue partage */
+  mine: boolean;
   preview: string;
 }
 
 export interface Agenda {
   events: CalendarEvent[];
   /** Calendriers trouvés, et s'ils ont vraiment été lus */
-  calendars: { name: string; owner: string; read: boolean; error?: string }[];
+  calendars: { name: string; owner: string; mine: boolean; read: boolean; error?: string }[];
 }
 
 export interface Schedule {

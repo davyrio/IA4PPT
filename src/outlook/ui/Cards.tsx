@@ -1,10 +1,11 @@
 import { ReactNode, useState } from 'react';
 import { AlertTriangle, Archive, CalendarPlus, CalendarSearch, Check, Inbox, Loader2, Mail as MailIcon, PenLine, Reply, Search, Undo2 } from 'lucide-react';
 import { useCore } from '../../state/core';
-import { act, ewsId, getMessage, undo } from '../api';
+import { act, undo } from '../api';
 import { ACTION_LABEL, Card, Group, REPEAT_LABEL } from '../cards';
+import { openDraft } from '../drafts';
 import { draftHtml, plainText } from '../html';
-import { fillEvent, fillMessage, insertHtml, openEvent, openNew, openReply } from '../mailbox';
+import { fillEvent, fillMessage, insertHtml, openEvent } from '../mailbox';
 import { STYLE_MAX } from '../prefs';
 import { hour, localDate, longDate } from '../slots';
 import { useOutlook } from '../store';
@@ -89,18 +90,9 @@ function DraftCard({ card }: { card: Of<'draft'> }) {
   const html = draftHtml(card.body);
   const composing = item.kind === 'compose' || item.kind === 'eventCompose';
   const all = card.mode === 'replyAll';
+  // Ouvert dès qu'il était prêt : les boutons servent à recommencer
+  const shown = { ...task, done: task.done ?? (task.error ? undefined : card.opened), error: task.error ?? (task.done ? undefined : card.openError) };
   const title = { new: 'Nouveau mail', reply: 'Réponse', replyAll: 'Réponse à tous', forward: 'Transfert', edit: 'Texte proposé' }[card.mode];
-  /** Outlook ne répond qu'au mail ouvert : vérifié au moment du clic, l'utilisateur a pu en changer. */
-  const reply = async () => {
-    if (item.kind !== 'read' || !item.id || (await getMessage(item.id)).id !== card.mail!.id) throw new Error('Ouvrez d\'abord le mail concerné dans Outlook, puis cliquez de nouveau.');
-    openReply(html, all);
-    return 'Réponse ouverte dans Outlook : relisez, puis envoyez.';
-  };
-  const create = async () => {
-    const attach = card.mode === 'forward' ? { ewsId: await ewsId(card.mail!.id), name: card.mail!.subject } : undefined;
-    openNew({ to: card.to, cc: card.cc, subject, html, attach });
-    return 'Mail ouvert dans Outlook : relisez, puis envoyez.';
-  };
   const isReply = card.mode === 'reply' || all;
   return (
     <Frame icon={PenLine} title={title}>
@@ -137,12 +129,17 @@ function DraftCard({ card }: { card: Of<'draft'> }) {
       <Notes notes={card.notes} />
       <div className="flex flex-wrap gap-1.5">
         {isReply && (
-          <button className={MAIN} disabled={!!task.busy} onClick={() => void task.run('open', reply)}>
-            <Reply className="h-3.5 w-3.5" /> {all ? 'Répondre à tous dans Outlook' : 'Répondre dans Outlook'}
+          <button className={MAIN} disabled={!!task.busy} onClick={() => void task.run('open', () => openDraft(card))}>
+            <Reply className="h-3.5 w-3.5" /> {card.opened ? 'Rouvrir la réponse' : all ? 'Répondre à tous dans Outlook' : 'Répondre dans Outlook'}
+          </button>
+        )}
+        {isReply && shown.error && (
+          <button className={BTN} disabled={!!task.busy} title="Sans l'historique du fil" onClick={() => void task.run('open', () => openDraft(card, '', true))}>
+            <MailIcon className="h-3.5 w-3.5" /> Ouvrir en nouveau mail
           </button>
         )}
         {(card.mode === 'new' || card.mode === 'forward') && (
-          <button className={composing ? BTN : MAIN} disabled={!!task.busy} onClick={() => void task.run('open', create)}>
+          <button className={composing ? BTN : MAIN} disabled={!!task.busy} onClick={() => void task.run('open', () => openDraft(card, subject))}>
             <MailIcon className="h-3.5 w-3.5" /> Ouvrir dans Outlook
           </button>
         )}
@@ -161,7 +158,7 @@ function DraftCard({ card }: { card: Of<'draft'> }) {
         </button>
       </div>
       {composing && <p className="text-[11px] text-ink-500">Le texte remplace votre sélection ; sans sélection, il s'insère au curseur.</p>}
-      <Outcome task={task} />
+      <Outcome task={shown} />
     </Frame>
   );
 }

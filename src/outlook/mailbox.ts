@@ -12,6 +12,7 @@ export interface OpenItem {
   people: Person[];
   start?: string;
   end?: string;
+  place?: string;
 }
 export const NOTHING: OpenItem = { kind: 'none', key: '', subject: '', people: [] };
 
@@ -48,7 +49,10 @@ export async function readItem(): Promise<OpenItem> {
     return { kind: compose ? 'eventCompose' : 'event', key: id ?? 'evenement', id, subject, from: org, people: [...people(required), ...people(optional)], start: iso(start), end: iso(end) };
   }
   const [to, cc] = await Promise.all([value(item.to, []), value(item.cc, [])]);
-  return { kind: compose ? 'compose' : 'read', key: id ?? 'brouillon', id, subject, from: compose ? undefined : people([item.from])[0], people: [...people(to), ...people(cc)] };
+  // Invitation reçue, réponse ou annulation : Outlook donne aussi l'horaire du rendez-vous
+  const meeting = !compose && /^IPM\.Schedule\.Meeting/i.test(String(item.itemClass ?? ''));
+  const when = meeting ? { start: iso(item.start), end: iso(item.end), place: typeof item.location === 'string' ? item.location : undefined } : {};
+  return { ...when, kind: compose ? 'compose' : 'read', key: id ?? 'brouillon', id, subject, from: compose ? undefined : people([item.from])[0], people: [...people(to), ...people(cc)] };
 }
 
 /** Volet épinglé : prévient quand l'utilisateur ouvre un autre élément. */
@@ -105,10 +109,13 @@ const needBox = () => {
   return m;
 };
 
-export function openReply(html: string, all: boolean) {
+/** Ouvre la réponse avec son texte ; la forme asynchrone (Outlook récent) dit si Outlook a refusé. */
+export async function openReply(html: string, all: boolean) {
   const item = needBox().item as Office.MessageRead;
-  if (all) item.displayReplyAllForm({ htmlBody: fits(html) });
-  else item.displayReplyForm({ htmlBody: fits(html) });
+  const form = { htmlBody: fits(html) };
+  if (typeof item.displayReplyFormAsync === 'function') return call<void>((cb) => (all ? item.displayReplyAllFormAsync(form, cb) : item.displayReplyFormAsync(form, cb)));
+  if (all) item.displayReplyAllForm(form);
+  else item.displayReplyForm(form);
 }
 
 /** Nouveau mail ; `attach` : mail joint en entier (transfert). */

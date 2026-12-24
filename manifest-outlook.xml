@@ -2,7 +2,7 @@
 <!-- InexIA pour Outlook (poste de développement). Le volet PowerPoint a son propre manifeste : manifest.xml. -->
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0" xsi:type="MailApp">
   <Id>7c1d9b52-3f0e-4a86-9d27-5b8e61c4f0a3</Id>
-  <Version>1.0.0.0</Version>
+  <Version>1.0.1.0</Version>
   <ProviderName>In Extenso</ProviderName>
   <DefaultLocale>fr-FR</DefaultLocale>
   <DisplayName DefaultValue="InexIA pour Outlook"/>
@@ -213,6 +213,7 @@
                       </Icon>
                       <Action xsi:type="ShowTaskpane">
                         <SourceLocation resid="Pane.Url"/>
+                        <SupportsPinning>true</SupportsPinning>
                       </Action>
                     </Control>
                   </Group>

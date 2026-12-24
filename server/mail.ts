@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ActionResult, Agenda, CalendarEvent, Folder, JournalEntry, Mail, MailAction, MailFile, MailList, Person, Schedule } from '../src/outlook/types.ts';
+import type { ActionResult, Agenda, CalendarEvent, Folder, JournalEntry, Mail, MailAction, MailFile, MailList, Meeting, Person, Schedule } from '../src/outlook/types.ts';
 import { HttpError } from './connectors.ts';
 import { graph, userOf } from './microsoft.ts';
 import { DATA_DIR, readRules } from './store.ts';
@@ -64,6 +64,27 @@ function file(a: G): MailFile {
   return { id: String(a.id), name: String(a.name ?? 'Pièce jointe'), type: String(a.contentType ?? ''), size: Number(a.size) || 0, inline: a.isInline === true, kind: /itemAttachment/i.test(type) ? 'mail' : /referenceAttachment/i.test(type) ? 'link' : 'file' };
 }
 
+/** Rendez-vous des invitations : une lecture de plus par mail concerné, sans gêner celle du fil si elle échoue. */
+async function meetings(sid: string, raw: G[]): Promise<Map<string, Meeting>> {
+  const found = new Map<string, Meeting>();
+  await each(raw.filter((m) => /eventMessage/i.test(String(m['@odata.type'] ?? ''))).slice(-10), async (m) => {
+    try {
+      const e = (await graph<G>(sid, `/me/messages/${enc(String(m.id))}?$expand=microsoft.graph.eventMessage/event`)).event as G | undefined;
+      if (!e?.start) return;
+      found.set(String(m.id), { subject: String(e.subject ?? ''), start: iso(e.start), end: iso(e.end), allDay: e.isAllDay === true, location: String((e.location as { displayName?: string })?.displayName ?? ''), organizer: person(e.organizer as Address), attendees: people(e.attendees) });
+    } catch {
+      /* rendez-vous retiré de l'agenda : le mail se lit quand même */
+    }
+  });
+  return found;
+}
+
+async function message(sid: string, id: string): Promise<Mail> {
+  const raw = await graph<G>(sid, `/me/messages/${id}?$select=${FIELDS},body&${FILES}`);
+  const meeting = (await meetings(sid, [raw])).get(String(raw.id));
+  return { ...mail(raw), ...(meeting ? { meeting } : {}) };
+}
+
 const list = (r: G): MailList => ({ mails: ((r.value as G[]) ?? []).map(mail), more: !!r['@odata.nextLink'] });
 const FILES = '$expand=attachments($select=id,name,contentType,size,isInline)';
 
@@ -85,7 +106,10 @@ async function thread(sid: string, id: string): Promise<MailList & { current: st
   const one = await graph<G>(sid, `/me/messages/${id}?$select=id,conversationId`);
   // Tri fait ici : Graph refuse de trier un fil par date
   const q = `$filter=${enc(`conversationId eq '${String(one.conversationId).replace(/'/g, "''")}' and isDraft eq false`)}&$select=${FIELDS},uniqueBody&${FILES}&$top=50`;
-  const r = list(await graph<G>(sid, `/me/messages?${q}`));
+  const raw = await graph<G>(sid, `/me/messages?${q}`);
+  const r = list(raw);
+  const invites = await meetings(sid, ((raw.value as G[]) ?? []).sort((a, b) => String(a.receivedDateTime).localeCompare(String(b.receivedDateTime))));
+  r.mails = r.mails.map((m) => (invites.has(m.id) ? { ...m, meeting: invites.get(m.id) } : m));
   // Le même message peut être dans deux dossiers (copie à soi-même)
   const seen = new Set<string>();
   r.mails = r.mails.sort((a, b) => a.at.localeCompare(b.at)).filter((m) => {
@@ -240,7 +264,7 @@ const iso = (d: unknown) => {
   return s ? new Date(/Z$/.test(s) ? s : `${s.replace(/\.\d+$/, '')}Z`).toISOString() : '';
 };
 
-function event(e: G, calendar: string): CalendarEvent {
+function event(e: G, calendar: string, mine: boolean): CalendarEvent {
   const secret = e.sensitivity === 'private' || e.sensitivity === 'confidential';
   return {
     id: String(e.id),
@@ -253,6 +277,7 @@ function event(e: G, calendar: string): CalendarEvent {
     organizer: person(e.organizer as Address),
     attendees: secret ? [] : people(e.attendees),
     calendar,
+    mine,
     preview: secret ? '' : String(e.bodyPreview ?? '').slice(0, 255),
   };
 }
@@ -264,12 +289,16 @@ async function agenda(sid: string, q: URLSearchParams): Promise<Agenda> {
   const end = dateOf(q.get('end'));
   if (!start || !end || end <= start || Date.parse(end) - Date.parse(start) > MAX_PERIOD) throw new HttpError(400, 'Période d\'agenda invalide (deux mois au plus).');
   const cals = (((await graph<G>(sid, '/me/calendars?$top=20&$select=id,name,owner,isDefaultCalendar')).value as G[]) ?? []).sort((a, b) => Number(b.isDefaultCalendar === true) - Number(a.isDefaultCalendar === true));
+  // Les calendriers partagés par des collègues figurent aussi dans la liste : leurs rendez-vous n'occupent pas l'utilisateur
+  const ownerOf = (c: G) => String((c.owner as { address?: string })?.address ?? '').toLowerCase();
+  const self = [ownerOf(cals.find((c) => c.isDefaultCalendar === true) ?? {}), userOf(sid).email].filter(Boolean);
+  const own = (c: G) => !ownerOf(c) || self.includes(ownerOf(c));
   const events: CalendarEvent[] = [];
-  const calendars = await each(cals, async (c) => {
-    const base = { name: String(c.name ?? 'Calendrier'), owner: String((c.owner as { address?: string })?.address ?? '') };
+  const calendars = await each(q.get('mine') === '1' ? cals.filter(own) : cals, async (c) => {
+    const base = { name: String(c.name ?? 'Calendrier'), owner: ownerOf(c), mine: own(c) };
     try {
       const r = await graph<G>(sid, `/me/calendars/${enc(String(c.id))}/calendarView?startDateTime=${enc(start)}&endDateTime=${enc(end)}&$top=250&$select=id,subject,start,end,isAllDay,showAs,location,organizer,attendees,sensitivity,isCancelled,bodyPreview&$orderby=start/dateTime`);
-      events.push(...((r.value as G[]) ?? []).filter((e) => e.isCancelled !== true).map((e) => event(e, base.name)));
+      events.push(...((r.value as G[]) ?? []).filter((e) => e.isCancelled !== true).map((e) => event(e, base.name, base.mine)));
       return r['@odata.nextLink'] ? { ...base, read: true, error: 'seuls les 250 premiers rendez-vous de la période sont lus' } : { ...base, read: true };
     } catch (e) {
       return { ...base, read: false, error: reason(e) };
@@ -298,7 +327,7 @@ async function schedules(sid: string, b: { people?: unknown; start?: string; end
 export async function mailRoute(part: string, method: string, sid: string, q: URLSearchParams, body: () => Promise<unknown>): Promise<unknown> {
   if (method === 'GET') {
     if (part === 'thread') return thread(sid, idOf(q.get('id')));
-    if (part === 'message') return mail(await graph<G>(sid, `/me/messages/${idOf(q.get('id'))}?$select=${FIELDS},body&${FILES}`));
+    if (part === 'message') return message(sid, idOf(q.get('id')));
     if (part === 'search') return search(sid, q);
     if (part === 'sent') return list(await graph<G>(sid, `/me/mailFolders/sentitems/messages?$select=${FIELDS},uniqueBody&$orderby=sentDateTime%20desc&$top=${countOf(q.get('max'), 20, 40)}`));
     if (part === 'file') return attachment(sid, idOf(q.get('message')), idOf(q.get('id')));

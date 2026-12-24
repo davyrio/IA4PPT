@@ -721,7 +721,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         abortRef.current = null;
         setBusy(false);
       }
-      if (action?.type === 'plan') await runPlan([...history, { ...answer, content: readAnswer(full).text, status: 'done' }]);
+      if (action?.type === 'plan') {
+        // Le message affiché garde la trace des outils et des sources, que la réponse de départ n'a pas
+        const shown = conversationRef.current.messages.find((m) => m.id === answer.id);
+        await runPlan([...history, { ...answer, ...(shown?.sources ? { sources: shown.sources } : {}), ...(uses.length ? { tools: uses.slice() } : {}), content: readAnswer(full).text, status: 'done' }]);
+      }
       else if (action && open) setPendingAction(action);
     },
     [settings, template, runPlan, connectors, markLoggedOut, loadSkill]

@@ -1,0 +1,34 @@
+{
+  "format": "inexia-skill",
+  "formatVersion": 2,
+  "exportedAt": "2026-12-24T00:00:00.000Z",
+  "uid": "b0f3a6c15d2e4c7a9e110a51f0c3d004",
+  "version": 1,
+  "requires": {
+    "connectors": [],
+    "skills": []
+  },
+  "skill": {
+    "app": "outlook",
+    "mode": "free",
+    "references": [],
+    "connectors": [],
+    "connectorsOff": [],
+    "web": "off",
+    "outline": {
+      "title": "",
+      "subtitle": "",
+      "agenda": false,
+      "closing": false,
+      "extra": false,
+      "sections": []
+    },
+    "figures": [],
+    "name": "Contrôle avant envoi",
+    "context": "draft",
+    "output": "answer",
+    "description": "Relit le brouillon ouvert et dit s'il peut partir : destinataires, pièces jointes, montants, dates, questions sans réponse, ton.",
+    "inputs": [],
+    "instructions": "Objectif : éviter l'erreur qui se voit une fois le mail parti. Lis le brouillon et l'historique qu'il cite.\n\nContrôle, dans cet ordre :\n1. Destinataires : adresse externe inattendue, homonyme, copie inutile, personne citée mais absente.\n2. Confidentialité : information d'un autre client, échange interne resté dans l'historique cité, donnée personnelle ou bancaire.\n3. Pièces jointes : annoncées et absentes, ou nom incohérent avec le texte.\n4. Faits : montants, dates, noms et références comparés au fil. Donne les deux valeurs en cas d'écart.\n5. Réponse : chaque question du dernier mail reçu a-t-elle sa réponse ?\n6. Passages [à compléter], fautes, ton.\n\nRéponds ainsi :\n- Première ligne : **Peut partir**, **À corriger avant l'envoi** ou **Ne pas envoyer en l'état**.\n- Puis seulement les problèmes, du plus grave au plus léger, avec la correction proposée.\n- Termine par ce que tu n'as pas pu vérifier.\n\nNe réécris pas le mail sans qu'on te le demande. Ne signale pas de simples préférences de style."
+  }
+}

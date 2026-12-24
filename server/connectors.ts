@@ -40,7 +40,7 @@ export function publicOrigin(req: IncomingMessage): string {
   const env = process.env.INEXIA_PUBLIC_URL?.trim().replace(/\/+$/, '');
   if (env) return env;
   const proto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0] || ((req.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http');
-  const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? 'localhost:3000').split(',')[0];
+  const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? req.headers[':authority'] ?? 'localhost:3000').split(',')[0];
   return `${proto}://${host}`;
 }
 

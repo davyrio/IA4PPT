@@ -1,0 +1,57 @@
+{
+  "format": "inexia-skill",
+  "formatVersion": 2,
+  "exportedAt": "2026-12-24T00:00:00.000Z",
+  "uid": "b0f3a6c15d2e4c7a9e110a51f0c3d002",
+  "version": 1,
+  "requires": {
+    "connectors": [],
+    "skills": []
+  },
+  "skill": {
+    "app": "outlook",
+    "mode": "free",
+    "references": [],
+    "connectors": [],
+    "connectorsOff": [],
+    "web": "off",
+    "outline": {
+      "title": "",
+      "subtitle": "",
+      "agenda": false,
+      "closing": false,
+      "extra": false,
+      "sections": []
+    },
+    "figures": [],
+    "name": "Relance d'honoraires",
+    "context": "any",
+    "output": "draft",
+    "description": "Prépare une relance de facture impayée, au ton adapté au rang de la relance. S'arrête si le client conteste ou a déjà payé.",
+    "inputs": [
+      {
+        "id": "factures",
+        "label": "Factures concernées",
+        "kind": "text",
+        "accept": "",
+        "hint": "Numéro, date, montant TTC, échéance",
+        "connector": "",
+        "skill": "",
+        "check": "",
+        "missing": "ask"
+      },
+      {
+        "id": "rang",
+        "label": "Rang de la relance",
+        "kind": "text",
+        "accept": "",
+        "hint": "1re, 2e ou dernière avant procédure ; sinon déduit des mails envoyés",
+        "connector": "",
+        "skill": "",
+        "check": "",
+        "missing": "skip"
+      }
+    ],
+    "instructions": "Objectif : être payé sans abîmer la relation.\n\nDémarche\n1. Cherche dans la boîte les échanges récents avec ce client sur ces factures : relances déjà envoyées, réponse, promesse de paiement, contestation.\n2. Arrête-toi et préviens l'utilisateur, sans rédiger de relance, si le client annonce un paiement récent, conteste la facture ou signale une difficulté : propose plutôt un appel ou une réponse à ce point.\n3. Détermine le rang de la relance et cite les mails sur lesquels tu t'appuies.\n\nTon selon le rang\n- Première : cordiale, l'oubli est supposé.\n- Deuxième : ferme et courtoise, rappelle la première avec sa date, demande une date de paiement.\n- Dernière : factuelle, annonce la suite seulement si l'utilisateur l'a précisée.\n\nForme du mail : factures avec numéro, date, échéance et montant TTC ; total ; demande unique et datée ; proposition d'échange en cas de difficulté.\n\nÀ ne jamais faire : écrire des coordonnées bancaires (renvoyer à la facture), calculer des pénalités ou citer un article de loi non fourni, inventer un numéro ou un montant."
+  }
+}

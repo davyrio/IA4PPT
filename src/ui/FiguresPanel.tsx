@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Calculator, X } from 'lucide-react';
-import { useStore } from '../state/store';
+import { useCore } from '../state/core';
 import { dataWarnings, exercises, hasData, setExercise, useDataVersion } from '../data/session';
 import { formatResult } from '../data/formula';
 import { skillEvaluator } from '../skills/figures';
@@ -8,7 +8,7 @@ import type { SkillDef } from '../skills/types';
 
 /** Calculs du Skill : combien sont faits, et leur détail (valeur, origine, ce qui manque). */
 export default function FiguresPanel({ def }: { def: SkillDef }) {
-  const { busy } = useStore();
+  const { busy } = useCore();
   const [open, setOpen] = useState(false);
   const version = useDataVersion();
   const view = useMemo(() => {

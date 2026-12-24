@@ -81,8 +81,8 @@ async function each<A, B>(items: A[], fn: (a: A) => Promise<B>, width = 4): Prom
 
 // ——— Lecture ———
 
-async function thread(sid: string, id: string): Promise<MailList> {
-  const one = await graph<G>(sid, `/me/messages/${id}?$select=conversationId`);
+async function thread(sid: string, id: string): Promise<MailList & { current: string }> {
+  const one = await graph<G>(sid, `/me/messages/${id}?$select=id,conversationId`);
   // Tri fait ici : Graph refuse de trier un fil par date
   const q = `$filter=${enc(`conversationId eq '${String(one.conversationId).replace(/'/g, "''")}' and isDraft eq false`)}&$select=${FIELDS},uniqueBody&${FILES}&$top=50`;
   const r = list(await graph<G>(sid, `/me/messages?${q}`));
@@ -92,7 +92,8 @@ async function thread(sid: string, id: string): Promise<MailList> {
     const k = `${m.from.address}|${m.at}|${m.preview}`;
     return !seen.has(k) && !!seen.add(k);
   });
-  return r;
+  // Identifiant immuable du mail demandé : le volet le connaît sous une autre forme
+  return { ...r, current: String(one.id) };
 }
 
 /** Terme de recherche : guillemets et opérateurs retirés, il ne peut pas changer la requête. */
@@ -104,7 +105,7 @@ async function search(sid: string, q: URLSearchParams): Promise<MailList> {
   const after = dateOf(q.get('after'));
   const before = dateOf(q.get('before'));
   const folder = q.get('folder');
-  const base = folder ? `/me/mailFolders/${idOf(folder)}/messages` : '/me/messages';
+  const base = folder ? `/me/mailFolders/${folder === 'inbox' ? 'inbox' : idOf(folder)}/messages` : '/me/messages';
   const unread = q.get('unread') === '1';
   const files = q.get('files') === '1';
   const text = [...words('', term(q.get('text'))), ...words('from', term(q.get('from'))), ...words('to', term(q.get('to'))), ...words('subject', term(q.get('subject')))];

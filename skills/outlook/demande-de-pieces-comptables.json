@@ -1,0 +1,57 @@
+{
+  "format": "inexia-skill",
+  "formatVersion": 2,
+  "exportedAt": "2026-12-24T00:00:00.000Z",
+  "uid": "b0f3a6c15d2e4c7a9e110a51f0c3d001",
+  "version": 1,
+  "requires": {
+    "connectors": [],
+    "skills": []
+  },
+  "skill": {
+    "app": "outlook",
+    "mode": "free",
+    "references": [],
+    "connectors": [],
+    "connectorsOff": [],
+    "web": "off",
+    "outline": {
+      "title": "",
+      "subtitle": "",
+      "agenda": false,
+      "closing": false,
+      "extra": false,
+      "sections": []
+    },
+    "figures": [],
+    "name": "Demande de pièces comptables",
+    "context": "any",
+    "output": "draft",
+    "description": "Prépare un mail au client qui liste les pièces manquantes, avec une date de réponse. À utiliser avant une clôture, une déclaration ou un contrôle.",
+    "inputs": [
+      {
+        "id": "pieces",
+        "label": "Pièces attendues",
+        "kind": "text",
+        "accept": "",
+        "hint": "Liste, fichier de suivi joint, ou « à trouver dans le fil »",
+        "connector": "",
+        "skill": "",
+        "check": "",
+        "missing": "ask"
+      },
+      {
+        "id": "echeance",
+        "label": "Date limite de réponse",
+        "kind": "text",
+        "accept": "",
+        "hint": "Sinon : [à compléter : date limite]",
+        "connector": "",
+        "skill": "",
+        "check": "",
+        "missing": "skip"
+      }
+    ],
+    "instructions": "Objectif : obtenir les pièces en un seul échange. Le client doit comprendre en trente secondes ce qu'il doit envoyer, pourquoi et pour quand.\n\nDémarche\n1. Si un mail est ouvert, lis tout le fil et ses pièces jointes utiles. Sinon, cherche les derniers échanges avec ce client.\n2. Dresse la liste des pièces demandées. Retire celles déjà reçues, en citant le mail qui le prouve. En cas de doute, ne retire pas la pièce : mets-la dans les points à vérifier.\n3. Pour chaque pièce : nom clair pour un non-comptable, période ou référence, et précision utile (« toutes les pages »).\n\nForme du mail\n- Objet : « Pièces à nous transmettre », la mission ou l'exercice, la date limite.\n- Une phrase de contexte, puis une liste numérotée, classée par urgence.\n- Ce que le retard entraîne, seulement s'il est établi, sans menace.\n- La façon d'envoyer les pièces, si elle est connue ; jamais de mot de passe ni de donnée bancaire par mail.\n\nÀ ne jamais faire : inventer une pièce, une échéance légale ou un montant ; citer un autre client."
+  }
+}

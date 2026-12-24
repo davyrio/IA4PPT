@@ -1,22 +1,10 @@
 import { ArrowLeft, History, Settings2, ShieldCheck, Stethoscope, SquarePen } from 'lucide-react';
 import { useStore } from '../state/store';
 import TemplateChip from './TemplateChip';
+import { Logo } from './Logo';
 import { inOffice } from '../office/host';
 
-export function Logo({ size = 22 }: { size?: number }) {
-  return (
-    <span
-      className="inline-flex items-center justify-center rounded-md bg-brand-500 font-bold italic text-white"
-      style={{ width: size, height: size, fontSize: size * 0.45, fontFamily: '"Arial Narrow", Arial, sans-serif' }}
-      aria-hidden
-    >
-      IA
-    </span>
-  );
-}
-
 const TITLES = { settings: 'Réglages', diagnostics: 'Diagnostic', charter: 'Charte du document', history: 'Conversations' } as const;
-
 
 export default function Header() {
   const { view, setView, newConversation, conversation, busy } = useStore();

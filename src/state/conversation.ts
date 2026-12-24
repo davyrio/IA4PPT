@@ -40,6 +40,8 @@ export interface Message {
   change?: string;
   /** Des données du Skill manquent : la carte propose de les fournir ou de continuer sans */
   needs?: boolean;
+  /** Outlook : mail cité sous chaque repère de la réponse (« m2 » → identifiant), sans son contenu */
+  refs?: Record<string, string>;
   /** Réflexion du modèle pendant la réponse (dernière phrase, effacée à la fin) */
   thinking?: string;
 }

@@ -88,6 +88,7 @@ export function fakeMicrosoft({ scope = 'User.Read Mail.ReadWrite Calendars.Read
       res.end(Buffer.isBuffer(body) || typeof body === 'string' ? body : JSON.stringify(body));
     };
     if (req.method === 'OPTIONS') return send(204, '');
+    if (p === '/essai/appels') return send(200, state.calls);
     state.calls.push({ method: req.method, path: p, query: url.search, body: raw });
 
     // Connexion

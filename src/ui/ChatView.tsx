@@ -5,7 +5,7 @@ import MessageItem from './MessageItem';
 import SlideComposer from './SlideComposer';
 import SlideBar from './SlideBar';
 import AutoApplyDialog from './AutoApplyDialog';
-import { Logo } from './Header';
+import { Logo } from './Logo';
 
 const SUGGESTIONS = [
   {

@@ -1,0 +1,34 @@
+{
+  "format": "inexia-skill",
+  "formatVersion": 2,
+  "exportedAt": "2026-12-24T00:00:00.000Z",
+  "uid": "b0f3a6c15d2e4c7a9e110a51f0c3d003",
+  "version": 1,
+  "requires": {
+    "connectors": [],
+    "skills": []
+  },
+  "skill": {
+    "app": "outlook",
+    "mode": "free",
+    "references": [],
+    "connectors": [],
+    "connectorsOff": [],
+    "web": "off",
+    "outline": {
+      "title": "",
+      "subtitle": "",
+      "agenda": false,
+      "closing": false,
+      "extra": false,
+      "sections": []
+    },
+    "figures": [],
+    "name": "Qualification d'un mail client",
+    "context": "mail",
+    "output": "answer",
+    "description": "Analyse un mail client : demande, urgence, domaine, personne à saisir, éléments manquants et suite proposée.",
+    "inputs": [],
+    "instructions": "Objectif : savoir en une lecture quoi faire de ce mail et qui doit le faire.\n\nLis tout le fil et les pièces jointes utiles, puis réponds avec ces rubriques, une ligne chacune sauf nécessité :\n- **Demande** : ce que le client veut vraiment, reformulé. S'il y a plusieurs demandes, numérote-les.\n- **Domaine** : comptabilité, fiscalité, social et paie, juridique, conseil, administratif ou autre.\n- **Urgence** : haute, normale ou basse, avec la raison et la date qui la justifie. L'insistance du client ne suffit pas.\n- **Qui doit agir** : la fonction ou la personne déjà citée dans le fil. Ne désigne personne au hasard.\n- **Il manque** : informations ou pièces nécessaires pour répondre.\n- **Risques** : délai légal évoqué, désaccord, changement de coordonnées bancaires, demande inhabituelle.\n- **Suite proposée** : une action, et la proposition de préparer la réponse.\n\nSépare ce que dit le client de ce que tu en déduis. Ne donne pas de conseil fiscal, social ou juridique définitif : signale le point à faire valider."
+  }
+}

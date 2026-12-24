@@ -1,0 +1,46 @@
+{
+  "format": "inexia-skill",
+  "formatVersion": 2,
+  "exportedAt": "2026-12-24T00:00:00.000Z",
+  "uid": "b0f3a6c15d2e4c7a9e110a51f0c3d005",
+  "version": 1,
+  "requires": {
+    "connectors": [],
+    "skills": []
+  },
+  "skill": {
+    "app": "outlook",
+    "mode": "free",
+    "references": [],
+    "connectors": [],
+    "connectorsOff": [],
+    "web": "off",
+    "outline": {
+      "title": "",
+      "subtitle": "",
+      "agenda": false,
+      "closing": false,
+      "extra": false,
+      "sections": []
+    },
+    "figures": [],
+    "name": "Compte rendu de rendez-vous",
+    "context": "any",
+    "output": "draft",
+    "description": "Transforme vos notes en compte rendu à envoyer aux participants : décisions, actions avec responsable et date, points ouverts.",
+    "inputs": [
+      {
+        "id": "notes",
+        "label": "Notes du rendez-vous",
+        "kind": "text",
+        "accept": "",
+        "hint": "Texte collé ou fichier joint",
+        "connector": "",
+        "skill": "",
+        "check": "",
+        "missing": "ask"
+      }
+    ],
+    "instructions": "Objectif : un compte rendu que chacun peut relire en une minute et qui fait foi.\n\nDémarche\n1. Appuie-toi sur les notes de l'utilisateur. Si un rendez-vous est ouvert, lis-le pour l'objet, la date et les participants. Un mail du fil peut préciser une référence, pas ajouter une décision.\n2. Distingue ce qui a été décidé, ce qui a été proposé et ce qui reste ouvert. Une idée évoquée n'est pas une décision.\n\nForme du mail\n- Objet : « Compte rendu », le sujet, la date du rendez-vous.\n- Une phrase de remerciement ou de contexte.\n- **Décisions** : une ligne chacune.\n- **Actions** : quoi, qui, pour quand. Responsable ou date absents : [à compléter : responsable] ou [à compléter : date].\n- **Points ouverts**, puis le prochain rendez-vous s'il est fixé.\n- Dernière phrase : demande de correction sous quelques jours si un point est inexact.\n\nParticipants externes : n'inclus aucune remarque interne, appréciation sur une personne ou information sur les honoraires. Signale-les dans les points à vérifier."
+  }
+}

@@ -1,0 +1,295 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- InexIA pour Outlook (poste de développement). Le volet PowerPoint a son propre manifeste : manifest.xml. -->
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0" xsi:type="MailApp">
+  <Id>7c1d9b52-3f0e-4a86-9d27-5b8e61c4f0a3</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>In Extenso</ProviderName>
+  <DefaultLocale>fr-FR</DefaultLocale>
+  <DisplayName DefaultValue="InexIA pour Outlook"/>
+  <Description DefaultValue="Résumer un fil, rédiger une réponse, trier la boîte et préparer les rendez-vous avec InexIA"/>
+  <IconUrl DefaultValue="https://localhost:3000/outlook-64.png"/>
+  <HighResolutionIconUrl DefaultValue="https://localhost:3000/outlook-128.png"/>
+  <SupportUrl DefaultValue="https://localhost:3000/outlook"/>
+  <AppDomains>
+    <AppDomain>https://localhost:3000</AppDomain>
+    <AppDomain>https://login.microsoftonline.com</AppDomain>
+  </AppDomains>
+  <Hosts>
+    <Host Name="Mailbox"/>
+  </Hosts>
+  <Requirements>
+    <Sets>
+      <Set Name="Mailbox" MinVersion="1.3"/>
+    </Sets>
+  </Requirements>
+  <FormSettings>
+    <Form xsi:type="ItemRead">
+      <DesktopSettings>
+        <SourceLocation DefaultValue="https://localhost:3000/outlook"/>
+        <RequestedHeight>450</RequestedHeight>
+      </DesktopSettings>
+    </Form>
+    <Form xsi:type="ItemEdit">
+      <DesktopSettings>
+        <SourceLocation DefaultValue="https://localhost:3000/outlook"/>
+      </DesktopSettings>
+    </Form>
+  </FormSettings>
+  <Permissions>ReadWriteMailbox</Permissions>
+  <Rule xsi:type="RuleCollection" Mode="Or">
+    <Rule xsi:type="ItemIs" ItemType="Message" FormType="ReadOrEdit"/>
+    <Rule xsi:type="ItemIs" ItemType="Appointment" FormType="ReadOrEdit"/>
+  </Rule>
+  <DisableEntityHighlighting>true</DisableEntityHighlighting>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Requirements>
+      <bt:Sets DefaultMinVersion="1.3">
+        <bt:Set Name="Mailbox"/>
+      </bt:Sets>
+    </Requirements>
+    <Hosts>
+      <Host xsi:type="MailHost">
+        <DesktopFormFactor>
+            <ExtensionPoint xsi:type="MessageReadCommandSurface">
+              <OfficeTab id="TabDefault">
+                <Group id="inexia.read.group">
+                  <Label resid="Group.Label"/>
+                  <Control xsi:type="Button" id="inexia.read.open">
+                    <Label resid="Open.Label"/>
+                    <Supertip>
+                      <Title resid="Open.Label"/>
+                      <Description resid="Open.Tip"/>
+                    </Supertip>
+                    <Icon>
+                      <bt:Image size="16" resid="Icon.16"/>
+                      <bt:Image size="32" resid="Icon.32"/>
+                      <bt:Image size="80" resid="Icon.80"/>
+                    </Icon>
+                    <Action xsi:type="ShowTaskpane">
+                      <SourceLocation resid="Pane.Url"/>
+                    </Action>
+                  </Control>
+                </Group>
+              </OfficeTab>
+            </ExtensionPoint>
+            <ExtensionPoint xsi:type="MessageComposeCommandSurface">
+              <OfficeTab id="TabDefault">
+                <Group id="inexia.compose.group">
+                  <Label resid="Group.Label"/>
+                  <Control xsi:type="Button" id="inexia.compose.open">
+                    <Label resid="Open.Label"/>
+                    <Supertip>
+                      <Title resid="Open.Label"/>
+                      <Description resid="Open.Tip"/>
+                    </Supertip>
+                    <Icon>
+                      <bt:Image size="16" resid="Icon.16"/>
+                      <bt:Image size="32" resid="Icon.32"/>
+                      <bt:Image size="80" resid="Icon.80"/>
+                    </Icon>
+                    <Action xsi:type="ShowTaskpane">
+                      <SourceLocation resid="Pane.Url"/>
+                    </Action>
+                  </Control>
+                </Group>
+              </OfficeTab>
+            </ExtensionPoint>
+            <ExtensionPoint xsi:type="AppointmentOrganizerCommandSurface">
+              <OfficeTab id="TabDefault">
+                <Group id="inexia.organizer.group">
+                  <Label resid="Group.Label"/>
+                  <Control xsi:type="Button" id="inexia.organizer.open">
+                    <Label resid="Open.Label"/>
+                    <Supertip>
+                      <Title resid="Open.Label"/>
+                      <Description resid="Open.Tip"/>
+                    </Supertip>
+                    <Icon>
+                      <bt:Image size="16" resid="Icon.16"/>
+                      <bt:Image size="32" resid="Icon.32"/>
+                      <bt:Image size="80" resid="Icon.80"/>
+                    </Icon>
+                    <Action xsi:type="ShowTaskpane">
+                      <SourceLocation resid="Pane.Url"/>
+                    </Action>
+                  </Control>
+                </Group>
+              </OfficeTab>
+            </ExtensionPoint>
+            <ExtensionPoint xsi:type="AppointmentAttendeeCommandSurface">
+              <OfficeTab id="TabDefault">
+                <Group id="inexia.attendee.group">
+                  <Label resid="Group.Label"/>
+                  <Control xsi:type="Button" id="inexia.attendee.open">
+                    <Label resid="Open.Label"/>
+                    <Supertip>
+                      <Title resid="Open.Label"/>
+                      <Description resid="Open.Tip"/>
+                    </Supertip>
+                    <Icon>
+                      <bt:Image size="16" resid="Icon.16"/>
+                      <bt:Image size="32" resid="Icon.32"/>
+                      <bt:Image size="80" resid="Icon.80"/>
+                    </Icon>
+                    <Action xsi:type="ShowTaskpane">
+                      <SourceLocation resid="Pane.Url"/>
+                    </Action>
+                  </Control>
+                </Group>
+              </OfficeTab>
+            </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Icon.16" DefaultValue="https://localhost:3000/outlook-16.png"/>
+        <bt:Image id="Icon.32" DefaultValue="https://localhost:3000/outlook-32.png"/>
+        <bt:Image id="Icon.80" DefaultValue="https://localhost:3000/outlook-80.png"/>
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="Pane.Url" DefaultValue="https://localhost:3000/outlook"/>
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="Group.Label" DefaultValue="InexIA"/>
+        <bt:String id="Open.Label" DefaultValue="InexIA"/>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="Open.Tip" DefaultValue="Résumer, répondre, trier, trouver un mail ou un créneau avec InexIA. Rien n'est envoyé sans vous."/>
+      </bt:LongStrings>
+    </Resources>
+    <!-- 1.1 : volet épinglable et contrôle à l'envoi (Outlook classique récent, nouvel Outlook, web) -->
+    <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides/1.1" xsi:type="VersionOverridesV1_1">
+      <Requirements>
+        <bt:Sets DefaultMinVersion="1.3">
+          <bt:Set Name="Mailbox"/>
+        </bt:Sets>
+      </Requirements>
+      <Hosts>
+        <Host xsi:type="MailHost">
+          <Runtimes>
+            <Runtime resid="Send.Page">
+              <Override type="javascript" resid="Send.Script"/>
+            </Runtime>
+          </Runtimes>
+          <DesktopFormFactor>
+              <ExtensionPoint xsi:type="MessageReadCommandSurface">
+                <OfficeTab id="TabDefault">
+                  <Group id="inexia.read.group">
+                    <Label resid="Group.Label"/>
+                    <Control xsi:type="Button" id="inexia.read.open">
+                      <Label resid="Open.Label"/>
+                      <Supertip>
+                        <Title resid="Open.Label"/>
+                        <Description resid="Open.Tip"/>
+                      </Supertip>
+                      <Icon>
+                        <bt:Image size="16" resid="Icon.16"/>
+                        <bt:Image size="32" resid="Icon.32"/>
+                        <bt:Image size="80" resid="Icon.80"/>
+                      </Icon>
+                      <Action xsi:type="ShowTaskpane">
+                        <SourceLocation resid="Pane.Url"/>
+                        <SupportsPinning>true</SupportsPinning>
+                      </Action>
+                    </Control>
+                  </Group>
+                </OfficeTab>
+              </ExtensionPoint>
+              <ExtensionPoint xsi:type="MessageComposeCommandSurface">
+                <OfficeTab id="TabDefault">
+                  <Group id="inexia.compose.group">
+                    <Label resid="Group.Label"/>
+                    <Control xsi:type="Button" id="inexia.compose.open">
+                      <Label resid="Open.Label"/>
+                      <Supertip>
+                        <Title resid="Open.Label"/>
+                        <Description resid="Open.Tip"/>
+                      </Supertip>
+                      <Icon>
+                        <bt:Image size="16" resid="Icon.16"/>
+                        <bt:Image size="32" resid="Icon.32"/>
+                        <bt:Image size="80" resid="Icon.80"/>
+                      </Icon>
+                      <Action xsi:type="ShowTaskpane">
+                        <SourceLocation resid="Pane.Url"/>
+                      </Action>
+                    </Control>
+                  </Group>
+                </OfficeTab>
+              </ExtensionPoint>
+              <ExtensionPoint xsi:type="AppointmentOrganizerCommandSurface">
+                <OfficeTab id="TabDefault">
+                  <Group id="inexia.organizer.group">
+                    <Label resid="Group.Label"/>
+                    <Control xsi:type="Button" id="inexia.organizer.open">
+                      <Label resid="Open.Label"/>
+                      <Supertip>
+                        <Title resid="Open.Label"/>
+                        <Description resid="Open.Tip"/>
+                      </Supertip>
+                      <Icon>
+                        <bt:Image size="16" resid="Icon.16"/>
+                        <bt:Image size="32" resid="Icon.32"/>
+                        <bt:Image size="80" resid="Icon.80"/>
+                      </Icon>
+                      <Action xsi:type="ShowTaskpane">
+                        <SourceLocation resid="Pane.Url"/>
+                      </Action>
+                    </Control>
+                  </Group>
+                </OfficeTab>
+              </ExtensionPoint>
+              <ExtensionPoint xsi:type="AppointmentAttendeeCommandSurface">
+                <OfficeTab id="TabDefault">
+                  <Group id="inexia.attendee.group">
+                    <Label resid="Group.Label"/>
+                    <Control xsi:type="Button" id="inexia.attendee.open">
+                      <Label resid="Open.Label"/>
+                      <Supertip>
+                        <Title resid="Open.Label"/>
+                        <Description resid="Open.Tip"/>
+                      </Supertip>
+                      <Icon>
+                        <bt:Image size="16" resid="Icon.16"/>
+                        <bt:Image size="32" resid="Icon.32"/>
+                        <bt:Image size="80" resid="Icon.80"/>
+                      </Icon>
+                      <Action xsi:type="ShowTaskpane">
+                        <SourceLocation resid="Pane.Url"/>
+                      </Action>
+                    </Control>
+                  </Group>
+                </OfficeTab>
+              </ExtensionPoint>
+              <ExtensionPoint xsi:type="LaunchEvent">
+                <LaunchEvents>
+                  <LaunchEvent Type="OnMessageSend" FunctionName="onMessageSendHandler" SendMode="PromptUser"/>
+                </LaunchEvents>
+                <SourceLocation resid="Send.Page"/>
+              </ExtensionPoint>
+          </DesktopFormFactor>
+        </Host>
+      </Hosts>
+      <Resources>
+        <bt:Images>
+          <bt:Image id="Icon.16" DefaultValue="https://localhost:3000/outlook-16.png"/>
+          <bt:Image id="Icon.32" DefaultValue="https://localhost:3000/outlook-32.png"/>
+          <bt:Image id="Icon.80" DefaultValue="https://localhost:3000/outlook-80.png"/>
+        </bt:Images>
+        <bt:Urls>
+          <bt:Url id="Pane.Url" DefaultValue="https://localhost:3000/outlook"/>
+          <bt:Url id="Send.Page" DefaultValue="https://localhost:3000/outlook-envoi.html"/>
+          <bt:Url id="Send.Script" DefaultValue="https://localhost:3000/outlook-envoi.js"/>
+        </bt:Urls>
+        <bt:ShortStrings>
+          <bt:String id="Group.Label" DefaultValue="InexIA"/>
+          <bt:String id="Open.Label" DefaultValue="InexIA"/>
+        </bt:ShortStrings>
+        <bt:LongStrings>
+          <bt:String id="Open.Tip" DefaultValue="Résumer, répondre, trier, trouver un mail ou un créneau avec InexIA. Rien n'est envoyé sans vous."/>
+        </bt:LongStrings>
+      </Resources>
+    </VersionOverrides>
+  </VersionOverrides>
+</OfficeApp>

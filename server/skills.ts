@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { SkillContent, SkillDef, SkillSummary } from '../src/skills/types.ts';
+import type { SkillContent, SkillDef, SkillMissing, SkillSummary } from '../src/skills/types.ts';
 import { DATA_DIR, readYaml, writeYaml } from './store.ts';
 
 /**
@@ -72,7 +72,17 @@ export function cleanSkill(v: Partial<SkillContent>): SkillContent {
       .map((r) => ({ name: line(r.name, 80) || 'Annexe', text: str(r.text, 60_000).trim() }))
       .filter((r) => r.text),
     inputs: list(v.inputs, 20)
-      .map((i) => ({ id: inputId(i.id), label: line(i.label, 120), kind: i.kind === 'text' ? ('text' as const) : ('file' as const), accept: line(i.accept, 80), required: i.required !== false, hint: line(i.hint, 300) }))
+      .map((i) => ({
+        id: inputId(i.id),
+        label: line(i.label, 120),
+        kind: i.kind === 'text' || i.kind === 'connector' ? (i.kind as 'text' | 'connector') : ('file' as const),
+        accept: line(i.accept, 80),
+        hint: line(i.hint, 300),
+        connector: i.kind === 'connector' ? line(i.connector, 60) : '',
+        check: line(i.check, 300),
+        // Skills antérieurs : une donnée était seulement obligatoire ou facultative
+        missing: i.missing === 'ask' || i.missing === 'skip' || i.missing === 'stop' ? (i.missing as SkillMissing) : i.required === false ? ('skip' as const) : ('ask' as const),
+      }))
       .filter((i) => i.label),
     connectors: Array.isArray(v.connectors) ? v.connectors.filter((c): c is string => typeof c === 'string' && /^[\w-]{1,60}$/.test(c)).slice(0, 20) : [],
     outline: {
@@ -89,7 +99,8 @@ export function cleanSkill(v: Partial<SkillContent>): SkillContent {
           id: slideId(x.id),
           title: line(x.title, 120),
           message: line(x.message, 2000),
-          pattern: line(x.pattern, 30) || 'cards',
+          // « balance » : premier nom de l'analyse comparative empilée
+          pattern: line(x.pattern, 30).replace(/^balance$/, 'stack') || 'cards',
           content: str(x.content, 3000).trim(),
           required: x.required !== false,
           condition: line(x.condition, 300),

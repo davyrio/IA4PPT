@@ -1,6 +1,6 @@
-import { matchInputs } from './client';
 import { figuresText } from './figures';
-import type { SkillDef } from './types';
+import type { Need } from './needs';
+import type { SkillDef, SkillMissing } from './types';
 
 /** Consignes d'un Skill données au modèle, selon l'étape. */
 
@@ -31,33 +31,43 @@ const refs = (s: SkillDef, max: number) => {
 
 const block = (s: SkillDef, max: number) => `<skill nom="${s.name.replace(/"/g, "'")}">\n${s.description ? `${s.description}\n\n` : ''}${s.instructions}${refs(s, max)}\n</skill>`;
 
-/** Ce que l'utilisateur doit fournir, avec ce qui est déjà joint. */
-function inputsText(s: SkillDef, files: string[], offline: string[]): string {
-  const lines = matchInputs(s.inputs, files).map(({ input, file }) => `- ${input.label}${input.hint ? ` (${input.hint})` : ''} — ${input.kind === 'text' ? 'information à demander si elle manque dans la conversation' : file ? `fichier joint : ${file}` : 'fichier NON joint'}${input.required ? '' : ', facultatif'}`);
+const IF_MISSING: Record<SkillMissing, string> = {
+  ask: "si elle manque, l'application demande à l'utilisateur de la fournir ou de continuer sans",
+  skip: 'si elle manque, continue et signale-le',
+  stop: "indispensable : l'application ne crée rien sans elle",
+};
+
+/** Données attendues et leur état, constaté par le code. */
+function inputsText(needs: Need[], offline: string[]): string {
+  const lines = needs.map(({ input: i, ok, offline: off }) => {
+    const how = i.kind === 'text' ? 'information à demander si elle manque dans la conversation' : i.kind === 'file' ? 'fichier à joindre' : off ? `connecteur ${off.name} NON utilisable` : 'à lire avec le connecteur';
+    return `- ${i.label}${i.hint ? ` (${i.hint})` : ''} — ${ok && !(i.kind === 'text' && !i.check) ? 'DÉJÀ LÀ' : `${how} ; ${IF_MISSING[i.missing]}`}`;
+  });
   if (offline.length) lines.push(`- Connecteur ${offline.join(', ')} : utile à ce Skill mais non utilisable (utilisateur non connecté, ou connecteur désactivé dans le menu « + »).`);
   return lines.length ? `\n\nDonnées attendues :\n${lines.join('\n')}` : '';
 }
 
-export function skillChatPrompt(s: SkillDef, files: string[], offline: string[] = []): string {
+export function skillChatPrompt(s: SkillDef, needs: Need[], offline: string[] = []): string {
   return `## Skill choisi par l'utilisateur
 ${FRAME}${formText(s)}
 
-${block(s, CHAT_REFS)}${inputsText(s, files, offline)}${figuresText(s)}
+${block(s, CHAT_REFS)}${inputsText(needs, offline)}${figuresText(s)}
 
 Déroulé avec un Skill :
-- Si des données obligatoires manquent, demande-les toutes en un seul message court, et attends. Si l'utilisateur préfère avancer sans, continue : ce qui manque sera marqué « à compléter ».
-- Dès que tu as l'essentiel (données collectées avec les outils si le Skill le demande), déclenche le plan, sans demander d'autre confirmation.
+- S'il manque de quoi commencer (quel dossier, quelle période, quel sujet), demande-le en un seul message court, et attends.
+- Sinon, lis tout ce que tu peux lire, puis déclenche le plan, sans demander d'autre confirmation. L'application contrôle elle-même les données : s'il en manque une, elle affiche à l'utilisateur ce qui manque et ses choix (se connecter, réessayer, joindre un fichier, saisir la valeur, continuer sans) avant de créer. Ne pose donc pas ces questions toi-même et n'annonce pas que la présentation est prête.
+- Un outil en échec ne bloque pas les autres lectures. Ne remplace jamais une donnée absente par une estimation.
 ${s.figures.length ? "- Les calculs du Skill sont faits par l'application dès que les données sont là (classeur joint, ou balance lue par un connecteur, un appel par exercice, sans filtre) : ne refais pas ces calculs et ne recopie pas les tableaux dans ta réponse.\n" : ''}- Signale en une ou deux phrases les contrôles en écart et ce que tu n'as pas pu obtenir.`;
 }
 
-export const skillPlanPrompt = (s: SkillDef) => `
+export const skillPlanPrompt = (s: SkillDef, missing = '') => `
 
 Skill à appliquer.
 ${FRAME}${formText(s)}
 
 ${block(s, CHAT_REFS)}
 
-${s.mode === 'free' ? "Le plan applique les règles de fond de ce Skill ; la demande de l'utilisateur décide de la forme." : 'Le plan suit ce Skill : ses diapositives, leur ordre, leurs conditions et ses commentaires types passent avant les règles générales ci-dessus (volume, variété des modèles, structure en pyramide).'} Ce qui est omis faute de données est signalé dans « notes ».${figuresText(s)}`;
+${s.mode === 'free' ? "Le plan applique les règles de fond de ce Skill ; la demande de l'utilisateur décide de la forme." : 'Le plan suit ce Skill : ses diapositives, leur ordre, leurs conditions et ses commentaires types passent avant les règles générales ci-dessus (volume, variété des modèles, structure en pyramide).'} Ce qui est omis faute de données est signalé dans « notes ».${missing ? `\nDonnées non obtenues, à ne pas inventer : ${missing}.` : ''}${figuresText(s)}`;
 
 /** Pour la rédaction d'une diapositive : les règles de fond, sans la collecte. */
 export const skillWritePrompt = (s: SkillDef) => `Méthode à suivre (Skill « ${s.name} »).

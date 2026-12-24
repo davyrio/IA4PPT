@@ -1,7 +1,9 @@
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Copy, FileText, History, Loader2, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
 import { AdminConnector, createSkill, deleteSkill, getSkill, listConnectors, publishSkill, restoreSkill, saveSkill, SkillVersion, skillVersions } from '../api';
-import type { SkillContent, SkillDef } from '../../skills/types';
+import { Evaluator } from '../../data/formula';
+import { replacements, slidesUsing } from '../../skills/needs';
+import type { SkillInput, SkillMissing, SkillContent, SkillDef } from '../../skills/types';
 import { Badge, Card, Empty, Field, Loading, Notice, Page, Switch } from './kit';
 import { go, useAdmin, when } from './hooks';
 import OutlineTab from './SkillOutlineTab';
@@ -302,10 +304,10 @@ function Inputs({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }
   return (
     <>
       <Card
-        title="Fichiers et informations attendus"
-        description="InexIA les réclame à l'utilisateur avant de préparer le plan."
+        title="Données attendues"
+        description="Ce dont le Skill a besoin, et ce qui se passe si une donnée manque ou si un service ne répond pas."
         actions={
-          <button className="btn-secondary px-3 py-1.5 text-[13px]" onClick={() => setDraft((d) => ({ ...d, inputs: [...d.inputs, { id: newId(), label: '', kind: 'file', accept: 'xlsx', required: true, hint: '' }] }))}>
+          <button className="btn-secondary px-3 py-1.5 text-[13px]" onClick={() => setDraft((d) => ({ ...d, inputs: [...d.inputs, { id: newId(), label: '', kind: 'file', accept: 'xlsx', hint: '', connector: '', check: '', missing: 'ask' }] }))}>
             <Plus className="h-3.5 w-3.5" /> Ajouter
           </button>
         }
@@ -314,25 +316,52 @@ function Inputs({ draft, setDraft }: { draft: SkillContent; setDraft: SetDraft }
           <p className="text-[13px] text-ink-500">Rien de particulier : l'utilisateur décrit son besoin.</p>
         ) : (
           <ul className="space-y-3">
-            {draft.inputs.map((x, i) => (
-              <li key={x.id} className="rounded-xl border border-ink-200 p-3 dark:border-ink-700">
-                <div className="flex items-center gap-2">
-                  <select className="field w-36 shrink-0" aria-label="Type" value={x.kind} onChange={(e) => set(i, { kind: e.target.value as 'file' | 'text' })}>
-                    <option value="file">Fichier</option>
-                    <option value="text">Information</option>
-                  </select>
-                  <input className="field" aria-label="Nom" placeholder={x.kind === 'file' ? 'Balance comptable de l\'exercice' : 'Numéro de dossier'} value={x.label} onChange={(e) => set(i, { label: e.target.value })} />
-                  {x.kind === 'file' && <input className="field w-32 shrink-0" aria-label="Formats acceptés" placeholder="xlsx, csv" value={x.accept} onChange={(e) => set(i, { accept: e.target.value })} />}
-                  <Remove label="Retirer" onClick={() => setDraft((d) => ({ ...d, inputs: d.inputs.filter((_, k) => k !== i) }))} />
-                </div>
-                <div className="mt-2 flex items-center gap-3">
-                  <input className="field" aria-label="Précision" placeholder="Précision affichée à l'utilisateur (facultatif)" value={x.hint} onChange={(e) => set(i, { hint: e.target.value })} />
-                  <label className="flex shrink-0 items-center gap-2 text-[13px]">
-                    <Switch checked={x.required} onChange={(v) => set(i, { required: v })} label="Obligatoire" /> Obligatoire
-                  </label>
-                </div>
-              </li>
-            ))}
+            {draft.inputs.map((x, i) => {
+              const slides = slidesUsing(draft, x);
+              const ask = replacements(draft, x);
+              const wrong = x.check.trim() && new Evaluator({ figures: draft.figures, books: [], balances: new Map(), given: [] }).evaluate(x.check).error;
+              return (
+                <li key={x.id} className="space-y-2 rounded-xl border border-ink-200 p-3 dark:border-ink-700">
+                  <div className="flex items-center gap-2">
+                    <select className="field w-36 shrink-0" aria-label="Type" value={x.kind} onChange={(e) => set(i, { kind: e.target.value as SkillInput['kind'], ...(e.target.value === 'connector' && !x.connector ? { connector: draft.connectors[0] ?? connectors?.[0]?.id ?? '' } : {}) })}>
+                      <option value="file">Fichier</option>
+                      <option value="text">Information</option>
+                      <option value="connector">Connecteur</option>
+                    </select>
+                    <input className="field" aria-label="Nom" placeholder={x.kind === 'file' ? "Export des coûts du mois" : x.kind === 'text' ? 'Mois à présenter' : 'Balances des deux derniers exercices'} value={x.label} onChange={(e) => set(i, { label: e.target.value })} />
+                    {x.kind === 'file' && <input className="field w-32 shrink-0" aria-label="Formats acceptés" placeholder="xlsx, csv" value={x.accept} onChange={(e) => set(i, { accept: e.target.value })} />}
+                    {x.kind === 'connector' && (
+                      <select className="field w-40 shrink-0" aria-label="Connecteur" value={x.connector} onChange={(e) => set(i, { connector: e.target.value })}>
+                        {!connectors?.some((c) => c.id === x.connector) && <option value={x.connector}>{x.connector || 'À choisir'}</option>}
+                        {connectors?.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <Remove label="Retirer" onClick={() => setDraft((d) => ({ ...d, inputs: d.inputs.filter((_, k) => k !== i) }))} />
+                  </div>
+                  <input className="field" aria-label="Précision" placeholder="Précision affichée à l'utilisateur, par exemple comment la remplacer (facultatif)" value={x.hint} onChange={(e) => set(i, { hint: e.target.value })} />
+                  <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                    <span className="shrink-0">Si elle manque</span>
+                    <select className="field w-72" aria-label="Si elle manque" value={x.missing} onChange={(e) => set(i, { missing: e.target.value as SkillMissing })}>
+                      <option value="ask">Demander à l'utilisateur</option>
+                      <option value="skip">Continuer et le signaler</option>
+                      <option value="stop">Ne pas créer la présentation</option>
+                    </select>
+                    <input className="field min-w-52 flex-1 font-mono text-[12.5px]" aria-label="Contrôle" title="Formule qui a une valeur quand la donnée est là" placeholder="Contrôle : exercices >= 2 (facultatif)" value={x.check} onChange={(e) => set(i, { check: e.target.value })} />
+                  </div>
+                  {wrong && <p className="text-[12px] text-brand-700 dark:text-brand-100">Contrôle : {wrong}</p>}
+                  {(slides.length > 0 || (ask.length > 0 && x.kind !== 'text')) && (
+                    <p className="text-[12px] text-ink-500" title={slides.join('\n')}>
+                      {slides.length > 0 && `Sans elle, ${slides.length} diapositive${slides.length > 1 ? 's sont concernées' : ' est concernée'}${slides.length <= 3 ? ` : ${slides.join(', ')}` : ''}. `}
+                      {ask.length > 0 && x.kind !== 'text' && `L'utilisateur peut saisir à la place : ${ask.join(', ')}.`}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </Card>

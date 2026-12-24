@@ -9,6 +9,7 @@ import AttachmentChip from './AttachmentChip';
 import { slideTitles } from '../edit/slides';
 import { SkillChip, SkillList } from './SkillPicker';
 import { useSkillSearch } from './useSkillSearch';
+import { ATTACH_EVENT } from './NeedsCard';
 import { fetchTrial, parseSlash } from '../skills/client';
 import type { SkillSummary } from '../skills/types';
 
@@ -46,6 +47,13 @@ export default function Composer({ draft, onDraftConsumed }: { draft?: string; o
       ref.current?.setSelectionRange(t.length, t.length);
     });
   };
+
+  // « Joindre un fichier » depuis la carte des données manquantes
+  useEffect(() => {
+    const open = () => fileInput.current?.click();
+    window.addEventListener(ATTACH_EVENT, open);
+    return () => window.removeEventListener(ATTACH_EVENT, open);
+  }, []);
 
   // « / » en début de saisie : liste des Skills, filtrée au fil de la frappe
   const [slashClosed, setSlashClosed] = useState(false);

@@ -179,7 +179,7 @@ function shapes(id: PatternId) {
           ))}
         </>
       );
-    case 'balance':
+    case 'stack':
       return [0, 1].map((k) => (
         <g key={k}>
           {box([6 + k * 28, 5 + k * 3, 11, 14 - k], A, 0.6)}

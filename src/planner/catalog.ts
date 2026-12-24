@@ -21,7 +21,7 @@ export type PatternId =
   | 'gantt'
   | 'gap'
   | 'tiles'
-  | 'balance';
+  | 'stack';
 
 export interface Pattern {
   id: PatternId;
@@ -47,9 +47,9 @@ export const PATTERNS: Pattern[] = [
   { id: 'funnel', label: 'Entonnoir', when: '5 étapes successives qui filtrent ou convertissent : parcours client, sélection, recrutement' },
   { id: 'chart', label: 'Graphique', when: 'évolution ou comparaison chiffrée sur 3 à 12 périodes ou catégories (chiffre d\'affaires, effectifs, trésorerie, parts) avec les chiffres à retenir' },
   { id: 'gantt', label: 'Gantt', when: 'planning de projet : 4 à 12 actions réparties sur des mois ou des trimestres, avec priorités ou charges' },
-  { id: 'gap', label: 'Écart entre deux périodes', when: 'un indicateur comparé à la période précédente : valeurs, écart, poids dans l\'activité et historique sur 2 à 5 périodes' },
-  { id: 'tiles', label: 'Tuiles', when: '5 à 8 indicateurs sur une seule diapositive : tableau de bord, avec un anneau pour les parts en %' },
-  { id: 'balance', label: 'Bilan empilé', when: 'bilan comptable en colonnes empilées, actif et passif à la même échelle, sur 1 ou 2 exercices' },
+  { id: 'gap', label: 'Analyse d\'écart', when: 'mesurer l\'écart d\'un indicateur entre deux éléments : réalisé et objectif, deux sites, personnes, modèles, offres ou périodes ; montre les deux valeurs, l\'écart, ce qui les situe, et au besoin la même mesure sur 2 à 8 éléments' },
+  { id: 'tiles', label: 'Tuiles d\'indicateurs', when: '5 à 8 indicateurs de toute nature sur une seule diapositive : tableau de bord d\'une activité, d\'un projet ou d\'une équipe, avec un anneau pour les parts en %' },
+  { id: 'stack', label: 'Analyse comparative empilée', when: 'comparer la composition de 1 à 6 ensembles : de quoi chaque total est fait et ce qui change de l\'un à l\'autre (budget par poste et par site, effectifs par métier, mix de ventes, temps passé, bilan actif et passif) ; en montants à la même échelle ou en base 100 %' },
   { id: 'columns', label: 'Colonnes', when: '2 ou 3 thèmes parallèles, chacun titré avec 2 à 4 points' },
   { id: 'imageText', label: 'Texte et image', when: 'idée portée par une illustration : contexte, vision, terrain, humain', needs: ['imageLeft', 'imageRight'] },
   { id: 'gallery', label: 'Images légendées', when: '3 exemples, sites ou cas illustrés chacun par une image', needs: ['gallery'] },

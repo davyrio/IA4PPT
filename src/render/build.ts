@@ -10,7 +10,7 @@ import { unsourced } from '../data/verify';
 import type { ConnectorTools } from '../llm/client';
 import { AnySpec, SpecOf } from './specs';
 import { placeChart } from './chart';
-import { chartAsTable, chartBoxes, gapChartBox, gapColors, readableAccent, tileRings, compose, hasTodo, labelledParas, mix, reserve, Style, takeaway } from './compose';
+import { chartAsTable, chartBoxes, gapChartBox, gapChartKind, gapColors, readableAccent, tileRings, compose, hasTodo, labelledParas, mix, reserve, Style, takeaway } from './compose';
 import { CARD_LOOKS } from './variety';
 import { fillVisual, loadVisuals, pickVisual, placeVisual, takeawayOf, Visual, visualFits } from './visuals';
 import { addBox, addSlide, fitSize, KEEP_ZONES, mapZones, para, Para, setZone } from './office';
@@ -181,7 +181,7 @@ export async function renderItem(
         if (spec.pattern === 'gap') {
           const s = spec.spec;
           const box = gapChartBox(profile.contentArea, s);
-          if (box) chart = { spec: { kind: 'column', categories: s.history.map((h) => h.label), series: [{ name: s.rows[0].label, values: s.history.map((h) => h.value) }], unit: s.unit, highlights: [], source: '', takeaway: '' }, box, st, points: gapColors(s.history.length, st) };
+          if (box) chart = { spec: { kind: gapChartKind(s), categories: s.series.map((h) => h.label), series: [{ name: s.rows[0].label, values: s.series.map((h) => h.value) }], unit: s.unit.length > 3 ? '' : s.unit, highlights: [], source: '', takeaway: '' }, box, st, points: gapColors(s, st) };
         }
         if (spec.pattern === 'tiles' && spec.spec.tiles.some((t) => t.ring >= 0)) pending = { xml: tileRings(profile.contentArea, spec.spec, st), extra: true };
       }

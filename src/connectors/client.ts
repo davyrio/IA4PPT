@@ -41,6 +41,8 @@ export interface ConnectorTool {
   title?: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  /** Lecture seule : un appel sans réponse peut être refait */
+  readOnly?: boolean;
 }
 
 export interface ToolResult {

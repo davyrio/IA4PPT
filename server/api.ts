@@ -287,7 +287,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
       if (sid) logout(c, sid);
       return json(res, 200, { ok: true });
     }
-    if (uc[2] === 'tools' && m === 'GET') return json(res, 200, { tools: (await tools(c, sid)).map(({ name, title, description, inputSchema, annotations }) => ({ name, title: title ?? annotations?.title, description, inputSchema })) });
+    if (uc[2] === 'tools' && m === 'GET') return json(res, 200, { tools: (await tools(c, sid)).map(({ name, title, description, inputSchema, annotations }) => ({ name, title: title ?? annotations?.title, description, inputSchema, readOnly: annotations?.readOnlyHint === true })) });
     if (uc[2] === 'call' && m === 'POST') {
       const b = await readBody<{ name?: string; arguments?: Record<string, unknown> }>(req);
       if (!b.name) throw new HttpError(400, 'Outil manquant.');

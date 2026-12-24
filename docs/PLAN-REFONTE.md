@@ -617,7 +617,16 @@ Un Skill est une méthode réutilisable (consignes, fichiers attendus, calculs, 
 - **Lot 5. Assistant de création** (`src/admin/assist.ts`, `server/assist.ts`) : conversation avec le modèle par défaut et la clé de l'application, exemples (Excel, CSV, PDF, Word, PPTX) lus dans le navigateur et jamais enregistrés. Après chaque réponse, le code essaie les formules sur le classeur, compare les chiffres à la présentation d'exemple et renvoie les erreurs à l'IA (deux corrections au plus). Avant publication, `src/skills/sensitive.ts` cherche les données de client (noms et chiffres des exemples, e-mail, SIREN, IBAN, montants).
 
 - **Deux types de Skills** (`SkillContent.mode`) : « Restitution imposée » (diapositives, ordre, tableaux, couverture, dessin et couleurs fixés par la trame ; l'IA n'écrit que les phrases laissées libres) et « Méthode » (règles, vocabulaire et calculs ; forme choisie par l'utilisateur). Un Skill enregistré avant ce choix est « imposé » s'il a une trame.
-- **Formes de restitution** (`src/render/compose.ts`) : écart entre deux périodes avec histogramme (`gap`), tuiles avec anneaux (`tiles`), bilans empilés (`balance`), tableaux à groupes de lignes.
+- **Formes de restitution** (`src/render/compose.ts`) : toutes génériques, choisies par les plans d'après leur description (`src/planner/catalog.ts`) et remplies par l'IA ou par le code :
+  - *Analyse d'écart* (`gap`) : une mesure entre deux éléments (réalisé et objectif, sites, personnes, modèles, périodes), ce qui la situe, et la même mesure sur 2 à 8 éléments ;
+  - *Analyse comparative empilée* (`stack`) : composition de 1 à 6 ensembles, en montants à la même échelle ou en base 100 %, avec une à trois colonnes par ensemble (ressources et emplois, actif et passif) ; une « famille » donne la même teinte à des composantes de même nature ;
+  - *Tuiles d'indicateurs* (`tiles`) : 5 à 8 indicateurs, anneau pour les parts en % ;
+  - tableaux à groupes de lignes.
+- **Données manquantes et services indisponibles** (`src/skills/needs.ts`, `src/ui/NeedsCard.tsx`, `src/connectors/errors.ts`) :
+  - chaque donnée attendue (fichier, information, connecteur) porte un contrôle (formule) et une conduite si elle manque : demander, continuer en le signalant, ou ne pas créer ;
+  - le code juge si la donnée est là. Avant le plan, une carte montre ce qui manque, les diapositives concernées, la cause, et propose : se connecter, réessayer, joindre un fichier, saisir les valeurs, continuer sans. Le choix est retenu pour la conversation, les absences sont écrites dans les notes du plan ;
+  - connecteur saturé ou muet : un nouvel essai automatique ; accès refusé : aucun ; paramètre refusé : l'IA corrige une fois. Un échec rattrapé n'est plus affiché en erreur ;
+  - l'assistant de création connaît les connecteurs actifs, prévoit ces cas pour chaque source, et ses contrôles refusent une source sans conduite prévue.
 
 #### Trajet d'un chiffre
 1. Le classeur joint est lu en entier dans le volet ; l'IA n'en reçoit qu'un aperçu s'il est volumineux. Une balance est reconnue dans un fichier ou dans la réponse d'un connecteur (un dossier à la fois, appels filtrés écartés).
@@ -639,7 +648,7 @@ Les données restent en mémoire du volet : après une fermeture, le fichier est
 | `SECTEUR("Achats consommés")`, `SECTEUR("…";"montant")`, `SECTEUR("Échantillon")` | moyenne du secteur, nombre d'entreprises ; vide si l'échantillon est insuffisant |
 
 Données d'une diapositive, une ligne par rangée, cellules séparées par « | » : `Marge | {marge} | {EVOL(marge):+%1}` ; `=` ligne de total ; `?` omise si nulle ; `{ca[-4..0]}` une cellule par exercice ; `~ Service ; 8 | {…element…}` une ligne par service, les 8 plus forts puis « Autres » ; `~ Date (mois) ; 12 ; mois | {…}` les 12 mois finissant au mois présenté ; `* {…} | légende` chiffre à retenir d'un graphique ; `> phrase` conclusion ; `---` ou `--- Titre` sépare deux groupes de lignes.
-Écart : en-tête `| {annee} | {annee[-1]} | Écart | Évolution`, ligne principale, lignes secondaires, `* valeur | rappel`, puis `---` et `{annee[-2..0]} | {achats[-2..0]:k€}`. Tuiles : `= valeur | libellé | détail | part de l'anneau` (`=` : tuile principale). Bilans : postes d'actif, `---`, postes de passif, `* {frng} | Fonds de roulement`. Une colonne titrée sans aucune valeur est retirée.
+L'écriture propre à chaque modèle est dans `DATA_HELP` (`src/data/grid.ts`), affichée dans l'éditeur de trame et donnée à l'assistant. Une colonne titrée sans aucune valeur est retirée.
 
 Après chaque lecture d'un connecteur, l'application rappelle à l'IA ce que le Skill attend encore (exercices, indicateurs, secteur), puis lui donne les calculs faits.
 

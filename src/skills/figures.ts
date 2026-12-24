@@ -2,6 +2,7 @@ import { Evaluator, formatResult } from '../data/formula';
 import { fillText, Grid, gridText, readGrid, specFromGrid } from '../data/grid';
 import { dataEvaluator, dataWarnings, hasData } from '../data/session';
 import type { AnySpec } from '../render/specs';
+import { readNeeds } from './needs';
 import type { SkillDef, SkillOutline, SkillSlide } from './types';
 
 /** Calculs d'un Skill appliqués à sa trame et donnés à l'IA. */
@@ -65,6 +66,12 @@ export function dataSpec(s: SkillDef | undefined, x: SkillSlide | undefined, pat
 export function stillToRead(s: SkillDef | undefined): string {
   if (!s) return '';
   const ev = skillEvaluator(s);
+  // Données déclarées dans le Skill, avec leur contrôle : la liste de l'administrateur fait foi
+  const declared = s.inputs.filter((i) => i.kind === 'connector' && i.check.trim());
+  if (declared.length) {
+    const left = readNeeds(s, { ev, files: [], uses: [], connectors: [] }).filter((n) => !n.ok && declared.includes(n.input));
+    return left.length ? toRead(left.map((n) => `${n.input.label}${n.input.hint ? ` (${n.input.hint})` : ''}`)) : figuresText(s);
+  }
   const texts = [...s.figures.map((f) => f.formula), ...s.outline.sections.flatMap((p) => p.slides.map((x) => `${x.data}\n${x.condition}`))].join('\n');
   const named = (fn: string) => [...new Set([...texts.matchAll(new RegExp(`${fn}\\(\\s*"([^"]+)"`, 'gi'))].map((m) => m[1]))];
   const known = (fn: string, x: string) => ev.evaluate(`${fn}("${x}")`).value !== null || ev.evaluate(`${fn}("${x}")`, -1).value !== null;
@@ -75,7 +82,10 @@ export function stillToRead(s: SkillDef | undefined): string {
   if (social.length) out.push(`les indicateurs ${social.map((x) => `« ${x} »`).join(', ')}, mois par mois sur deux ans`);
   const sector = named('SECTEUR');
   if (sector.length && !sector.some((x) => known('SECTEUR', x))) out.push("les moyennes du secteur d'activité");
-  if (!out.length) return figuresText(s);
+  return out.length ? toRead(out) : figuresText(s);
+}
+
+function toRead(out: string[]): string {
   return `\n\nÀ lire encore avec ce connecteur, avant de répondre ou de déclencher le plan (paramètres dans les annexes du Skill) : ${out.join(' ; ')}. Un refus du connecteur ne bloque pas la suite. Les calculs du Skill sont faits par l'application sur ces lectures : ne les refais pas.`;
 }
 

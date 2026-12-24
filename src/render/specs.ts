@@ -40,18 +40,19 @@ export const SPEC_SCHEMAS = {
     takeaway: z.string(),
   }),
   gap: z.object({
-    periods: z.array(z.string()),
-    rows: z.array(z.object({ label: z.string(), current: z.string(), previous: z.string(), gap: z.string(), change: z.string() })),
-    history: z.array(z.object({ label: z.string(), value: z.number() })),
+    compared: z.array(z.string()),
+    rows: z.array(z.object({ label: z.string(), value: z.string(), reference: z.string(), gap: z.string(), change: z.string() })),
+    series: z.array(z.object({ label: z.string(), value: z.number() })),
     unit: z.string(),
     reminders: z.array(z.object({ value: z.string(), label: z.string() })),
     takeaway: z.string(),
   }),
   tiles: z.object({ tiles: z.array(z.object({ value: z.string(), label: z.string(), detail: z.string(), ring: z.number() })), lead: z.number(), takeaway: z.string() }),
-  balance: z.object({
-    years: z.array(z.object({ label: z.string(), assets: z.array(z.object({ label: z.string(), value: z.number() })), liabilities: z.array(z.object({ label: z.string(), value: z.number() })) })),
+  stack: z.object({
+    scale: z.enum(['value', 'percent']),
+    groups: z.array(z.object({ label: z.string(), stacks: z.array(z.object({ title: z.string(), parts: z.array(z.object({ label: z.string(), value: z.number(), family: z.string() })) })) })),
     unit: z.string(),
-    reminders: z.array(z.object({ value: z.string(), label: z.string() })),
+    reminders: z.array(z.object({ value: z.string(), label: z.string(), family: z.string() })),
     takeaway: z.string(),
   }),
 } satisfies Record<PatternId, z.ZodTypeAny>;
@@ -89,9 +90,10 @@ export const SPEC_GUIDES: Record<PatternId, string> = {
   gantt:
     "periods : 3 à 12 colonnes de temps dans l'ordre (« Janv. », « Févr. »… ou « T1 2027 »). tasks : 3 à 12 actions dans l'ordre du planning ; group : thème de 1 à 3 mots, identique pour les actions d'un même thème (consécutives), ou « » ; label : 8 mots au plus ; start et end : numéros des périodes de début et de fin, à partir de 1 (end ≥ start) ; tag : priorité ou statut court (« P0 », « P1 », « Fait », « En cours »), ou « » ; load : charge courte (« 15 j », « 2 ETP »), ou « ». legend : une entrée par tag utilisé, label de 1 à 3 mots, ou [] sans tag. takeaway : une phrase, ou « ».",
   gap:
-    "periods : les deux périodes, la plus récente d'abord (« 2025 », « 2024 »). rows : 1 à 3 lignes, la première est l'indicateur principal (montants), les suivantes le situent (poids dans l'activité, moyenne du secteur) ; label : 1 à 4 mots ; current et previous : valeurs avec leur unité ; gap : écart signé (« +12 400 € », « -1,2 pt »), ou « » ; change : évolution signée en %, ou « ». history : 2 à 5 périodes dans l'ordre du temps, valeurs de l'indicateur principal sans unité, ou [] ; unit : unité de history. reminders : 0 à 2 rappels (« -2,5 % », « Chiffre d'affaires »). takeaway : une phrase, ou « ».",
+    "compared : les deux éléments comparés, celui qu'on analyse d'abord, puis sa référence (« Réalisé », « Objectif » ; « Lyon », « Moyenne du réseau » ; « 2025 », « 2024 »). rows : 1 à 3 lignes, la première est la mesure principale, les suivantes la situent (part du total, moyenne de référence, rang) ; label : 1 à 4 mots, la mesure seule, vraie pour les deux éléments (« Délai moyen », pas « Délai de Lyon ») ; value et reference : valeurs avec leur unité ; gap : écart signé (« +12 400 € », « -1,2 pt », « +3 jours »), ou « » ; change : écart relatif signé en %, ou « ». series : la mesure principale pour 2 à 8 éléments (périodes dans l'ordre du temps, ou sites, personnes, modèles avec les mêmes libellés que compared), valeurs sans unité, ou [] ; unit : unité de series. reminders : 0 à 2 repères chiffrés de contexte (« -2,5 % », « Marché »), jamais une remarque ni une valeur déjà affichée. takeaway : une phrase, ou « ».",
   tiles: "tiles : 5 à 8 indicateurs. value : 12 caractères au plus, avec l'unité ; label : 1 à 4 mots ; detail : 8 mots au plus, ou « » ; ring : part de 0 à 100 quand l'indicateur est un pourcentage d'un tout, sinon -1. lead : numéro de l'indicateur principal, à partir de 1, ou 0. takeaway : une phrase, ou « ».",
-  balance: "years : 1 ou 2 exercices, le plus récent d'abord ; assets : 2 à 6 postes d'actif ; liabilities : 2 à 6 postes de passif ; value : nombre positif, sans unité ; les deux totaux sont égaux. unit : « € » ou « k€ ». reminders : 0 à 3 repères (« 45 200 € », « Fonds de roulement »). takeaway : une phrase, ou « ».",
+  stack:
+    "scale : « value » pour comparer aussi les totaux (colonnes à la même échelle), « percent » pour ne comparer que la répartition (chaque colonne vaut 100 %). groups : 1 à 6 ensembles comparés (sites, périodes, offres, équipes), label de 1 à 3 mots. stacks : une seule colonne par ensemble en général, title « » ; deux colonnes côte à côte quand on oppose deux décompositions du même ensemble (« Ressources » et « Emplois », « Actif » et « Passif »). parts : 2 à 8 composantes de haut en bas, mêmes libellés et même ordre d'un ensemble à l'autre ; value : nombre positif sans unité ; family : regroupement de composantes de même nature, qui partagent alors une teinte (« Charges fixes »), ou « ». unit : « k€ », « ETP », « h », « % »… reminders : 0 à 3 repères chiffrés, jamais une remarque ni un total, déjà écrit au-dessus de chaque colonne (« 45 200 € », « Marge de manœuvre ») ; family : celle dont ils reprennent la teinte, ou « ». takeaway : une phrase, ou « ».",
   table: 'headers : 2 à 5 colonnes, 1 à 3 mots ; rows : 2 à 8 lignes, autant de cellules que de colonnes, 8 mots au plus par cellule. highlight : numéro de la colonne de valeurs à mettre en avant (sans compter la première colonne de libellés), à partir de 1, ou 0. takeaway : une phrase (total, source, hypothèse), ou « ».',
 };
 
@@ -159,18 +161,25 @@ export function normalise(s: AnySpec): AnySpec {
       return { ...s, spec: { ...s.spec, periods, tasks, legend: s.spec.legend.slice(0, 6) } };
     }
     case 'gap': {
-      const periods = clip(s.spec.periods, 2, 2, () => '…');
-      const rows = clip(s.spec.rows, 1, 4, () => ({ label: TODO, current: 'XX', previous: 'XX', gap: '', change: '' }));
-      return { ...s, spec: { ...s.spec, periods, rows, history: s.spec.history.filter((h) => Number.isFinite(h.value)).slice(-5), reminders: s.spec.reminders.slice(0, 2) } };
+      const compared = clip(s.spec.compared, 2, 2, () => '…');
+      const rows = clip(s.spec.rows, 1, 4, () => ({ label: TODO, value: 'XX', reference: 'XX', gap: '', change: '' }));
+      return { ...s, spec: { ...s.spec, compared, rows, series: s.spec.series.filter((h) => Number.isFinite(h.value)).slice(-8), reminders: s.spec.reminders.slice(0, 2) } };
     }
     case 'tiles': {
       const tiles = clip(s.spec.tiles, 2, 9, () => ({ value: 'XX', label: TODO, detail: '', ring: -1 })).map((x) => ({ ...x, ring: Number.isFinite(x.ring) && x.ring >= 0 ? Math.min(100, x.ring) : -1 }));
       return { ...s, spec: { ...s.spec, tiles, lead: Math.min(tiles.length, Math.max(0, Math.round(Number(s.spec.lead) || 0))) } };
     }
-    case 'balance': {
-      const posts = (l: { label: string; value: number }[]) => l.filter((x) => Number.isFinite(x.value) && x.value > 0).slice(0, 7);
-      const years = clip(s.spec.years, 1, 2, () => ({ label: TODO, assets: [], liabilities: [] })).map((y) => ({ ...y, assets: posts(y.assets), liabilities: posts(y.liabilities) }));
-      return { ...s, spec: { ...s.spec, years, reminders: s.spec.reminders.slice(0, 3) } };
+    case 'stack': {
+      type Part = { label: string; value: number; family: string };
+      // Au-delà de huit composantes, les dernières sont réunies : le total reste juste
+      const parts = (l: Part[]) => {
+        const ok = l.filter((x) => Number.isFinite(x.value) && x.value > 0);
+        return ok.length <= 8 ? ok : [...ok.slice(0, 7), { label: 'Autres', value: ok.slice(7).reduce((a, x) => a + x.value, 0), family: '' }];
+      };
+      const groups = clip(s.spec.groups, 1, 6, () => ({ label: TODO, stacks: [] }))
+        .map((g) => ({ ...g, stacks: g.stacks.slice(0, 3).map((k) => ({ ...k, parts: parts(k.parts) })).filter((k) => k.parts.length) }))
+        .filter((g) => g.stacks.length);
+      return { ...s, spec: { ...s.spec, groups, reminders: s.spec.reminders.slice(0, 3) } };
     }
     case 'table': {
       const headers = clip(s.spec.headers, 1, 6, () => '');

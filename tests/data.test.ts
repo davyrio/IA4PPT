@@ -194,12 +194,18 @@ test('grille : groupes de lignes, écart, tuiles et bilan empilé', () => {
   const g = readGrid(e, '| {annee} | {annee[-1]}\nCA | {ca} | {ca[-1]}\n--- Charges\n? Vide | {ca - ca} |\n---\n= Total | {ca} | {ca[-1]}', 'table');
   const t = specFromGrid('table', g)!.spec as { rows: string[][]; breaks: unknown; strong: number[] };
   assert.deepEqual([t.rows.length, t.breaks, t.strong], [2, [{ at: 1, title: '' }], [1]]);
-  const s = specFromGrid('gap', readGrid(e, '| {annee} | {annee[-1]} | Écart | Évolution\nCA | {ca} | {ca[-1]} | {ca - ca[-1]:+€} | {EVOL(ca):+%1}\n* 12 % | Rappel\n---\n{annee[-2..0]} | {ca[-2..0]:k€}', 'gap'))!.spec as { periods: string[]; rows: { gap: string }[]; history: { label: string; value: number }[]; unit: string; reminders: unknown[] };
-  assert.deepEqual([s.periods, nb(s.rows[0].gap), s.history, s.unit, s.reminders.length], [['2025', '2024'], '+8 500 €', [{ label: '2024', value: 30 }, { label: '2025', value: 38.5 }], 'k€', 1]);
+  const s = specFromGrid('gap', readGrid(e, '| {annee} | {annee[-1]} | Écart | Évolution\nCA | {ca} | {ca[-1]} | {ca - ca[-1]:+€} | {EVOL(ca):+%1}\n* 12 % | Rappel\n---\n{annee[-2..0]} | {ca[-2..0]:k€}', 'gap'))!.spec as { compared: string[]; rows: { gap: string }[]; series: { label: string; value: number }[]; unit: string; reminders: unknown[] };
+  assert.deepEqual([s.compared, nb(s.rows[0].gap), s.series, s.unit, s.reminders.length], [['2025', '2024'], '+8 500 €', [{ label: '2024', value: 30 }, { label: '2025', value: 38.5 }], 'k€', 1]);
   const k = specFromGrid('tiles', readGrid(e, '= {ca} | CA | |\n{ca} | Part | | {ca[-1] / ca:%1}', 'tiles'))!.spec as { lead: number; tiles: { ring: number }[] };
   assert.deepEqual([k.lead, k.tiles.map((x) => x.ring)], [1, [-1, 77.9]]);
-  const b = specFromGrid('balance', readGrid(e, '| {annee} | {annee[-1]}\nA | {ca} | {ca[-1]}\n---\nP | {ca} | {ca[-1]}\nN | {-ca} | {ca[-1]}', 'balance'))!.spec as { years: { assets: unknown[]; liabilities: unknown[] }[] };
-  assert.deepEqual(b.years.map((y) => [y.assets.length, y.liabilities.length]), [[1, 1], [1, 2]]);
+  type Stack = { scale: string; groups: { label: string; stacks: { title: string; parts: { label: string; family: string }[] }[] }[] };
+  const two = specFromGrid('stack', readGrid(e, 'Emplois | {annee} | {annee[-1]}\n[Fixe] A | {ca} | {ca[-1]}\n= Total | {ca} | {ca[-1]}\n--- Ressources\nP | {ca} | {ca[-1]}\nN | {ca - ca} | {ca[-1]}', 'stack'))!.spec as Stack;
+  assert.deepEqual(two.groups.map((y) => y.stacks.map((x) => [x.title, x.parts.length])), [[['Emplois', 1], ['Ressources', 1]], [['Emplois', 1], ['Ressources', 2]]]);
+  assert.deepEqual([two.scale, two.groups[0].stacks[0].parts[0].label, two.groups[0].stacks[0].parts[0].family], ['value', 'A', 'Fixe']);
+  // Sans finance : trois sites, base 100 ; une part négative ou inconnue ne donne pas de fausse composition
+  const sites = specFromGrid('stack', readGrid(e, 'Heures (100 %) | Lyon | Nantes | Lille\nConseil | {120} | {80} | {60}\nSupport | {30} | {90} | {SECTEUR("x")}', 'stack'))!.spec as Stack;
+  assert.deepEqual([sites.scale, sites.groups.map((x) => x.label), sites.groups[0].stacks.length], ['percent', ['Lyon', 'Nantes'], 1]);
+  assert.equal(specFromGrid('stack', readGrid(e, 'X | A\nU | {10}\nV | {-5}', 'stack')), undefined);
 });
 
 test('grille : colonne sans valeur retirée, phrase à valeur manquante reconnue', () => {

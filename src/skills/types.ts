@@ -10,16 +10,23 @@ export interface SkillReference {
   text: string;
 }
 
-/** Donnée que l'utilisateur doit fournir. */
+/** Donnée absente : demander à l'utilisateur (il peut continuer sans), continuer en le signalant, ou ne pas créer. */
+export type SkillMissing = 'ask' | 'skip' | 'stop';
+
+/** Donnée dont le Skill a besoin. */
 export interface SkillInput {
   id: string;
   label: string;
-  /** Fichier à joindre, ou information à donner dans la conversation */
-  kind: 'file' | 'text';
+  /** Fichier à joindre, information à donner dans la conversation, ou lecture par un connecteur */
+  kind: 'file' | 'text' | 'connector';
   /** Extensions acceptées (« xlsx, csv ») ; vide : tout fichier pris en charge */
   accept: string;
-  required: boolean;
   hint: string;
+  /** Connecteur qui la donne (identifiant de l'administration) */
+  connector: string;
+  /** Formule vraie, ou qui a une valeur, quand la donnée est là : « exercices >= 2 » ; vide : jugé selon le type */
+  check: string;
+  missing: SkillMissing;
 }
 
 /** Diapositive de la trame. */

@@ -3,7 +3,8 @@ import { AlertTriangle, ArrowUp, Check, FileText, Loader2, Paperclip, Sparkles, 
 import type { SkillContent } from '../../skills/types';
 import { findLeaks } from '../../skills/sensitive';
 import type { Trial } from '../../skills/trial';
-import { assist, AssistMessage, Example, readExample } from '../assist';
+import { listConnectors } from '../api';
+import { assist, AssistConnector, AssistMessage, Example, readExample } from '../assist';
 import { Card, Notice } from './kit';
 import { useAdmin } from './hooks';
 import type { SetDraft } from './SkillParts';
@@ -20,6 +21,13 @@ export default function SkillAssistant({ draft, setDraft, trial, setTrial, onLea
   const [step, setStep] = useState<string | null>(null);
   const [since, setSince] = useState(0);
   const [reading, setReading] = useState(false);
+  // Connecteurs actifs : l'IA sait lesquels proposer et prévoit leur absence
+  const connectors = useRef<AssistConnector[]>([]);
+  useEffect(() => {
+    listConnectors()
+      .then((r) => (connectors.current = r.connectors.filter((c) => c.enabled).map((c) => ({ id: c.id, name: c.name, description: c.description, tools: (c.allowedTools ?? []).slice(0, 60) }))))
+      .catch(() => undefined);
+  }, []);
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const abort = useRef<AbortController | null>(null);
@@ -64,7 +72,7 @@ export default function SkillAssistant({ draft, setDraft, trial, setTrial, onLea
     const c = new AbortController();
     abort.current = c;
     try {
-      const r = await assist({ skill: draft, history, examples, given: trial.given, signal: c.signal, onStep: setStep });
+      const r = await assist({ skill: draft, history, examples, given: trial.given, connectors: connectors.current, signal: c.signal, onStep: setStep });
       if (r.changed.length) setDraft(() => r.skill);
       setTrial((t) => ({ ...t, given: r.given }));
       setNames((l) => [...new Set([...l, ...r.names])]);

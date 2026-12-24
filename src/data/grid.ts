@@ -263,7 +263,20 @@ export function readGrid(ev: Evaluator, data: string, pattern: string): Grid {
 export const gridText = (g: Grid) => [...g.rows.map((r) => r.map((c) => c.text).join(' | ')), ...g.highlights.map((r) => `À retenir : ${r.map((c) => c.text).join(', ')}`), g.takeaway && `Conclusion : ${g.takeaway}`].filter(Boolean).join('\n');
 
 /** Modèles dont le contenu peut être posé entièrement par le code. */
-export const DATA_PATTERNS = ['table', 'comparison', 'chart', 'kpis', 'cards', 'rows', 'bullets', 'swot', 'pyramid', 'funnel', 'gap', 'tiles', 'balance'] as const;
+export const DATA_PATTERNS = ['table', 'comparison', 'chart', 'kpis', 'cards', 'rows', 'bullets', 'swot', 'pyramid', 'funnel', 'gap', 'tiles', 'stack'] as const;
+
+/** Écriture des données de chaque modèle : aide de l'éditeur de trame et consigne de l'assistant. */
+export const DATA_HELP: Partial<Record<string, string>> = {
+  table: 'Première ligne : titres des colonnes. Puis « Marge | {marge} | {marge[-1]} | {EVOL(marge):+%1} ». « = » devant : ligne de total. « --- Titre » : nouveau groupe de lignes.',
+  comparison: 'Première ligne : « | Option A | Option B ». Puis « Critère | valeur A | valeur B ».',
+  chart: "Première ligne : « Colonnes | nom de série » (ou Courbe, Barres). Puis une ligne par catégorie : « Juin | {cout_juin:k€} ». « * {valeur} | légende » : chiffre à retenir (3 au plus).",
+  kpis: '2 à 4 lignes « {valeur:k€} | Libellé | détail ».',
+  tiles: "5 à 8 lignes « {valeur} | Libellé | détail | {part:%1} » ; la 4e cellule, facultative, est une part en % dessinée en anneau. « = » devant l'indicateur principal.",
+  gap: "Première ligne : « | élément analysé | référence | Écart | Évolution » (réalisé et objectif, deux sites, deux périodes…). Puis la mesure : « Coût | {a} | {b} | {a - b:+€} | {EVOL(a;b):+%1} », et 0 à 2 lignes qui la situent (« Part du total | {x:%1} | {y:%1} »). « * {valeur} | libellé » : repère. Enfin « --- » et la même mesure sur 2 à 8 éléments : « Lyon | {cout_lyon:k€} », ou « {annee[-2..0]} | {cout[-2..0]:k€} ».",
+  stack: "Première ligne : « Titre | ensemble 1 | ensemble 2 | … » (sites, périodes, offres). Puis une ligne par composante : « Loyer | {loyer_a} | {loyer_b} » (nombres positifs ; ne pas mettre de ligne de total). « (100 %) » à la fin du titre : chaque colonne ramenée à 100 %. « --- Titre » : seconde décomposition des mêmes ensembles, posée à côté (ressources et emplois, actif et passif). « [Famille] Loyer » : les composantes d'une même famille partagent une teinte. « * {valeur} | [Famille] libellé » : repère.",
+  cards: '« Titre | texte avec {calculs} ».',
+  rows: '« Libellé | texte avec {calculs} ».',
+};
 
 const KINDS: [RegExp, 'line' | 'column' | 'bar'][] = [
   [/courbe|ligne/i, 'line'],
@@ -314,14 +327,14 @@ export function specFromGrid(pattern: string, g: Grid, source = ''): AnySpec | u
       const at = g.breaks[0]?.at ?? g.rows.length;
       const [head, ...rows] = g.rows.slice(0, at);
       if (!head || !rows.length || rows[0][1]?.n === undefined) return undefined;
-      const past = g.rows.slice(at).filter((r) => r[1]?.n !== undefined);
+      const all = g.rows.slice(at).filter((r) => r[1]?.n !== undefined);
       return {
         pattern,
         spec: {
-          periods: [t(head[1]), t(head[2])],
-          rows: rows.map((r) => ({ label: t(r[0]), current: t(r[1]), previous: t(r[2]), gap: t(r[3]), change: t(r[4]) })),
-          history: past.map((r) => ({ label: t(r[0]), value: r[1].n! })),
-          unit: past[0]?.[1].unit ?? '',
+          compared: [t(head[1]), t(head[2])],
+          rows: rows.map((r) => ({ label: t(r[0]), value: t(r[1]), reference: t(r[2]), gap: t(r[3]), change: t(r[4]) })),
+          series: all.map((r) => ({ label: t(r[0]), value: r[1].n! })),
+          unit: all[0]?.[1].unit ?? '',
           reminders: g.highlights.slice(0, 2).map((r) => ({ value: t(r[0]), label: r.slice(1).map(t).join(' ') })),
           takeaway,
         },
@@ -329,14 +342,31 @@ export function specFromGrid(pattern: string, g: Grid, source = ''): AnySpec | u
     }
     case 'tiles':
       return { pattern, spec: { tiles: g.rows.map((r) => ({ value: t(r[0]), label: t(r[1]), detail: t(r[2]), ring: r[3]?.n === undefined || r[3].n < 0 ? -1 : Math.min(100, r[3].n) })), lead: g.strong.length ? g.strong[0] + 1 : 0, takeaway } };
-    case 'balance': {
-      const at = g.breaks[0]?.at ?? 0;
-      const head = g.rows[0];
-      if (at < 2 || at >= g.rows.length || head.length < 2) return undefined;
-      const posts = (rows: GridCell[][], j: number) => rows.filter((r) => (r[j]?.n ?? 0) > 0).map((r) => ({ label: t(r[0]), value: r[j].n! }));
-      const years = head.slice(1, 3).map((h, j) => ({ label: t(h), assets: posts(g.rows.slice(1, at), j + 1), liabilities: posts(g.rows.slice(at), j + 1) })).filter((y) => y.assets.length && y.liabilities.length);
-      if (!years.length) return undefined;
-      return { pattern, spec: { years, unit: g.rows[1][1]?.unit ?? '', reminders: g.highlights.slice(0, 3).map((r) => ({ value: t(r[0]), label: r.slice(1).map(t).join(' ') })), takeaway } };
+    case 'stack': {
+      const [head, ...body] = g.rows;
+      if (!body.length || head.length < 2) return undefined;
+      const named = (s: string) => {
+        const m = /^\[([^\]]+)\]\s*(.+)$/.exec(s);
+        return m ? { label: m[2], family: m[1].trim() } : { label: s, family: '' };
+      };
+      const first = t(head[0]);
+      const cuts = g.breaks.filter((x) => x.at > 1 && x.at < g.rows.length);
+      const titles = [g.breaks.find((x) => x.at === 1)?.title || first.replace(/\s*\(100\s*%\)\s*$/, ''), ...cuts.map((x) => x.title)];
+      const bounds = [1, ...cuts.map((x) => x.at), g.rows.length];
+      // Une ligne de total n'est pas une composante
+      const segments = titles.map((title, i) => ({ title, rows: g.rows.slice(bounds[i], bounds[i + 1]).filter((_, k) => !g.strong.includes(bounds[i] + k)) }));
+      const all = segments.flatMap((x) => x.rows);
+      // Une part négative ne s'empile pas ; une part inconnue fausserait le total de sa colonne
+      if (all.some((r) => r.slice(1).some((c) => (c.n ?? 0) < -0.5))) return undefined;
+      const groups = head
+        .slice(1, 7)
+        .map((h, j) => ({ j: j + 1, label: t(h) }))
+        .filter(({ j }) => all.every((r) => !r[j]?.missing))
+        .map(({ j, label }) => ({ label, stacks: segments.map((x) => ({ title: x.title, parts: x.rows.filter((r) => (r[j]?.n ?? 0) > 0).map((r) => ({ ...named(t(r[0])), value: r[j].n! })) })).filter((x) => x.parts.length) }))
+        .filter((x) => x.stacks.length === segments.length);
+      if (!groups.length) return undefined;
+      const unit = all.flatMap((r) => r.slice(1)).find((c) => c.unit)?.unit ?? '';
+      return { pattern, spec: { scale: /\(100\s*%\)\s*$/.test(first) ? 'percent' : 'value', groups, unit, reminders: g.highlights.slice(0, 3).map((r) => ({ value: t(r[0]), ...named(r.slice(1).map(t).join(' ')) })), takeaway } };
     }
     case 'kpis':
       return { pattern, spec: { kpis: g.rows.map((r) => ({ value: t(r[0]), label: t(r[1]), detail: t(r[2]) })), takeaway } };

@@ -43,9 +43,10 @@ import { setActiveSkill } from '../skills/active';
 import { skillChatPrompt, skillPlanPrompt, skillWritePrompt } from '../skills/prompt';
 import type { SkillDef, SkillSummary } from '../skills/types';
 import { connectorToolkit, toolDataOf, toolResult, ToolUse } from '../connectors/tools';
-import { dataToolkit, mergeToolkits, wantedInfo } from '../data/tools';
-import { hasData, setDataScope } from '../data/session';
-import { figuresText, resolveOutline } from '../skills/figures';
+import { dataToolkit, givenValue, mergeToolkits, wantedInfo } from '../data/tools';
+import { addGiven, hasData, setDataScope } from '../data/session';
+import { figuresText, resolveOutline, skillEvaluator } from '../skills/figures';
+import { blocking, missingText, Need, readNeeds } from '../skills/needs';
 
 /** Identifiants des diapositives, dans l'ordre de la présentation. */
 const existingSlideIds = () =>
@@ -132,6 +133,17 @@ function factsOf(messages: Message[], skill?: SkillDef): string {
   return [...messages.map((m) => m.content), ...conversationAttachments(messages).map((a) => a.text ?? ''), ...seen, skill ? skill.instructions + figuresText(skill) : ''].join('\n');
 }
 
+/** Données attendues par le Skill, face à ce que la conversation a déjà. */
+export function needsOf(skill: SkillDef | undefined, messages: Message[], connectors: UserConnector[] | null | undefined, off: string[]): Need[] {
+  if (!skill?.inputs.length) return [];
+  return readNeeds(skill, {
+    ev: skillEvaluator(skill),
+    files: conversationAttachments(messages).filter((a) => recallAttachment(a.id)).map((a) => a.name),
+    uses: messages.flatMap((m) => m.tools ?? []),
+    connectors: (connectors ?? []).map((c) => ({ id: c.id, name: c.name, usable: c.connected && !off.includes(c.id) })),
+  });
+}
+
 /** Lecture des classeurs joints et calculs, pour l'IA. */
 function localTools(messages: Message[], skill: SkillDef | undefined, connected = false) {
   const slides = skill?.outline.sections.flatMap((s) => s.slides) ?? [];
@@ -178,6 +190,10 @@ interface Store {
   /** Skill de la conversation ; `error` : il n'est plus proposé, ou serveur injoignable */
   skill: { ref: NonNullable<Conversation['skill']>; def?: SkillDef; error?: string } | null;
   pickSkill: (s: Pick<SkillSummary, 'id' | 'name' | 'code' | 'enabled'> | null) => void;
+  /** Continue sans ces données du Skill (identifiants) et prépare le plan */
+  goWithout: (ids: string[]) => Promise<void>;
+  /** Valeurs saisies à la place d'une donnée absente, puis plan ou suite de la lecture */
+  giveValues: (values: { label: string; value: string }[]) => Promise<void>;
   updateSettings: (s: LLMSettings) => void;
   conversation: Conversation;
   busy: boolean;
@@ -378,6 +394,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [conversation, setConversation] = useState<Conversation>(loadConversation);
   const [busy, setBusy] = useState(false);
   const [connectors, setConnectors] = useState<UserConnector[] | null | undefined>(undefined);
+  const connectorsRef = useRef(connectors);
+  connectorsRef.current = connectors;
   const [template, setTemplate] = useState<TemplateState>({ status: 'loading' });
   const [reviewing, setReviewing] = useState(false);
   const [building, setBuilding] = useState<Store['building']>(null);
@@ -423,8 +441,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const pickSkill = useCallback<Store['pickSkill']>((s) => {
     const skill = s ? { id: s.id, name: s.name, ...(s.enabled ? {} : { code: s.code }) } : undefined;
     // Posé tout de suite : la demande peut partir dans la foulée (« /Skill demande »)
-    conversationRef.current = { ...conversationRef.current, skill };
-    setConversation((c) => ({ ...c, updatedAt: new Date().toISOString(), skill }));
+    conversationRef.current = { ...conversationRef.current, skill, waived: undefined };
+    setConversation((c) => ({ ...c, updatedAt: new Date().toISOString(), skill, waived: undefined }));
   }, []);
   // Données des calculs : classeurs et balances de cette conversation seulement
   useEffect(() => setDataScope(conversation.id, conversationAttachments(conversation.messages)), [conversation.id, conversation.messages]);
@@ -565,13 +583,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const method = activeSkill.current;
       try {
         const trame = method && resolveOutline(method);
+        const absent = missingText(needsOf(method, history, connectorsRef.current, settings.connectorsOff));
         const plan = await generatePlan({
           settings,
           profile,
           messages: history,
           current: history.find((m) => m.id === currentId)?.plan,
           discarded,
-          skill: method && skillPlanPrompt(method),
+          skill: method && skillPlanPrompt(method, absent),
           outline: trame?.outline,
           mode: method?.mode,
           tools: writerTools(history, method),
@@ -581,6 +600,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           onProgress: (p) => setPlanProgress({ id: card.id, p }),
         });
         if (trame?.dropped.length) plan.notes = `${plan.notes} Omises faute de données : ${trame.dropped.map((t) => `« ${t} »`).join(', ')}.`.trim();
+        if (absent) plan.notes = `${plan.notes} Données non obtenues : ${absent}.`.trim();
         patchMessage(card.id, { plan, content: plan.notes, status: 'done' });
         if (settings.directBuild) setPendingBuild(card.id);
       } catch (e) {
@@ -664,14 +684,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const setUses = () => patchMessage(answer.id, { tools: uses.slice() });
 
       // Diapositives du document : l'assistant sait où ajouter et quoi modifier
-      let open: OpenDeck | undefined;
-      if (template.status === 'ready' && template.source === 'document') open = await Promise.all([slideTitles(), readSelectedSlide().catch(() => undefined)]).then(([slides, sel]) => ({ slides, selected: sel?.index })).catch(() => ({ slides: [] }));
+      let deck: OpenDeck | undefined;
+      if (template.status === 'ready' && template.source === 'document') deck = await Promise.all([slideTitles(), readSelectedSlide().catch(() => undefined)]).then(([slides, sel]) => ({ slides, selected: sel?.index })).catch(() => ({ slides: [] }));
 
       const method = await loadSkill(conversationRef.current.skill);
       setDataScope(conversationRef.current.id, conversationAttachments(history));
       const kit = mergeToolkits(online, localTools(history, method, !!online?.specs.length));
       const offline = (method?.connectors ?? []).filter((id) => !active.some((c) => c.id === id && c.connected)).map((id) => fresh.find((c) => c.id === id)?.name ?? id);
-      const system = systemPrompt(template, open) + (method ? `\n\n${skillChatPrompt(method, conversationAttachments(history).map((a) => a.name), offline)}` : '') + (kit?.prompt ? `\n\n${kit.prompt}` : '');
+      const system = systemPrompt(template, deck) + (method ? `\n\n${skillChatPrompt(method, needsOf(method, history, fresh, settings.connectorsOff), offline)}` : '') + (kit?.prompt ? `\n\n${kit.prompt}` : '');
       const messages: ChatMessage[] = [{ role: 'system', content: system }, ...toChatMessages(history)];
 
       let full = '';
@@ -722,12 +742,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         abortRef.current = null;
         setBusy(false);
       }
+      // Données du Skill encore absentes : l'utilisateur choisit avant toute création
+      const said: Message = { ...answer, ...(uses.length ? { tools: uses.slice() } : {}) };
+      const open = controller.signal.aborted ? [] : blocking(needsOf(method, [...history, said], connectorsRef.current, settings.connectorsOff), conversationRef.current.waived);
+      const reading = uses.some((u) => u.connector !== 'donnees') || open.some((n) => n.offline);
+      if (open.length && (action?.type === 'plan' || (reading && !action && !history.some((m) => m.plan)))) {
+        patchMessage(answer.id, { needs: true });
+        return;
+      }
       if (action?.type === 'plan') {
         // Le message affiché garde la trace des outils et des sources, que la réponse de départ n'a pas
         const shown = conversationRef.current.messages.find((m) => m.id === answer.id);
         await runPlan([...history, { ...answer, ...(shown?.sources ? { sources: shown.sources } : {}), ...(uses.length ? { tools: uses.slice() } : {}), content: readAnswer(full).text, status: 'done' }]);
       }
-      else if (action && open) setPendingAction(action);
+      else if (action && deck) setPendingAction(action);
     },
     [settings, template, runPlan, connectors, markLoggedOut, loadSkill]
   );
@@ -884,6 +912,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       await respond([...conversation.messages, userMsg]);
     },
     [busy, configured, conversation.messages, respond]
+  );
+
+  const goWithout = useCallback<Store['goWithout']>(
+    async (ids) => {
+      if (busy) return;
+      const waived = [...new Set([...(conversationRef.current.waived ?? []), ...ids])];
+      conversationRef.current = { ...conversationRef.current, waived };
+      setConversation((c) => ({ ...c, waived }));
+      await runPlan(conversationRef.current.messages);
+    },
+    [busy, runPlan]
+  );
+  const giveValues = useCallback<Store['giveValues']>(
+    async (values) => {
+      if (busy || !values.length) return;
+      addGiven(values.map((v) => ({ label: v.label, shift: 0, value: givenValue(v.value.trim()), source: "saisi par l'utilisateur" })));
+      const said: Message = { id: newId(), role: 'user', content: values.map((v) => `${v.label} : ${v.value.trim()}`).join('\n'), createdAt: new Date().toISOString(), status: 'done' };
+      const history = [...conversationRef.current.messages, said];
+      // Plus rien ne manque : le plan part tout de suite, sans repasser par l'IA
+      const left = blocking(needsOf(activeSkill.current, history, connectorsRef.current, settings.connectorsOff), conversationRef.current.waived);
+      if (left.length) await respond(history);
+      else await runPlan(history);
+    },
+    [busy, respond, runPlan, settings.connectorsOff]
   );
 
   const retry = useCallback(async () => {
@@ -2336,8 +2388,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Store>(
-    () => ({ view, setView, settings, configured, skills, refreshSkills, skill, pickSkill, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
-    [view, settings, configured, skills, refreshSkills, skill, pickSkill, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
+    () => ({ view, setView, settings, configured, skills, refreshSkills, skill, pickSkill, goWithout, giveValues, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, goToSlide, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply }),
+    [view, settings, configured, skills, refreshSkills, skill, pickSkill, goWithout, giveValues, updateSettings, conversation, busy, send, stop, retry, newConversation, openConversation, serverConfig, library, models, modelBlocker, budget, template, refreshTemplate, setRoleOverride, reviewTemplate, reviewing, regeneratePlan, updatePlan, building, buildBlocker, createSlides, builtSlides, deleteBuilt, replacePhoto, selected, slideTask, slideAction, multi, batchAction, answerWelcome, undoSlideAction, dismissSlideTask, checkDeck, reviewSelected, fixLayout, removeCheck, fixCheckFonts, connectors, refreshConnectors, loginConnector, logoutConnector, toggleConnector, changes, undoChange, planProgress, manualEdits, checkManualImpact, dismissManualEdit, syncSlideToPlan, applyManualEdit, undoManualEdit, isLocked, inPlan, setSlideLock, structureNotice, dismissStructure, undoStructure, proposal, proposeFor, applyProposal, dismissProposal, layoutNotice, dismissLayout, closed, closeMessages, reopenMessages, applyStructure, autoAsk, requestAutoApply, cancelAutoApply, confirmAutoApply]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

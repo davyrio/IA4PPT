@@ -10,6 +10,7 @@ import { Message } from '../state/conversation';
 import { useStore } from '../state/store';
 import PlanCard from './PlanCard';
 import CheckCard from './CheckCard';
+import NeedsCard from './NeedsCard';
 import { lastThought } from '../llm/client';
 
 function CopyButton({ text }: { text: string }) {
@@ -136,6 +137,7 @@ export default function MessageItem({ message, isLast }: { message: Message; isL
         </div>
       )}
       {!streaming && <ToolUses uses={message.tools} streaming={false} />}
+      {!streaming && isLast && message.needs && <NeedsCard />}
       {!streaming && <ChangeUndo id={message.change} messageId={message.id} />}
       {!streaming && <Sources sources={message.sources} />}
       {message.status === 'stopped' && <p className="mt-1 text-[11px] italic text-ink-400">Réponse interrompue.</p>}

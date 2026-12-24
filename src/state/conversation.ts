@@ -38,6 +38,8 @@ export interface Message {
   tools?: ToolUse[];
   /** Modification de diapositives annulable depuis ce message (ensemble gardé en mémoire du volet) */
   change?: string;
+  /** Des données du Skill manquent : la carte propose de les fournir ou de continuer sans */
+  needs?: boolean;
   /** Réflexion du modèle pendant la réponse (dernière phrase, effacée à la fin) */
   thinking?: string;
 }
@@ -77,6 +79,8 @@ export interface Conversation {
   messages: Message[];
   /** Skill choisi pour cette conversation (`code` : brouillon à l'essai) */
   skill?: { id: string; name: string; code?: string };
+  /** Données du Skill dont l'utilisateur a accepté de se passer */
+  waived?: string[];
   /** Ordre des diapositives au dernier passage, pour reporter ajouts, déplacements et suppressions */
   structure?: string[];
   /** Coût estimé des appels au modèle pour cette conversation (dollars) */

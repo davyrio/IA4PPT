@@ -1,5 +1,6 @@
 import { AlertTriangle, BookOpenCheck, Check, Circle, Loader2, Paperclip, X } from 'lucide-react';
-import { useStore } from '../state/store';
+import { needsOf, useStore } from '../state/store';
+import { useDataVersion } from '../data/session';
 import { matchInputs } from '../skills/client';
 import type { SkillSummary } from '../skills/types';
 import FiguresPanel from './FiguresPanel';
@@ -36,10 +37,12 @@ export function SkillList({ list, empty, active, onPick }: { list: SkillSummary[
 /** Skill de la conversation, au-dessus de la zone de saisie : ce qu'il attend et ce qui est déjà fourni. */
 export function SkillChip({ files, onAttach }: { files: string[]; onAttach: () => void }) {
   const { skill, pickSkill, connectors, settings, conversation, busy } = useStore();
+  useDataVersion();
   if (!skill) return null;
   const { ref, def, error } = skill;
   const sent = conversation.messages.flatMap((m) => m.attachments?.map((a) => a.name) ?? []);
   const inputs = def ? matchInputs(def.inputs, [...sent, ...files]) : [];
+  const there = new Set(needsOf(def, conversation.messages, connectors, settings.connectorsOff).filter((n) => n.ok && (n.input.kind === 'connector' || n.input.check)).map((n) => n.input.id));
   const started = conversation.messages.some((m) => m.plan);
   const offline = (def?.connectors ?? [])
     .map((id) => connectors?.find((c) => c.id === id))
@@ -61,8 +64,8 @@ export function SkillChip({ files, onAttach }: { files: string[]; onAttach: () =
         <ul className="mt-1 space-y-0.5">
           {inputs.map(({ input, file }) => (
             <li key={input.id} className="flex items-start gap-1.5 text-ink-600 dark:text-ink-300">
-              {input.kind === 'file' ? (
-                file ? (
+              {input.kind === 'file' || there.has(input.id) ? (
+                file || there.has(input.id) ? (
                   <Check className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
                 ) : (
                   <Paperclip className="mt-0.5 h-3 w-3 shrink-0 text-ink-400" />
@@ -78,8 +81,8 @@ export function SkillChip({ files, onAttach }: { files: string[]; onAttach: () =
                 ) : (
                   input.label
                 )}
-                {!input.required && <span className="text-ink-400"> (facultatif)</span>}
-                {file ? <span className="text-ink-400"> : {file}</span> : input.hint && <span className="text-ink-400">, {input.hint}</span>}
+                {input.missing === 'skip' && !there.has(input.id) && <span className="text-ink-400"> (facultatif)</span>}
+                {file ? <span className="text-ink-400"> : {file}</span> : input.hint && !there.has(input.id) && <span className="text-ink-400">, {input.hint}</span>}
               </span>
             </li>
           ))}

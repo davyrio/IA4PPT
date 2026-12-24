@@ -8,6 +8,6 @@ import path from 'node:path';
 const out = path.resolve('node_modules/.cache/inexia-tests');
 fs.rmSync(out, { recursive: true, force: true });
 const entryPoints = fs.readdirSync('tests').filter((f) => f.endsWith('.test.ts')).map((f) => `tests/${f}`);
-await build({ entryPoints, outdir: out, outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', format: 'esm', external: ['jszip'], define: { 'import.meta.env.BASE_URL': '"/"', 'import.meta.env.DEV': 'false' }, logLevel: 'error' });
+await build({ entryPoints, outdir: out, outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', format: 'esm', external: ['jszip', 'yaml'], define: { 'import.meta.env.BASE_URL': '"/"', 'import.meta.env.DEV': 'false' }, logLevel: 'error' });
 const files = fs.readdirSync(out).map((f) => path.join(out, f));
 process.exit(spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' }).status ?? 1);

@@ -622,6 +622,11 @@ Un Skill est une méthode réutilisable (consignes, fichiers attendus, calculs, 
   - *Analyse comparative empilée* (`stack`) : composition de 1 à 6 ensembles, en montants à la même échelle ou en base 100 %, avec une à trois colonnes par ensemble (ressources et emplois, actif et passif) ; une « famille » donne la même teinte à des composantes de même nature ;
   - *Tuiles d'indicateurs* (`tiles`) : 5 à 8 indicateurs, anneau pour les parts en % ;
   - tableaux à groupes de lignes.
+- **Export et import entre environnements** (`src/skills/transfer.ts`, `server/transfer.ts`, `src/admin/ui/SkillImport.tsx`) :
+  - un fichier `<id>-v<n>.inexia-skill.json` : contenu complet, version, connecteurs et autres Skills requis (nom et identifiant). Ni code d'essai, ni auteur, ni adresse, ni autres versions ;
+  - `uid` : identité du Skill, la même partout. À l'arrivée, le Skill reconnu passe à la version suivante et reste publié ou brouillon comme avant ; sinon il est créé en brouillon ;
+  - connecteurs et Skills liés retrouvés par identité puis par nom, corrigeables avant l'import. L'aperçu signale version plus ancienne, modification locale, formule inconnue et données de client possibles ;
+  - `PACKAGE_VERSION` : à augmenter quand un nouveau champ ne peut pas être ignoré par une version antérieure de l'application.
 - **Connecteurs et recherche web pendant un Skill** (`src/skills/services.ts`, `src/ui/SkillServices.tsx`) :
   - le Skill active, coupe ou laisse au choix chaque connecteur et la recherche web ; `*` dans `connectorsOff` coupe tous ceux qu'il n'active pas. Un connecteur dont il attend une donnée est toujours activé ;
   - rien n'est écrit dans les réglages : `live` (appliqué) est recalculé depuis `settings` (utilisateur, seul enregistré) et le Skill. Skill retiré, conversation changée ou droit perdu : les réglages d'origine s'appliquent aussitôt. Dans le store, enregistrer toujours à partir de `userSettings` ;

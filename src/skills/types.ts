@@ -107,6 +107,10 @@ export interface SkillLinks {
 
 export interface SkillDef extends SkillContent {
   id: string;
+  /** Identité gardée d'un environnement à l'autre (export, import) */
+  uid?: string;
+  /** Version de départ, si cette version vient d'un import ; absente dès qu'elle est modifiée ici */
+  source?: { version: number; exportedAt: string };
   links?: SkillLinks;
   /** Publié : proposé aux utilisateurs ; sinon brouillon, essayé avec son code */
   enabled: boolean;

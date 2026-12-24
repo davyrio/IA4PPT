@@ -1,3 +1,4 @@
+import type { ImportMap, ImportPreview, SkillPackage } from '../skills/transfer';
 import { sessionId } from '../connectors/client';
 import type { SkillContent, SkillDef, SkillSummary } from '../skills/types';
 /** Appels à l'API d'administration du serveur (jeton de session gardé pour l'onglet). */
@@ -240,6 +241,10 @@ export const createSkill = (skill: SkillContent) => call<{ skill: SkillDef }>('s
 export const saveSkill = (id: string, skill: SkillContent, version: number) => call<{ skill: SkillDef }>(`skills/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ skill, version }) }).then((r) => r.skill);
 export const publishSkill = (id: string, enabled: boolean) => call<{ skill: SkillDef }>(`skills/${encodeURIComponent(id)}/publish`, { method: 'POST', body: JSON.stringify({ enabled }) }).then((r) => r.skill);
 export const deleteSkill = (id: string) => call<{ ok: true }>(`skills/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const exportSkill = (id: string) => call<{ package: SkillPackage }>(`skills/${encodeURIComponent(id)}/export`).then((r) => r.package);
+export const previewImport = (pkg: unknown) => call<{ preview: ImportPreview }>('skills-import', { method: 'POST', body: JSON.stringify({ package: pkg }) }).then((r) => r.preview);
+/** `expected` : version à remplacer ; absente : nouveau Skill en brouillon */
+export const importPackage = (pkg: unknown, map: ImportMap, expected?: number) => call<{ skill: SkillDef }>('skills-import', { method: 'POST', body: JSON.stringify({ package: pkg, apply: true, map, expected }) }).then((r) => r.skill);
 export interface SkillVersion {
   version: number;
   name: string;

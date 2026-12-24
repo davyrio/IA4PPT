@@ -119,13 +119,21 @@ export function cleanSkill(v: Partial<SkillContent>): SkillContent {
   };
 }
 
+const newUid = () => crypto.randomBytes(16).toString('hex');
+/** Skill créé avant les exports : identité tirée de sa première version, toujours la même. */
+const uidOf = (id: string, s: SkillDef): string => {
+  if (s.uid) return s.uid;
+  const first = readYaml<SkillDef | null>(path.join(ROOT, id, 'v0001.yaml'), null);
+  return crypto.createHash('sha256').update(`${id} ${first?.updatedAt ?? s.updatedAt} ${first?.name ?? ''}`).digest('hex').slice(0, 32);
+};
+
 const read = (id: string): SkillDef | undefined => {
   if (!ID.test(id)) return undefined;
   const s = readYaml<SkillDef | null>(path.join(ROOT, id, 'skill.yaml'), null);
   if (!s?.name) return undefined;
   // Ancien fichier ou fichier retouché à la main : champs manquants complétés
   try {
-    return { ...cleanSkill(s), id, enabled: !!s.enabled, code: s.code || '', version: s.version || 1, updatedAt: s.updatedAt || '', updatedBy: s.updatedBy || '' };
+    return { ...cleanSkill(s), id, enabled: !!s.enabled, code: s.code || '', version: s.version || 1, updatedAt: s.updatedAt || '', updatedBy: s.updatedBy || '', uid: uidOf(id, s), ...(s.source ? { source: s.source } : {}) };
   } catch (e) {
     console.error(`Skill « ${id} » illisible :`, e);
     return undefined;
@@ -182,26 +190,41 @@ export function usableSkill(id: string, code: string | undefined, sid: string | 
   return { ...s, links: { connectors, skills } };
 }
 
-function write(id: string, content: SkillContent, o: { enabled: boolean; code: string; version: number; user: string }): SkillDef {
-  const s: SkillDef = { id, ...content, enabled: o.enabled, code: o.code, version: o.version, updatedAt: new Date().toISOString(), updatedBy: o.user };
+function write(id: string, content: SkillContent, o: { enabled: boolean; code: string; version: number; user: string; uid: string; source?: SkillDef['source'] }): SkillDef {
+  const s: SkillDef = { id, ...content, enabled: o.enabled, code: o.code, version: o.version, updatedAt: new Date().toISOString(), updatedBy: o.user, uid: o.uid, ...(o.source ? { source: o.source } : {}) };
   writeYaml(path.join(ROOT, id, `v${String(o.version).padStart(4, '0')}.yaml`), s);
   writeYaml(path.join(ROOT, id, 'skill.yaml'), s);
   return s;
 }
 
-export function createSkill(v: Partial<SkillContent>, user: string): SkillDef {
+type Origin = { uid?: string; source?: SkillDef['source'] };
+
+export function createSkill(v: Partial<SkillContent>, user: string, from: Origin = {}): SkillDef {
   const content = cleanSkill(v);
   const base = slug(content.name) || 'skill';
   let id = base;
   for (let n = 2; fs.existsSync(dir(id)); n++) id = `${base}-${n}`;
-  return write(id, content, { enabled: false, code: `essai-${shortId().slice(0, 6)}`, version: 1, user });
+  return write(id, content, { enabled: false, code: `essai-${shortId().slice(0, 6)}`, version: 1, user, uid: from.uid || newUid(), source: from.source });
 }
 
 /** Enregistre une nouvelle version ; `expected` : version lue par l'administrateur. */
-export function updateSkill(id: string, v: Partial<SkillContent> & { enabled?: boolean }, user: string, expected?: number): SkillDef {
+export function updateSkill(id: string, v: Partial<SkillContent> & { enabled?: boolean }, user: string, expected?: number, source?: SkillDef['source']): SkillDef {
   const prev = getSkill(id);
   if (expected !== undefined && expected !== prev.version) throw new SkillError(409, `Ce Skill a été modifié entre-temps (version ${prev.version}, par ${prev.updatedBy}). Rechargez la page.`);
-  return write(id, cleanSkill(v), { enabled: v.enabled ?? prev.enabled, code: prev.code || `essai-${shortId().slice(0, 6)}`, version: prev.version + 1, user });
+  return write(id, cleanSkill(v), { enabled: v.enabled ?? prev.enabled, code: prev.code || `essai-${shortId().slice(0, 6)}`, version: prev.version + 1, user, uid: prev.uid!, source });
+}
+
+/**
+ * Skill venu d'un autre environnement. `expected` donné : nouvelle version du même Skill, publié ou
+ * brouillon comme avant ; sinon, nouveau Skill en brouillon (avec sa propre identité si elle est déjà prise).
+ */
+export function importSkill(v: SkillContent, from: Origin, user: string, expected?: number): SkillDef {
+  const same = from.uid ? allSkills().find((s) => s.uid === from.uid) : undefined;
+  if (expected !== undefined) {
+    if (!same) throw new SkillError(404, "Ce Skill n'existe plus ici. Relancez l'import.");
+    return updateSkill(same.id, v, user, expected, from.source);
+  }
+  return createSkill(v, user, same ? { source: from.source } : from);
 }
 
 /** Publie ou retire, sans créer de version. */

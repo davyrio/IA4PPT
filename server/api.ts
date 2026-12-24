@@ -16,6 +16,8 @@ import type { ConnectorInput } from './connectors.ts';
 import { mayUseConnector, mayUseSkill } from './access.ts';
 import { discover } from './mcp.ts';
 import { allSkills, createSkill, getSkill, publishSkill, removeSkill, restoreSkill, SkillError, skillVersions, summary, updateSkill, usableSkill } from './skills.ts';
+import { exportSkill, previewImport, runImport } from './transfer.ts';
+import type { ImportMap } from '../src/skills/transfer.ts';
 import type { SkillContent } from '../src/skills/types.ts';
 import { connectedCounts, getToken, SID } from './vault.ts';
 
@@ -63,6 +65,8 @@ import { connectedCounts, getToken, SID } from './vault.ts';
  *   GET | PUT | DELETE /api/admin/skills/<id>      { skill, version, enabled }
  *   POST              /api/admin/assist             { messages } : assistant de création de Skills
  *   POST              /api/admin/skills/<id>/publish { enabled }
+ *   GET               /api/admin/skills/<id>/export   → { package } à transporter
+ *   POST              /api/admin/skills-import        { package } → aperçu ; { package, apply, map, expected } → import
  *   GET               /api/admin/skills/<id>/versions ; POST …/versions/<n>/restore
  */
 
@@ -339,7 +343,12 @@ async function route(req: Req, res: ServerResponse, url: URL) {
       if (m === 'GET') return json(res, 200, { skills: allSkills().map((s) => summary(s, true)) });
       if (m === 'POST') return json(res, 200, { skill: createSkill((await readBody<{ skill?: Partial<SkillContent> }>(req, 3_000_000)).skill ?? {}, adminCredentials().user) });
     }
-    const sk = /^\/api\/admin\/skills\/([\w-]+)(?:\/(publish|versions)(?:\/(\d+)\/restore)?)?$/.exec(p);
+    // Avant les routes par identifiant ; aperçu sans rien enregistrer, puis import confirmé
+    if (p === '/api/admin/skills-import' && m === 'POST') {
+      const b = await readBody<{ package?: unknown; apply?: boolean; map?: Partial<ImportMap>; expected?: number }>(req, 3_000_000);
+      return json(res, 200, b.apply ? { skill: runImport(b.package, b.map ?? {}, adminCredentials().user, typeof b.expected === 'number' ? b.expected : undefined) } : { preview: previewImport(b.package) });
+    }
+    const sk = /^\/api\/admin\/skills\/([\w-]+)(?:\/(publish|versions|export)(?:\/(\d+)\/restore)?)?$/.exec(p);
     if (sk) {
       const [, id, part, version] = sk;
       const user = adminCredentials().user;
@@ -352,6 +361,7 @@ async function route(req: Req, res: ServerResponse, url: URL) {
         removeSkill(id);
         return json(res, 200, { ok: true });
       }
+      if (part === 'export' && m === 'GET') return json(res, 200, { package: exportSkill(id) });
       if (part === 'publish' && m === 'POST') return json(res, 200, { skill: publishSkill(id, !!(await readBody<{ enabled?: boolean }>(req)).enabled) });
       if (part === 'versions' && !version && m === 'GET') return json(res, 200, { versions: skillVersions(id) });
       if (part === 'versions' && version && m === 'POST') return json(res, 200, { skill: restoreSkill(id, Number(version), user) });

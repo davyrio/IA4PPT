@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileUp, Loader2, Plus, BookOpenCheck, Sparkles } from 'lucide-react';
-import { createSkill, listSkills } from '../api';
+import { createSkill, listSkills, previewImport } from '../api';
 import { emptySkill, SkillSummary } from '../../skills/types';
 import { importSkillFile } from '../../skills/importZip';
 import { Badge, Card, Empty, Loading, Page } from './kit';
 import { go, useAdmin, when } from './hooks';
 import SkillEditor from './SkillEditor';
+import SkillImport, { Incoming } from './SkillImport';
 
 export default function SkillsPage({ id, assistant }: { id?: string; assistant?: boolean }) {
   return id ? <SkillEditor key={id} id={id} assistant={assistant} /> : <SkillList />;
@@ -15,6 +16,7 @@ function SkillList() {
   const { notify, fail } = useAdmin();
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [incoming, setIncoming] = useState<Incoming | null>(null);
   const file = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -43,6 +45,16 @@ function SkillList() {
     });
   const importFile = (f: File) =>
     run(async () => {
+      if (/\.json$/i.test(f.name)) {
+        if (f.size > 3_000_000) throw new Error('Fichier trop volumineux (3 Mo au plus).');
+        let pkg: unknown;
+        try {
+          pkg = JSON.parse((await f.text()).replace(/^\uFEFF/, ''));
+        } catch {
+          throw new Error('Fichier illisible : choisissez un Skill exporté d\'InexIA (.inexia-skill.json).');
+        }
+        return setIncoming({ file: f.name, pkg, preview: await previewImport(pkg) });
+      }
       const r = await importSkillFile(f);
       const s = await createSkill(r.skill);
       notify(`« ${s.name} » importé en brouillon.`);
@@ -60,7 +72,7 @@ function SkillList() {
           <input
             ref={file}
             type="file"
-            accept=".zip,.skill,.md"
+            accept=".json,.zip,.skill,.md"
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -80,13 +92,14 @@ function SkillList() {
         </>
       }
     >
+      {incoming && <SkillImport key={incoming.file + incoming.preview.exportedAt} incoming={incoming} onCancel={() => setIncoming(null)} />}
       {!skills ? (
         <Loading label="Lecture des Skills…" />
       ) : (
         <Card padded={false}>
           {!skills.length ? (
             <Empty icon={<BookOpenCheck className="h-5 w-5" />} title="Aucun Skill pour l'instant">
-              Créez-en un avec l'IA à partir d'exemples, ou importez une archive .zip au format standard (SKILL.md et ses références).
+              Créez-en un avec l'IA à partir d'exemples, importez un Skill exporté d'un autre environnement InexIA (.json), ou une archive .zip au format standard (SKILL.md et ses références).
             </Empty>
           ) : (
             <ul className="divide-y divide-ink-100 dark:divide-ink-800">

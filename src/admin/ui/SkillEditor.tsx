@@ -1,7 +1,8 @@
 import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Copy, FileText, History, Loader2, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
-import { AdminConnector, createSkill, deleteSkill, getSkill, listConnectors, listSkills, publishSkill, restoreSkill, saveSkill, SkillVersion, skillVersions } from '../api';
+import { ArrowLeft, Copy, Download, FileText, History, Loader2, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { AdminConnector, createSkill, deleteSkill, exportSkill, getSkill, listConnectors, listSkills, publishSkill, restoreSkill, saveSkill, SkillVersion, skillVersions } from '../api';
 import { Evaluator } from '../../data/formula';
+import { packageName } from '../../skills/transfer';
 import { ALL_OTHERS } from '../../skills/services';
 import { replacements, slidesUsing } from '../../skills/needs';
 import type { SkillInput, SkillMissing, SkillContent, SkillDef, SkillSummary } from '../../skills/types';
@@ -28,7 +29,7 @@ export default function SkillEditor({ id, assistant }: { id: string; assistant?:
   const [tab, setTab] = useState<Tab>(assistant ? 'assistant' : 'general');
   const [trial, setTrial] = useState<Trial>(NO_TRIAL);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<'delete' | 'leave' | 'publish' | null>(null);
+  const [confirm, setConfirm] = useState<'delete' | 'leave' | 'publish' | 'export' | null>(null);
   // Textes et noms des exemples de l'assistant : servent au contrôle avant publication, jamais enregistrés
   const [seen, setSeen] = useState<{ text: string; names: string[] }>({ text: '', names: [] });
 
@@ -72,7 +73,7 @@ export default function SkillEditor({ id, assistant }: { id: string; assistant?:
       take(s);
       notify(`Version ${s.version} enregistrée${s.enabled ? ' et proposée aux utilisateurs' : ' (brouillon)'}.`);
     });
-  const leaks = confirm === 'publish' ? findLeaks(contentOf(saved), seen.text, seen.names) : [];
+  const leaks = confirm === 'publish' || confirm === 'export' ? findLeaks(contentOf(saved), seen.text, seen.names) : [];
   /** Publication : données de client cherchées d'abord, l'administrateur confirme s'il y en a */
   const publish = (enabled: boolean, checked = false) => {
     if (enabled && !checked && findLeaks(contentOf(saved), seen.text, seen.names).length) return setConfirm('publish');
@@ -83,6 +84,20 @@ export default function SkillEditor({ id, assistant }: { id: string; assistant?:
       const s = await publishSkill(id, enabled);
       setSaved((x) => x && { ...x, enabled: s.enabled });
       notify(enabled ? 'Skill publié : il apparaît dans InexIA.' : 'Skill retiré : il redevient un brouillon.');
+    });
+  };
+  /** Fichier transportable de la version enregistrée ; données de client signalées d'abord */
+  const download = (checked = false) => {
+    if (!checked && findLeaks(contentOf(saved), seen.text, seen.names).length) return setConfirm('export');
+    setConfirm(null);
+    void run(async () => {
+      const p = await exportSkill(id);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' }));
+      a.download = packageName(id, p.version);
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      notify(`Version ${p.version} exportée.${changed ? ' Vos modifications non enregistrées n\'y sont pas.' : ''}`);
     });
   };
   const duplicate = () =>
@@ -122,6 +137,9 @@ export default function SkillEditor({ id, assistant }: { id: string; assistant?:
       }
       actions={
         <>
+          <button className="btn-secondary px-3 py-1.5 text-[13px]" disabled={busy} onClick={() => download()} title="Fichier à importer dans un autre environnement InexIA">
+            <Download className="h-3.5 w-3.5" /> Exporter
+          </button>
           <button className="btn-secondary px-3 py-1.5 text-[13px]" disabled={busy} onClick={duplicate}>
             <Copy className="h-3.5 w-3.5" /> Dupliquer
           </button>
@@ -137,19 +155,19 @@ export default function SkillEditor({ id, assistant }: { id: string; assistant?:
       {confirm && (
         <Notice
           tone="warning"
-          title={confirm === 'delete' ? `Supprimer « ${saved.name} » ?` : confirm === 'publish' ? 'Ce Skill semble contenir des données de client.' : 'Des modifications ne sont pas enregistrées.'}
+          title={confirm === 'delete' ? `Supprimer « ${saved.name} » ?` : leaks.length ? 'Ce Skill semble contenir des données de client.' : 'Des modifications ne sont pas enregistrées.'}
           action={
             <span className="flex gap-2">
               <button className="btn-secondary px-3 py-1 text-[12.5px]" onClick={() => setConfirm(null)}>
                 Annuler
               </button>
-              <button className="btn-primary px-3 py-1 text-[12.5px]" onClick={() => (confirm === 'delete' ? void remove() : confirm === 'publish' ? publish(true, true) : go('skills'))}>
-                {confirm === 'delete' ? 'Supprimer' : confirm === 'publish' ? 'Publier quand même' : 'Quitter sans enregistrer'}
+              <button className="btn-primary px-3 py-1 text-[12.5px]" onClick={() => (confirm === 'delete' ? void remove() : confirm === 'publish' ? publish(true, true) : confirm === 'export' ? download(true) : go('skills'))}>
+                {confirm === 'delete' ? 'Supprimer' : confirm === 'publish' ? 'Publier quand même' : confirm === 'export' ? 'Exporter quand même' : 'Quitter sans enregistrer'}
               </button>
             </span>
           }
         >
-          {confirm === 'delete' ? 'Il ne sera plus proposé. Ses versions restent sur le serveur, dans le dossier « skills-removed ».' : confirm === 'publish' ? `${leaks.slice(0, 8).map((l) => `${l.where} : ${l.text} (${l.why})`).join(' ; ')}${leaks.length > 8 ? `, et ${leaks.length - 8} autres` : ''}. Tous les utilisateurs verraient ces éléments.` : 'Quitter cette page les perd.'}
+          {confirm === 'delete' ? 'Il ne sera plus proposé. Ses versions restent sur le serveur, dans le dossier « skills-removed ».' : leaks.length ? `${leaks.slice(0, 8).map((l) => `${l.where} : ${l.text} (${l.why})`).join(' ; ')}${leaks.length > 8 ? `, et ${leaks.length - 8} autres` : ''}. ${confirm === 'export' ? 'Ces éléments seraient dans le fichier.' : 'Tous les utilisateurs verraient ces éléments.'}` : 'Quitter cette page les perd.'}
         </Notice>
       )}
       <div className="flex flex-wrap items-center gap-1 border-b border-ink-200 dark:border-ink-800">
